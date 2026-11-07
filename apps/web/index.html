@@ -373,9 +373,30 @@
             <a href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows.msi">Windows .msi</a> ·
             <a href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.deb">Linux .deb</a> ·
             <a href="https://github.com/SwiftAkira/umbra/releases/latest">all files and checksums</a>.
-            The apps aren't signed with paid certificates yet, so the first launch shows a warning: on a Mac choose
-            <b>Open Anyway</b> in Privacy &amp; Security, on Windows <b>More info → Run anyway</b>.
+            On Windows, if SmartScreen warns, choose <b>More info → Run anyway</b>.
           </p>
+          <div class="machelp" id="mac-not-opened">
+            <div class="machelp__head">
+              <span class="machelp__icon" aria-hidden="true">!</span>
+              <div>
+                <h3>Mac says “Umbra Not Opened”?</h3>
+                <p>
+                  Umbra isn't notarized by Apple yet (that takes a paid developer account), so macOS stops the first
+                  launch. It's safe to open, and you only do this once:
+                </p>
+              </div>
+            </div>
+            <ol class="machelp__steps">
+              <li><b>Click Done</b><span>Not <i>Move to Bin</i>.</span></li>
+              <li><b>System Settings → Privacy &amp; Security</b><span>Scroll down to <i>Security</i> and click <b>Open Anyway</b> next to <i>“Umbra” was blocked</i>. It shows for about an hour after you tried.</span></li>
+              <li><b>Confirm with your password</b><span>And <b>Open Anyway</b> again if it asks. After that, Umbra opens normally.</span></li>
+            </ol>
+            <div class="machelp__term">
+              <span>Or, in Terminal:</span>
+              <code>xattr -dr com.apple.quarantine /Applications/Umbra.app</code>
+              <button class="term__copy" type="button" data-copy="xattr -dr com.apple.quarantine /Applications/Umbra.app">Copy</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>

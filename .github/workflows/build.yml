@@ -337,12 +337,12 @@ jobs:
 
           ## Install
 
-          **New here?** Set up your server first with the [server guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md), then grab the app for your device below.
+          **New here?** Set up your server first with the [step-by-step setup guide](https://swiftakira.github.io/umbra/setup/), then grab the app for your device below.
 
           | Device | File | First launch |
           | --- | --- | --- |
           | Android | `Umbra-Android.apk` | Open it on your phone and allow "Install unknown apps". [Guide](https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#installing-the-apk) |
-          | Mac with Apple silicon (M1 and later) | `Umbra-macOS-AppleSilicon.dmg` | Drag Umbra to Applications. If macOS won't open it: System Settings → Privacy & Security → Open Anyway |
+          | Mac with Apple silicon (M1 and later) | `Umbra-macOS-AppleSilicon.dmg` | Drag Umbra to Applications. If macOS says “Umbra Not Opened”: click Done, then System Settings → Privacy & Security → Open Anyway ([details](https://github.com/SwiftAkira/umbra#mac-not-opened)) |
           | Intel Mac | `Umbra-macOS-Intel.dmg` | Same as above |
           | Windows | `Umbra-Windows-Setup.exe` | If SmartScreen warns: More info → Run anyway |
           | Linux | `Umbra-Linux.AppImage` or `Umbra-Linux.deb` | `chmod +x` the AppImage, or `sudo apt install ./Umbra-Linux.deb` |
