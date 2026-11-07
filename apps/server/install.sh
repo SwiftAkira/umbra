@@ -133,7 +133,7 @@ install_packages() {
   info "Installing a few helpers (curl, unzip, openssl, qrencode)…"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null
-  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 >/dev/null
+  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 iputils-tracepath >/dev/null
   ok "System packages ready"
 }
 
@@ -292,6 +292,22 @@ public_ip() {
     [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { printf '%s' "$ip"; return 0; }
   done
   return 1
+}
+
+# CGNAT puts a shared 100.64.0.0/10 address between your router and the internet. A public-IP
+# lookup never shows it (it returns the provider's shared address), but the first few hops of a
+# trace do. Prints the CGNAT hop if there is one; returns 2 if no trace tool is installed.
+cgnat_hop() {
+  local out
+  if command -v tracepath >/dev/null; then
+    out="$(timeout 15 tracepath -n -m 5 1.1.1.1 2>/dev/null || true)"
+  elif command -v traceroute >/dev/null; then
+    out="$(timeout 15 traceroute -n -m 5 -q 1 -w 1 1.1.1.1 2>/dev/null || true)"
+  else
+    return 2
+  fi
+  grep -Eo '(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}' <<<"$out" |
+    grep -Eo '100\.[0-9.]+' | head -1 || true
 }
 
 lan_ip() {
@@ -567,6 +583,7 @@ home_network_hint() {
     say "      forward ${B}TCP $PORT${R} and ${B}UDP $PORT${R} to ${B}$lan${R}"
     say "      ${D}(Router settings → \"Port forwarding\" / \"Virtual server\". The guide has pictures:"
     say "      https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md#4-open-the-door-on-your-router)${R}"
+    say "      ${D}On a cloud server instead? Open TCP $PORT and UDP $PORT in your provider's firewall.${R}"
   fi
 }
 
@@ -645,12 +662,21 @@ cmd_doctor() {
   fi
   lan="$(lan_ip || true)"
   if [[ -n "$lan" && "$lan" != "$pub" ]]; then
-    info "Behind a router: make sure TCP+UDP $PORT are forwarded to $lan"
-    case "$pub" in
-      100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*)
-        warn "Your ISP uses CGNAT (shared IP). Port forwarding can't work. Ask your ISP for a public IPv4."
-        problems=1 ;;
-    esac
+    info "Behind a router: make sure TCP+UDP $PORT are forwarded to $lan (cloud server: open them in its firewall)"
+    local hop=""
+    if ! command -v tracepath >/dev/null && ! command -v traceroute >/dev/null; then
+      info "Can't check for CGNAT (no tracepath). Install it with: sudo apt install iputils-tracepath"
+    else
+      hop="$(cgnat_hop || true)"
+      if [[ -n "$hop" ]]; then
+        warn "Looks like your internet provider uses CGNAT (a shared address, seen at $hop)."
+        info "Port forwarding can't work behind CGNAT. Fix: ask your provider for a public IPv4 address."
+        info "(On a cloud server you can ignore this: cloud networks use these addresses inside.)"
+        problems=1
+      else
+        ok "No CGNAT: your router has its own public IP"
+      fi
+    fi
   fi
   say ""
   if [[ "$problems" == "0" ]]; then
@@ -666,11 +692,17 @@ cmd_address() {
   load_state
   local new="${1:-}"
   [[ -n "$new" ]] || die "Usage: sudo umbra address <ip-or-domain>   (or: sudo umbra address auto)"
-  [[ "$new" == "auto" ]] && new="$(public_ip)"
+  if [[ "$new" == "auto" ]]; then
+    new="$(public_ip || true)"
+    [[ -n "$new" ]] || die "Couldn't detect your public IP. Give it directly, e.g.:  sudo umbra address 203.0.113.7"
+  fi
   ADDRESS="$new"
   save_state
   ok "Links now use $ADDRESS. Re-import them in the app:"
   cmd_share me
+  if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
+    info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
+  fi
 }
 
 cmd_update() {
