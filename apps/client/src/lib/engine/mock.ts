@@ -19,8 +19,8 @@ const MB = 1024 ** 2;
 
 /**
  * Browser-only engine used by `pnpm dev`. It pretends to be Xray so the UI
- * can be designed and demoed without a server: a fast line (hundreds of MB/s)
- * that surges and settles, jittering latency, and so on.
+ * can be designed and demoed without a server: everyday traffic (scrolling a
+ * feed, then a video loading in bursts), jittering latency, and so on.
  */
 export class MockEngine implements VpnEngine {
   private state: EngineStatus = { state: "disconnected" };
@@ -78,14 +78,15 @@ export class MockEngine implements VpnEngine {
     const dt = Math.max(0.05, (now - this.lastTick) / 1000);
     this.lastTick = now;
 
-    // A fast line: surges to ~600 MB/s, settles at a few hundred, and eases between them
-    if (this.burst <= 0 && Math.random() < 0.3) this.burst = Math.round(rand(3, 8));
-    const surging = this.burst > 0;
-    if (surging) this.burst--;
-    const target = (surging ? rand(540, 690) : rand(260, 460)) * MB;
+    // Everyday use: scrolling a feed at a few MB/s, with a video now and then
+    // loading in a short burst. Eases between levels like a real connection.
+    if (this.burst <= 0 && Math.random() < 0.18) this.burst = Math.round(rand(2, 5));
+    const video = this.burst > 0;
+    if (video) this.burst--;
+    const target = (video ? rand(12, 28) : rand(1.6, 6.5)) * MB;
     this.rate += (target - this.rate) * 0.6;
     const downRate = this.rate;
-    const upRate = downRate * rand(0.1, 0.18);
+    const upRate = rand(1.05, 1.8) * MB + downRate * 0.04;
 
     this.down += downRate * dt;
     this.up += upRate * dt;
@@ -154,7 +155,7 @@ export function demoUsageDays(): Record<string, { up: number; down: number; dire
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const weekend = d.getDay() === 0 || d.getDay() === 6;
-    const down = (weekend ? rand(9, 38) : rand(2.5, 16)) * 1024 ** 3 * (Math.random() < 0.12 ? 0.05 : 1);
+    const down = (weekend ? rand(1.2, 3.6) : rand(0.4, 1.8)) * 1024 ** 3 * (Math.random() < 0.12 ? 0.05 : 1);
     out[key] = { down, up: down * rand(0.05, 0.12), direct: down * rand(0.1, 0.4), seconds: rand(1800, 5 * 3600) };
   }
   return out;
