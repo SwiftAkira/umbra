@@ -2,16 +2,17 @@ name: Build apps
 
 # Builds every app on every push and keeps the installers as downloadable
 # artifacts (Actions → this run → Artifacts). Pushing a tag like v0.1.0 also
-# collects them into a draft GitHub release.
+# publishes them as a GitHub release, with notes taken from CHANGELOG.md.
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
   workflow_dispatch:
 
-# One group per commit: a new push never cancels builds that are still running
+# One queue per branch or tag: a new push never cancels a build that is already
+# running, and a release tag never waits behind (or cancels) branch builds
 concurrency:
-  group: build-${{ github.sha }}
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -203,23 +204,62 @@ jobs:
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
-    name: Draft release
+    name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android]
+    needs: [desktop, android, ios]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
+      - name: Stable file names + checksums
+        # Fixed names let the README link straight to .../releases/latest/download/<file>
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          pick() {
+            local f; f="$(find "dist/$1" -type f -name "$2" | head -1)"
+            test -n "$f" || { echo "::error::No $2 in $1"; exit 1; }
+            cp "$f" "out/$3"
+          }
+          pick umbra-android       '*.apk'      Umbra-Android.apk
+          pick umbra-macos-arm64   '*.dmg'      Umbra-macOS-AppleSilicon.dmg
+          pick umbra-macos-x64     '*.dmg'      Umbra-macOS-Intel.dmg
+          pick umbra-windows-x64   '*-setup.exe' Umbra-Windows-Setup.exe
+          pick umbra-windows-x64   '*.msi'      Umbra-Windows.msi
+          pick umbra-linux-x64     '*.AppImage' Umbra-Linux.AppImage
+          pick umbra-linux-x64     '*.deb'      Umbra-Linux.deb
+          pick umbra-ios-unsigned  '*.ipa'      Umbra-iOS-unsigned.ipa
+          (cd out && sha256sum -- * > SHA256SUMS.txt)
+          ls -lh out
+      - name: Release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          v="${GITHUB_REF_NAME#v}"
+          # The "## [x.y.z]" section of the changelog, without the link definitions at the bottom
+          awk -v v="[$v]" '/^## /{p = index($0, v) > 0; next} p && !/^\[[^]]+\]: /' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          cat >> notes.md <<'EOF'
+
+          ## Install
+
+          **New here?** Set up your server first with the [server guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md), then grab the app for your device below.
+
+          | Device | File | First launch |
+          | --- | --- | --- |
+          | Android | `Umbra-Android.apk` | Open it on your phone and allow "Install unknown apps". [Guide](https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#installing-the-apk) |
+          | Mac with Apple silicon (M1 and later) | `Umbra-macOS-AppleSilicon.dmg` | Drag Umbra to Applications. If macOS won't open it: System Settings → Privacy & Security → Open Anyway |
+          | Intel Mac | `Umbra-macOS-Intel.dmg` | Same as above |
+          | Windows | `Umbra-Windows-Setup.exe` | If SmartScreen warns: More info → Run anyway |
+          | Linux | `Umbra-Linux.AppImage` or `Umbra-Linux.deb` | `chmod +x` the AppImage, or `sudo apt install ./Umbra-Linux.deb` |
+          | iPhone | `Umbra-iOS-unsigned.ipa` | Needs signing with your own Apple developer account. [Why](https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#sideloading-on-ios-read-this-first) |
+
+          Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+          EOF
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
           name: Umbra ${{ github.ref_name }}
-          files: dist/**/*
-          body: |
-            **Setting up a server?** Start with the [server guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md).
-
-            - **macOS:** open the `.dmg`. First launch: right-click the app → Open (it isn't notarized).
-            - **Windows:** run the `-setup.exe`. If SmartScreen warns: More info → Run anyway.
-            - **Android:** open the `.apk` on your phone and allow "Install unknown apps".
-            - **iOS:** the `.ipa` is unsigned; see docs/mobile.md.
+          body_path: notes.md
+          files: out/*
+          make_latest: true
