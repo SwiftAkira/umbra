@@ -310,7 +310,7 @@ export function buildClientConfig(o: BuildOptions): Json {
 
   const outbounds: Json[] = [
     ...proxies,
-    { tag: TAGS.direct, protocol: "freedom", settings: { domainStrategy: "UseIPv4v6" } },
+    { tag: TAGS.direct, protocol: "freedom", settings: {}, streamSettings: { sockopt: { domainStrategy: "UseIPv4v6" } } },
     { tag: TAGS.block, protocol: "blackhole", settings: {} },
   ];
   if (o.target !== "desktop-proxy") outbounds.push({ tag: TAGS.dnsOut, protocol: "dns", settings: {} });
