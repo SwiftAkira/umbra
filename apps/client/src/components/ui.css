@@ -42,6 +42,12 @@
   transform: scale(0.97);
 }
 
+.btn--sm {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+
 .btn--primary {
   background: var(--accent);
   color: var(--on-accent);

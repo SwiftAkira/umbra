@@ -58,6 +58,8 @@ you'll see quickly if something breaks on a platform you don't have.
    `apps/server/install.sh`.
 2. Add a `## [x.y.z]` section to `CHANGELOG.md`; it becomes the release notes.
 3. Push to `main`. CI builds every app, tags the commit `vx.y.z` and publishes the release.
+   With the update signing key set up ([docs/updates.md](docs/updates.md)), the desktop apps
+   pick the new version up by themselves.
 
 ## Contributor terms
 

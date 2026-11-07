@@ -11,6 +11,7 @@ import { AddServerSheet, Servers } from "./screens/Servers";
 import { Settings } from "./screens/Settings";
 import { Usage } from "./screens/Usage";
 import { connect, initEngine, useConnection } from "./store/connection";
+import { initUpdates } from "./store/updates";
 import { useServers } from "./store/servers";
 import { useUi } from "./store/ui";
 import { useUsage } from "./store/usage";
@@ -41,9 +42,10 @@ export function App() {
       void initEngine().then(() => {
         if (q.has("connect")) void connect();
       });
+      initUpdates(false);
       return;
     }
-    void initEngine();
+    void initEngine().then(() => initUpdates(useConnection.getState().caps?.mobile ?? true));
   }, []);
 
   return (

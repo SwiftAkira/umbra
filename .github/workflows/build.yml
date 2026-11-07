@@ -59,6 +59,12 @@ jobs:
           - { name: Windows, os: windows-2022, target: x86_64-pc-windows-msvc, artifact: umbra-windows-x64 }
           - { name: Linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, artifact: umbra-linux-x64 }
     runs-on: ${{ matrix.os }}
+    # In-app updates (docs/updates.md): with these, every build also makes signed
+    # update packages, and the release publishes latest.json for the apps to find.
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -80,10 +86,30 @@ jobs:
           key: ${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --target ${{ matrix.target }}
+      - name: In-app updates
+        id: updater
+        shell: bash
+        working-directory: apps/client
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$UPDATER_PUBKEY" ]; then
+            # The public key and where to look go into the app; the private key signs the packages
+            jq -n --arg key "$UPDATER_PUBKEY" '{
+              bundle: { createUpdaterArtifacts: true },
+              plugins: { updater: {
+                pubkey: $key,
+                endpoints: ["https://github.com/SwiftAkira/umbra/releases/latest/download/latest.json"],
+                windows: { installMode: "passive" }
+              } }
+            }' > src-tauri/updater.conf.json
+            echo "config=--config src-tauri/updater.conf.json" >> "$GITHUB_OUTPUT"
+            echo "::notice::This build can update itself (signed update packages)"
+          else
+            echo "::notice::No update signing key yet, so this build won't update itself (see docs/updates.md)"
+          fi
       - name: Build
         if: runner.os != 'macOS'
         working-directory: apps/client
-        run: pnpm tauri build --target ${{ matrix.target }}
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.updater.outputs.config }}
 
       # macOS 26 icon: Xcode 26's actool compiles the Icon Composer file into a
       # Liquid Glass icon (dark, clear and tinted looks). Older macOS uses icon.icns.
@@ -135,13 +161,13 @@ jobs:
         working-directory: apps/client
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }}
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }} ${{ steps.updater.outputs.config }}
       - name: Build (macOS, plain installer fallback)
         if: runner.os == 'macOS' && steps.styled.outcome != 'success'
         working-directory: apps/client
         run: |
           echo "::warning::Styling the installer window failed; building a plain DMG instead"
-          pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }}
+          pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }} ${{ steps.updater.outputs.config }}
       - name: Installer preview
         if: matrix.target == 'aarch64-apple-darwin'
         continue-on-error: true
@@ -170,6 +196,11 @@ jobs:
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
+            apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.sig
+            apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.sig
+            apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.sig
 
   android:
     name: Android
@@ -368,6 +399,35 @@ jobs:
 
           Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
           EOF
+      - name: Update manifest for the apps (latest.json)
+        run: |
+          set -euo pipefail
+          if [ -z "$(find dist -name '*.sig' -print -quit)" ]; then
+            echo "::notice::No signed update packages, so no latest.json: installed apps won't be offered this release"
+            exit 0
+          fi
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          platforms='{}'
+          # add <platform keys> <artifact> <file pattern> <published name>
+          add() {
+            local keys="$1" f sig
+            f="$(find "dist/$2" -type f -name "$3" | head -1)"
+            sig="$(find "dist/$2" -type f -name "$3.sig" | head -1)"
+            if [ -z "$f" ] || [ -z "$sig" ]; then echo "::warning::No signed $3 in $2"; return; fi
+            [ -f "out/$4" ] || cp "$f" "out/$4"
+            for k in $keys; do
+              platforms="$(jq --arg k "$k" --arg url "$base/$4" --arg sig "$(cat "$sig")" '. + {($k): {url: $url, signature: $sig}}' <<<"$platforms")"
+            done
+          }
+          add "darwin-aarch64 darwin-aarch64-app" umbra-macos-arm64 '*.app.tar.gz' Umbra-macOS-AppleSilicon.app.tar.gz
+          add "darwin-x86_64 darwin-x86_64-app"   umbra-macos-x64   '*.app.tar.gz' Umbra-macOS-Intel.app.tar.gz
+          add "windows-x86_64 windows-x86_64-nsis" umbra-windows-x64 '*-setup.exe' Umbra-Windows-Setup.exe
+          add "windows-x86_64-msi"                umbra-windows-x64 '*.msi'        Umbra-Windows.msi
+          add "linux-x86_64 linux-x86_64-appimage" umbra-linux-x64  '*.AppImage'   Umbra-Linux.AppImage
+          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+            --argjson platforms "$platforms" '{version: $v, notes: $notes, pub_date: $date, platforms: $platforms}' > out/latest.json
+          jq '.platforms | keys' out/latest.json
+          (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
@@ -296,7 +297,9 @@ export async function initEngine() {
       startLoops();
       return;
     }
-    if (useSettings.getState().autoConnect && useServers.getState().servers.length) void connect();
+    // Connect at launch if asked to, or if we just restarted into an update while connected
+    const again = takeReconnect();
+    if ((useSettings.getState().autoConnect || again) && useServers.getState().servers.length) void connect();
     else void refreshHere();
   } catch (e) {
     set({ caps: { platform: "web", mobile: false, modes: ["proxy"] } });
