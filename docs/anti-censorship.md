@@ -155,6 +155,10 @@ So Umbra puts its own ideas into **how the proven protocols are used**, not into
 
 Not worth it for China: a custom protocol, plain Shadowsocks-style random TCP, WireGuard, Snowflake.
 
+**Done so far:** the port range from 3 (`sudo umbra hop on` adds a **Turbo Hop** link; Salamander's gecko
+mode is still to do) and 4 (the app multiplexes Stealth+ and retires each connection after a random
+5–45 minutes).
+
 ## Choosing a REALITY cover site
 
 From the [REALITY docs](https://github.com/XTLS/REALITY) [M]:

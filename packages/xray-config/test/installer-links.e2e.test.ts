@@ -12,7 +12,12 @@ const out = process.env.UMBRA_E2E_OUT;
 test.skipIf(!linksFile || !out)("build client configs from installer links", () => {
   const { profiles, errors } = parseShareLinks(readFileSync(linksFile!, "utf8"));
   expect(errors).toEqual([]);
-  expect(profiles.map((p) => p.profile.name)).toEqual(["E2E Test · Stealth", "E2E Test · Stealth+", "E2E Test · Turbo"]);
+  expect(profiles.map((p) => p.profile.name)).toEqual([
+    "E2E Test · Stealth",
+    "E2E Test · Stealth+",
+    "E2E Test · Turbo",
+    "E2E Test · Turbo Hop",
+  ]);
   const ports: string[] = [];
   const write = (key: string, list: typeof profiles, i: number) => {
     const socks = 29180 + i;
@@ -26,10 +31,12 @@ test.skipIf(!linksFile || !out)("build client configs from installer links", () 
     // the test website is on 127.0.0.1, which the app normally keeps off the tunnel
     cfg.routing.rules = cfg.routing.rules.filter((r: any) => !r.ip?.includes("geoip:private"));
     if (cfg.observatory) Object.assign(cfg.observatory, { probeURL: "http://127.0.0.1:29090/", probeInterval: "2s" });
+    // hop as often as Xray allows, so the test sees several hops
+    for (const o of cfg.outbounds) for (const m of o.streamSettings?.finalmask?.udp ?? []) if (m.type === "udphop") m.settings.interval = "5";
     writeFileSync(`${out}/client-${key}.json`, JSON.stringify(cfg));
     ports.push(`${socks} ${key}`);
   };
-  profiles.forEach((p, i) => write(p.profile.name.split("· ")[1]!.replace("+", "plus"), [p], i));
+  profiles.forEach((p, i) => write(p.profile.name.split("· ")[1]!.replace("+", "plus").replace(" ", "-"), [p], i));
   write("automatic", profiles, 9);
   writeFileSync(`${out}/ports.txt`, ports.join("\n") + "\n");
 });

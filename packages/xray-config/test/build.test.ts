@@ -80,11 +80,42 @@ describe("buildClientConfig", () => {
         security: "tls",
         hysteriaSettings: { version: 2, auth: "correct-horse-battery" },
         finalmask: {
-          udp: [{ type: "salamander", settings: { password: "staple" } }],
-          quicParams: { udpHop: { ports: "20000-50000" } },
+          // port hopping last: Xray refuses it anywhere else
+          udp: [
+            { type: "salamander", settings: { password: "staple" } },
+            { type: "udphop", settings: { mode: "intervalLocal,intervalRemote", interval: "10-30", remotePorts: "20000-50000" } },
+          ],
+          quicParams: { congestion: "bbr" },
         },
       },
     });
+  });
+
+  it("leaves port hopping out when the link has no port range", () => {
+    const link = LINKS.hy2.replace(/&?mport=[^&#]*/, "");
+    const c = buildClientConfig(base({ profiles: [parseShareLink(link)] }));
+    expect(c.outbounds[0].streamSettings.finalmask.udp).toEqual([{ type: "salamander", settings: { password: "staple" } }]);
+  });
+
+  it("multiplexes XHTTP with random connection lifetimes", () => {
+    const c = buildClientConfig(base({ profiles: [parseShareLink(LINKS.xhttpReality)] }));
+    expect(c.outbounds[0].streamSettings.xhttpSettings.xmux).toEqual({
+      maxConcurrency: "16-32",
+      cMaxReuseTimes: "64-128",
+      hMaxRequestTimes: "600-900",
+      hMaxReusableSecs: "300-2700",
+    });
+  });
+
+  it("puts XMUX inside a link's own extra settings, and keeps a link's own XMUX", () => {
+    const withExtra = parseShareLink(`${LINKS.xhttpReality}`.replace("#", `&extra=${encodeURIComponent('{"xPaddingBytes":"200-400"}')}#`));
+    const a = buildClientConfig(base({ profiles: [withExtra] })).outbounds[0].streamSettings.xhttpSettings;
+    expect(a.xmux).toBeUndefined();
+    expect(a.extra).toMatchObject({ xPaddingBytes: "200-400", xmux: { maxConcurrency: "16-32" } });
+
+    const own = parseShareLink(`${LINKS.xhttpReality}`.replace("#", `&extra=${encodeURIComponent('{"xmux":{"maxConnections":"2"}}')}#`));
+    const b = buildClientConfig(base({ profiles: [own] })).outbounds[0].streamSettings.xhttpSettings;
+    expect(b.extra.xmux).toEqual({ maxConnections: "2" });
   });
 
   it("accepts self-signed Hysteria2 when the certificate is pinned", () => {

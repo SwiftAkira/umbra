@@ -548,6 +548,7 @@ sudo systemctl restart systemd-logind</code></pre>
                 <li>Each one has its links added, and you tested it on mobile data (step 6).</li>
                 <li data-only="pc pi">You know what to do if your home IP changes (below).</li>
                 <li>Optional, but the best insurance: a second server, like a friend's home or a cloud server. Add both; Automatic picks whichever works.</li>
+                <li>Port hopping is on, if your router can do it (<a href="#hop" data-offset="-110">below</a>).</li>
                 <li>Don't log into your server from inside China. Set everything up before you go.</li>
               </ul>
             </div>
@@ -575,6 +576,33 @@ sudo systemctl restart systemd-logind</code></pre>
                 <span data-only="pc vps">Ubuntu installs its own security updates.</span>
                 <span data-only="pi">For automatic security updates, run <code>sudo apt install unattended-upgrades</code> once.</span>
                 Umbra restarts by itself after a reboot or power cut.
+              </p>
+            </div>
+            <div class="card card--wide card--hop" id="hop">
+              <span class="card__tag">Optional · recommended before you travel</span>
+              <h3>Extra protection: port hopping</h3>
+              <p>
+                In blocking waves the firewall sometimes blocks a single port. Port hopping makes Turbo jump to a new port
+                every 10 to 30 seconds, across a range of 1,000, so blocking one port doesn't stop it.
+              </p>
+              <ol class="sub">
+                <li data-only="pc pi">
+                  On your router, add one more rule like the one in step 4, but for a <b>range</b>: protocol
+                  <b>UDP</b>, external ports <b>20000 to 20999</b>, internal ports <b>20000 to 20999</b> (the same), to
+                  <span class="fill" data-fill="ip">192.168.1.50</span>. Routers ask for a range as two boxes (start and
+                  end) or as <code>20000-20999</code> (ASUS: <code>20000:20999</code>).
+                </li>
+                <li data-only="vps">In your provider's firewall, also allow <b>UDP 20000–20999</b>.</li>
+                <li>
+                  On the server:
+                  <div class="code code--sm"><pre><code>sudo umbra hop on</code></pre><button class="code__copy" type="button">Copy</button></div>
+                </li>
+                <li>It shows your links again, now with a fourth one, <b>Turbo Hop</b>. Add it to the app like in step 5.</li>
+              </ol>
+              <p class="muted-s">
+                <span data-only="pc pi">Router can't forward a range? Skip this: everything else works without it.</span>
+                If the rule is missing, the app simply doesn't use Turbo Hop. Plain Turbo on port 443 stays as a backup,
+                and <code>sudo umbra hop off</code> turns it off again.
               </p>
             </div>
           </div>
@@ -675,6 +703,7 @@ sudo systemctl restart systemd-logind</code></pre>
             <div class="cmd"><code>sudo umbra status</code><span>Is it running?</span></div>
             <div class="cmd"><code>sudo umbra doctor</code><span>Find and explain problems</span></div>
             <div class="cmd"><code>sudo umbra address auto</code><span>Your IP changed: new links</span></div>
+            <div class="cmd"><code>sudo umbra hop on</code><span>Port hopping for Turbo (one more router rule)</span></div>
             <div class="cmd"><code>sudo umbra update</code><span>Newest engine and tools</span></div>
             <div class="cmd"><code>sudo umbra logs</code><span>Live log (<kbd>Ctrl</kbd> <kbd>C</kbd> to stop)</span></div>
             <div class="cmd"><code>sudo umbra repair</code><span>Rebuild the settings and restart</span></div>

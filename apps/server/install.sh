@@ -38,6 +38,11 @@ PORT="${UMBRA_PORT:-443}"
 LISTEN="${UMBRA_LISTEN:-0.0.0.0}"
 NO_SYSTEM="${UMBRA_NO_SYSTEM:-0}"        # 1 = don't touch apt/systemd/firewall (tests)
 XHTTP_SOCKET="${UMBRA_XHTTP_SOCKET:-@umbra-xhttp}"
+# Port hopping: Turbo also answers on this UDP range (redirected to $PORT), so blocking one
+# port doesn't stop it. Off until `umbra hop on`, because the router has to forward the range too.
+HOP_PORTS="${UMBRA_HOP_PORTS:-}"
+HOP_DEFAULT="20000-20999"
+HOP_UNIT="$PREFIX/etc/systemd/system/umbra-hop.service"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
 # The installer tries them in random order so not every Umbra server looks the same.
@@ -238,6 +243,135 @@ EOF
   systemctl enable umbra >/dev/null 2>&1
 }
 
+# ------------------------------------------------------------------ #
+# port hopping                                                       #
+# ------------------------------------------------------------------ #
+
+# A range like 20000-20999: unprivileged ports, not overlapping the main port
+valid_hop_range() {
+  [[ "$1" =~ ^([0-9]{4,5})-([0-9]{4,5})$ ]] || return 1
+  local a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}"
+  ((a >= 1024 && b <= 65535 && a < b && (PORT < a || PORT > b)))
+}
+
+# Firewall rules that send the whole range to Turbo's port. Tagged "umbra-hop" so they can be
+# found and removed again whatever range they were made for.
+hop_rules_clear() {
+  local ipt rule args
+  for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    while read -r rule; do
+      [[ -n "$rule" ]] || continue
+      read -ra args <<<"${rule/#-A /-D }"
+      "$ipt" -t nat "${args[@]}" 2>/dev/null || true
+    done < <("$ipt" -t nat -S PREROUTING 2>/dev/null | grep -- '--comment umbra-hop' || true)
+  done
+}
+
+hop_rules_apply() {
+  [[ -n "$HOP_PORTS" ]] || return 0
+  local spec=(PREROUTING -p udp --dport "${HOP_PORTS/-/:}" -m comment --comment umbra-hop -j REDIRECT --to-ports "$PORT")
+  iptables -t nat -A "${spec[@]}"
+  # IPv6 too where the kernel supports NAT for it; links normally use IPv4
+  if command -v ip6tables >/dev/null; then ip6tables -t nat -A "${spec[@]}" 2>/dev/null || true; fi
+}
+
+hop_rules_present() {
+  iptables -t nat -S PREROUTING 2>/dev/null | grep -q -- "--dport ${HOP_PORTS/-/:} .*--comment umbra-hop"
+}
+
+# A small service puts the rules back after every reboot
+hop_enable() {
+  [[ "$NO_SYSTEM" == "1" || -z "$HOP_PORTS" ]] && return 0
+  if ! command -v iptables >/dev/null; then
+    info "Installing iptables…"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
+  fi
+  cat > "$HOP_UNIT" <<EOF
+[Unit]
+Description=Umbra port hopping (UDP $HOP_PORTS to $PORT)
+Documentation=https://github.com/SwiftAkira/umbra
+After=network.target
+Before=umbra.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$BIN _hop up
+ExecStop=$BIN _hop down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable umbra-hop >/dev/null 2>&1
+  if ! systemctl restart umbra-hop || ! hop_rules_present; then
+    journalctl -u umbra-hop -n 10 --no-pager || true
+    die "Couldn't set up port hopping (see above). Turn it off again with: sudo umbra hop off"
+  fi
+}
+
+hop_disable() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  systemctl disable --now umbra-hop >/dev/null 2>&1 || true
+  rm -f "$HOP_UNIT"
+  systemctl daemon-reload
+  hop_rules_clear
+}
+
+# What the router (or cloud firewall) needs for hopping to work
+hop_hint() {
+  local lan pub
+  lan="$(lan_ip || true)"
+  pub="$(public_ip || true)"
+  say ""
+  if [[ -n "$lan" && "$lan" != "$pub" ]]; then
+    warn "${B}One more rule on your router:${R} forward ${B}UDP $HOP_PORTS${R} to ${B}$lan${R} (the same ports on the inside)"
+    say "      ${D}On a cloud server instead? Allow UDP $HOP_PORTS in your provider's firewall.${R}"
+  else
+    info "If your provider has a firewall in its dashboard, allow UDP $HOP_PORTS there."
+  fi
+  info "Until that's done the app just won't use Turbo Hop; everything else keeps working."
+}
+
+cmd_hop() {
+  need_root hop
+  load_state
+  case "${1:-status}" in
+    on)
+      local range="${2:-${HOP_PORTS:-$HOP_DEFAULT}}"
+      valid_hop_range "$range" || die "Use a range like $HOP_DEFAULT (ports 1024 to 65535, not including $PORT)."
+      HOP_PORTS="$range"
+      save_state
+      fix_permissions
+      hop_enable
+      ok "Port hopping is on: Turbo now also answers on UDP $HOP_PORTS"
+      hop_hint
+      cmd_share me
+      if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
+        info "Other devices get the new Turbo Hop link with: sudo umbra share <device>"
+      fi
+      ;;
+    off)
+      hop_disable
+      HOP_PORTS=""
+      save_state
+      fix_permissions
+      ok "Port hopping is off. In the app, you can remove the Turbo Hop server."
+      ;;
+    status)
+      if [[ -n "$HOP_PORTS" ]]; then
+        ok "Port hopping is on: UDP $HOP_PORTS → $PORT"
+      else
+        info "Port hopping is off. Turn it on with: sudo umbra hop on"
+      fi
+      ;;
+    _up) hop_rules_clear; hop_rules_apply ;;
+    _down) hop_rules_clear ;;
+    *) die "Usage: sudo umbra hop on [range] | off | status" ;;
+  esac
+}
+
 restart_service() {
   [[ "$NO_SYSTEM" == "1" ]] && return 0
   systemctl restart umbra
@@ -281,6 +415,7 @@ PUBLIC_KEY='$PUBLIC_KEY'
 XHTTP_PATH='$XHTTP_PATH'
 HY2_OBFS='$HY2_OBFS'
 HY2_PIN='$HY2_PIN'
+HOP_PORTS='$HOP_PORTS'
 EOF
   umask 022
 }
@@ -474,6 +609,10 @@ links_for() {
       "$uuid" "$host" "$PORT" "$(urlencode "$XHTTP_PATH")" "$TARGET" "$PUBLIC_KEY" "$sid" "$(urlencode "$label · Stealth+")"
     printf 'hysteria2://%s@%s:%s/?sni=%s&obfs=salamander&obfs-password=%s&insecure=1&pinSHA256=%s#%s\n' \
       "$pass" "$host" "$PORT" "$TARGET" "$HY2_OBFS" "$HY2_PIN" "$(urlencode "$label · Turbo")"
+    # Same server, hopping across the port range (mport is the usual name for it in links)
+    [[ -n "${HOP_PORTS:-}" ]] &&
+      printf 'hysteria2://%s@%s:%s/?sni=%s&obfs=salamander&obfs-password=%s&insecure=1&pinSHA256=%s&mport=%s#%s\n' \
+        "$pass" "$host" "$PORT" "$TARGET" "$HY2_OBFS" "$HY2_PIN" "$HOP_PORTS" "$(urlencode "$label · Turbo Hop")"
     return 0
   done < "$USERS"
   return 1
@@ -489,7 +628,7 @@ cmd_share() {
 
   say ""
   say "  ${B}Connection for \"$name\"${R}"
-  say "  ${D}Open the Umbra app → Add a server → Paste. Copy ALL three lines below (one paste);${R}"
+  say "  ${D}Open the Umbra app → Add your server → Paste from clipboard. Copy ALL the lines below, in one go;${R}"
   say "  ${D}the app uses whichever works best and switches automatically if one gets blocked.${R}"
   say ""
   printf '%s\n' "$links" | sed 's/^/    /'
@@ -551,6 +690,10 @@ cmd_install() {
     [[ -n "$ADDRESS" ]] || die "Couldn't detect your public IP. Run again with UMBRA_ADDRESS=your.ip.or.domain"
   fi
   ok "Apps will connect to $ADDRESS:$PORT"
+  [[ -n "${UMBRA_HOP_PORTS:-}" ]] && HOP_PORTS="$UMBRA_HOP_PORTS"
+  if [[ -n "$HOP_PORTS" ]] && ! valid_hop_range "$HOP_PORTS"; then
+    die "UMBRA_HOP_PORTS should be a range like $HOP_DEFAULT (ports 1024 to 65535, not including $PORT)."
+  fi
   save_state
 
   step "5/6  Starting the VPN service"
@@ -560,10 +703,13 @@ cmd_install() {
   tune_network
   open_firewall
   restart_service
+  hop_enable
   ok "Umbra is running and starts automatically after a reboot"
+  [[ -n "$HOP_PORTS" ]] && ok "Port hopping is on: Turbo also answers on UDP $HOP_PORTS"
 
   step "6/6  Done"
   home_network_hint
+  [[ -n "$HOP_PORTS" ]] && hop_hint
   cmd_share me
   say "  ${B}Useful commands${R}"
   say "    sudo umbra share         show this link and QR code again"
@@ -635,6 +781,7 @@ cmd_status() {
   say "    Address   $ADDRESS:$PORT"
   say "    Cover     $TARGET"
   say "    Devices   $(grep -cv '^\s*$' "$USERS")"
+  if [[ -n "$HOP_PORTS" ]]; then say "    Hopping   UDP $HOP_PORTS"; else say "    Hopping   off  ${D}(sudo umbra hop on)${R}"; fi
   say "    Core      Xray $(xray_version)"
   say ""
 }
@@ -647,6 +794,9 @@ cmd_doctor() {
   if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra; then ok "Service is running"; else warn "Service is NOT running → sudo umbra restart"; problems=1; fi
   if ss -H -ltn "sport = :$PORT" 2>/dev/null | grep -q .; then ok "Listening on TCP $PORT"; else warn "Nothing listening on TCP $PORT"; problems=1; fi
   if ss -H -lun "sport = :$PORT" 2>/dev/null | grep -q .; then ok "Listening on UDP $PORT"; else warn "Nothing listening on UDP $PORT"; problems=1; fi
+  if [[ -n "$HOP_PORTS" && "$NO_SYSTEM" != "1" ]]; then
+    if hop_rules_present; then ok "Port hopping: UDP $HOP_PORTS goes to $PORT"; else warn "Port hopping is on, but its firewall rule is missing → sudo umbra repair"; problems=1; fi
+  fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
   pub="$(public_ip || true)"
   if [[ -z "$pub" ]]; then
@@ -662,7 +812,7 @@ cmd_doctor() {
   fi
   lan="$(lan_ip || true)"
   if [[ -n "$lan" && "$lan" != "$pub" ]]; then
-    info "Behind a router: make sure TCP+UDP $PORT are forwarded to $lan (cloud server: open them in its firewall)"
+    info "Behind a router: make sure TCP+UDP $PORT${HOP_PORTS:+ and UDP $HOP_PORTS} are forwarded to $lan (cloud server: open them in its firewall)"
     local hop=""
     if ! command -v tracepath >/dev/null && ! command -v traceroute >/dev/null; then
       info "Can't check for CGNAT (no tracepath). Install it with: sudo apt install iputils-tracepath"
@@ -716,6 +866,7 @@ cmd_update() {
   render_config
   fix_permissions
   restart_service
+  hop_enable
   ok "Up to date"
 }
 
@@ -726,12 +877,14 @@ cmd_repair() {
   fix_permissions
   write_service
   restart_service
+  hop_enable
   ok "Config rebuilt and service restarted"
 }
 
 cmd_uninstall() {
   need_root uninstall
   confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
+  hop_disable
   if [[ "$NO_SYSTEM" != "1" ]]; then
     systemctl disable --now umbra >/dev/null 2>&1 || true
     rm -f "$UNIT" "$SYSCTL"
@@ -759,6 +912,7 @@ cmd_help() {
     status             is it running? which address?
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
+    hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
     update             update Xray and this tool
@@ -786,6 +940,8 @@ main() {
     status) cmd_status ;;
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
+    hop | hopping) cmd_hop "$@" ;;
+    _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;
     update | upgrade) cmd_update ;;

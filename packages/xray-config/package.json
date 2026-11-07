@@ -11,7 +11,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "validate": "node scripts/validate-with-xray.mjs"
+    "validate": "vitest run test/xray.test.ts"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

@@ -12,6 +12,24 @@ export class ConfigError extends Error {
 
 export const proxyTag = (i: number) => `${TAGS.proxyPrefix}-${i}`;
 
+/**
+ * XHTTP multiplexing (client side only, so it works with any server):
+ * many connections share a few HTTP/2 connections, which blurs the
+ * "handshake inside a handshake" pattern censors look for, and each
+ * HTTP/2 connection is retired after a random 5–45 minutes, so there's
+ * never one long, heavy flow to single out. Xray's default would be 3
+ * connections kept for 30–50 minutes.
+ */
+export const XMUX = {
+  maxConcurrency: "16-32",
+  cMaxReuseTimes: "64-128",
+  hMaxRequestTimes: "600-900",
+  hMaxReusableSecs: "300-2700",
+};
+
+/** Hysteria2 port hopping: a new server port (and local socket) every 10–30 s */
+export const HOP_INTERVAL = "10-30";
+
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const isIp = (h: string) => IPV4_RE.test(h) || h.includes(":");
 
@@ -72,7 +90,10 @@ function streamSettings(p: ProxyProfile): Json {
       const x: Json = { path: t.path || "/" };
       if (t.host) x.host = t.host;
       if (t.mode) x.mode = t.mode;
-      if (t.extra) x.extra = t.extra;
+      // Xray reads everything but host/path/mode from "extra" when a link has one,
+      // so our multiplexing goes in there unless the link brings its own.
+      if (t.extra) x.extra = "xmux" in t.extra ? t.extra : { ...t.extra, xmux: XMUX };
+      else x.xmux = XMUX;
       ss.xhttpSettings = x;
       break;
     }
@@ -113,14 +134,20 @@ function hysteriaOutbound(p: ProxyProfile, tag: string): Json {
   delete (tls as Json).fingerprint; // QUIC has no uTLS fingerprint
   const h = p.hysteria ?? {};
   const finalmask: Json = {};
-  if (h.obfsPassword) finalmask.udp = [{ type: "salamander", settings: { password: h.obfsPassword } }];
+  const udp: Json[] = [];
+  if (h.obfsPassword) udp.push({ type: "salamander", settings: { password: h.obfsPassword } });
+  // Port hopping goes last: Xray 26.10.31 refuses it anywhere else ("incorrect index")
+  if (h.hopPorts) {
+    const every = h.hopInterval && h.hopInterval >= 5 ? String(h.hopInterval) : HOP_INTERVAL;
+    udp.push({ type: "udphop", settings: { mode: "intervalLocal,intervalRemote", interval: every, remotePorts: h.hopPorts } });
+  }
+  if (udp.length) finalmask.udp = udp;
   const quic: Json = { congestion: "bbr" };
   if (h.upMbps) {
     quic.congestion = "brutal";
     quic.brutalUp = `${h.upMbps} mbps`;
     if (h.downMbps) quic.brutalDown = `${h.downMbps} mbps`;
   }
-  if (h.hopPorts) quic.udpHop = { ports: h.hopPorts, interval: h.hopInterval ? String(h.hopInterval) : "5-10" };
   finalmask.quicParams = quic;
 
   const ss: Json = {

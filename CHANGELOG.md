@@ -4,6 +4,12 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ## Unreleased
 
+### Getting through
+
+- **Port hopping for Turbo:** `sudo umbra hop on` makes Turbo also answer on UDP 20000–20999 and adds a fourth link, **Turbo Hop**, that jumps to a new port every 10–30 seconds, so blocking one port (as in the late-October 2026 wave) doesn't stop it. It needs one more router rule, so it's off until you turn it on; plain Turbo on 443 stays as a backup
+- **Stealth+ is harder to single out:** the app now multiplexes many connections over a few HTTP/2 connections and retires each one after a random 5–45 minutes, so there's no single long, heavy flow. Works with every existing server; no new links needed
+- Links with a port range (`mport`) now really hop. Before, the app passed the range to Xray in an old format that Xray 26.10.31 quietly ignored
+
 ### Apps
 
 - **Clearer help when macOS says "Umbra Not Opened":** the Mac installer window, the website, the README and the release notes now walk you through opening it (Done → Privacy & Security → Open Anyway), with a Terminal one-liner as an alternative
