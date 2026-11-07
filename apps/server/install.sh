@@ -65,6 +65,10 @@ die()   { printf '\n%s✗ %s%s\n\n' "$ERR" "$*" "$R" >&2; exit 1; }
 
 trap 'die "Something went wrong on line $LINENO. Run it again; it is safe to repeat. If it keeps failing, open an issue with the output above."' ERR
 
+# First line of `xray version` ("Xray 26.10.31 (…)") → "26.10.31". awk reads all the output,
+# so xray never gets SIGPIPE (with `head -1` it sometimes did, which tripped the ERR trap).
+xray_version() { "$XRAY" version 2>/dev/null | awk 'NR == 1 { print $2 }'; }
+
 # Read an answer from the keyboard even when the script itself arrives through a pipe
 ask() {
   local prompt="$1" default="${2:-}" reply=""
@@ -140,14 +144,14 @@ install_xray() {
   info "Downloading Xray $XRAY_VERSION ($asset)…"
   curl -fsSL --retry 3 -o "$tmp/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset"
   curl -fsSL --retry 3 -o "$tmp/xray.dgst" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset.dgst"
-  expected="$(grep -iE '^SHA2?-?256' "$tmp/xray.dgst" | head -1 | sed -E 's/.*= *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+  expected="$(grep -m1 -iE '^SHA2?-?256' "$tmp/xray.dgst" | sed -E 's/.*= *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')"
   sum="$(sha256sum "$tmp/xray.zip" | cut -d' ' -f1)"
   [[ -n "$expected" && "$sum" == "$expected" ]] || die "The Xray download failed its checksum. Try again later."
   mkdir -p "$LIB"
   unzip -o -q "$tmp/xray.zip" xray geoip.dat geosite.dat -d "$LIB"
   chmod 755 "$XRAY"
   rm -rf "$tmp"
-  ok "Xray $("$XRAY" version | head -1 | awk '{print $2}') installed (checksum verified)"
+  ok "Xray $(xray_version) installed (checksum verified)"
 }
 
 install_self() {
@@ -291,7 +295,7 @@ public_ip() {
 }
 
 lan_ip() {
-  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") print $(i+1)}' | head -1
+  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") { print $(i+1); exit }}'
 }
 
 pick_target() {
@@ -614,7 +618,7 @@ cmd_status() {
   say "    Address   $ADDRESS:$PORT"
   say "    Cover     $TARGET"
   say "    Devices   $(grep -cv '^\s*$' "$USERS")"
-  say "    Core      Xray $("$XRAY" version 2>/dev/null | head -1 | awk '{print $2}')"
+  say "    Core      Xray $(xray_version)"
   say ""
 }
 
