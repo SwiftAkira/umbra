@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/i
 Two minutes later it prints your connection links and a QR code. Running it at home? Forward **TCP + UDP port 443** on your router.
 
 > [!TIP]
-> **A home internet connection is the best place for your server.** China blocks cloud and VPS IP ranges first; a normal household IP is far less likely to end up on a list. The [step-by-step guide](docs/server-setup.md) covers everything, from installing Ubuntu to router settings, CGNAT and dynamic IPs.
+> **A home internet connection is the best place for your server.** China blocks cloud and VPS IP ranges first; a normal household IP is far less likely to end up on a list. The [interactive setup guide](https://swiftakira.github.io/umbra/setup/) walks you through it step by step and fills in the commands for you. The [written guide](docs/server-setup.md) has the same steps, plus CGNAT, dynamic IPs and troubleshooting.
 
 <a id="get-the-app"></a>
 

@@ -2,6 +2,18 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### Website
+
+- **A step-by-step server setup page** at [swiftakira.github.io/umbra/setup](https://swiftakira.github.io/umbra/setup/): pick a laptop, a Raspberry Pi or a cloud server, type your username and server address once, and every command on the page is filled in for you. Tick off steps as you go (it remembers where you were), with a fix-it list for when something doesn't work
+
+### Server
+
+- `umbra doctor` now really detects CGNAT (it looks at the first hops of a trace; before, it could never see it)
+- After `umbra address auto`, it reminds you that other devices need their new links too, and says so clearly if it can't find your public IP
+- The setup guide matches what the installer and the app actually say, and covers cloud firewalls, keeping a laptop awake with the lid closed, and what "Server not answering" means
+
 ## [0.1.2] - 2026-11-07
 
 ### Apps

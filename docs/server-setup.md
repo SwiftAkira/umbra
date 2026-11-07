@@ -232,7 +232,7 @@ can't work then. `sudo umbra doctor` looks for it and tells you. To check by han
 
 ## 5. Add it to the app
 
-1. Install Umbra on your phone or computer ([downloads](../README.md#2--get-the-app)).
+1. Install Umbra on your phone or computer ([downloads](../README.md#get-the-app)).
 2. Get the three links onto that device:
    - **Easiest:** in your SSH window on the laptop, select all three lines and copy them. Send them
      to yourself through something end-to-end encrypted (e.g. Signal's *Note to Self*, or AirDrop).

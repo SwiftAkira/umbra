@@ -7,8 +7,9 @@ command for managing it.
 curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
 ```
 
-**New to this? Follow the [step-by-step guide](../../docs/server-setup.md).** It covers home vs.
-cloud, installing Ubuntu, router port forwarding, CGNAT and dynamic IPs.
+**New to this? Follow the [interactive setup guide](https://swiftakira.github.io/umbra/setup/)** or the
+[written one](../../docs/server-setup.md). They cover home vs. cloud, installing Ubuntu, router port
+forwarding, CGNAT and dynamic IPs.
 
 ## What you get
 
@@ -29,7 +30,7 @@ sudo umbra add <device>     new link for another device / person
 sudo umbra remove <device>  revoke a device
 sudo umbra list             devices
 sudo umbra status           running? address? version?
-sudo umbra doctor           checks ports, public IP, CGNAT, config, and explains problems
+sudo umbra doctor           checks the service, ports, public IP, CGNAT and config, and explains problems
 sudo umbra address <host>   change the address in links (IP, domain or "auto")
 sudo umbra logs             live log
 sudo umbra update           update Xray + this tool
