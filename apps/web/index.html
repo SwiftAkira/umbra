@@ -29,14 +29,14 @@
           </mask>
         </defs>
         <circle cx="100" cy="100" r="72" fill="none" stroke="#87837a" stroke-opacity=".4" stroke-width="1.2" />
-        <circle class="intro__sun" cx="100" cy="100" r="72" fill="#de8a6a" mask="url(#intro-mask)" />
+        <circle cx="100" cy="100" r="72" fill="#de8a6a" mask="url(#intro-mask)" />
       </svg>
     </div>
 
     <header class="nav">
-      <div class="nav__pill">
+      <div class="nav__bar">
         <a class="nav__brand" href="#top" aria-label="Umbra, back to top">
-          <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
             <defs>
               <mask id="nav-mask">
                 <rect width="32" height="32" fill="#fff" />
@@ -48,167 +48,201 @@
           </svg>
           <span>umbra</span>
         </a>
-        <span class="nav__section mono" aria-hidden="true">
-          <span class="nav__num">01</span><span class="nav__sep">·</span><span class="nav__label">Get through</span>
-        </span>
         <nav class="nav__links" aria-label="Main">
-          <a class="nav__link" href="#how">How</a>
-          <a class="nav__link" href="#app">App</a>
-          <a class="nav__link" href="#server">Server</a>
-          <a class="nav__link nav__gh" href="https://github.com/SwiftAkira/umbra" target="_blank" rel="noopener">GitHub</a>
-          <a class="btn btn--sm btn--light" href="#download">Download</a>
+          <a class="nav__link" href="#how">How it works</a>
+          <a class="nav__link" href="#app">The app</a>
+          <a class="nav__link" href="#server">Your server</a>
+          <a class="nav__link" href="https://github.com/SwiftAkira/umbra" target="_blank" rel="noopener">GitHub</a>
         </nav>
-        <i class="nav__progress" aria-hidden="true"></i>
+        <a class="btn btn--sm btn--light" href="#download">Download</a>
       </div>
     </header>
 
     <main>
-      <!-- 01 · HERO ---------------------------------------------------- -->
-      <section class="hero" id="top" data-label="Get through">
-        <canvas class="hero__dither" aria-hidden="true"></canvas>
-        <div class="wall" aria-hidden="true">
-          <div class="wall__plane">
-            <div class="wall__col"></div>
-            <div class="wall__col"></div>
-            <div class="wall__col"></div>
-            <div class="wall__col"></div>
+      <!-- HERO: a live, clickable Umbra ---------------------------------- -->
+      <section class="hero" id="top">
+        <canvas class="hero__field" aria-hidden="true"></canvas>
+        <div class="container hero__grid">
+          <div class="hero__copy">
+            <span class="chip"><i class="chip__dot"></i>Open source · free for personal use</span>
+            <h1 class="hero__title">Your own private VPN, built to <em>get through.</em></h1>
+            <p class="lead">
+              Run the server at home in one command. Then use Instagram, Google and WhatsApp from anywhere, even inside
+              China. No accounts, no subscription, nobody in the middle.
+            </p>
+            <div class="hero__cta">
+              <a class="btn btn--accent" id="cta-download" href="#download">
+                <span class="btn__label">Download</span>
+                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v9m0 0 4-4m-4 4L4 7M3 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </a>
+              <a class="btn btn--ghost" href="#server">Set up a server</a>
+            </div>
+            <p class="hero__platforms">macOS · Windows · Linux · Android · iOS</p>
           </div>
-        </div>
-        <div class="hero__shade" aria-hidden="true"></div>
 
-        <div class="hero__content container">
-          <span class="chip"><i class="chip__dot"></i>Open source · free for personal use</span>
-          <h1 class="display hero__title">
-            <span class="hero__line">Built to</span>
-            <span class="hero__line">get <em>through.</em></span>
-          </h1>
-          <p class="lead hero__lead">
-            Your own private VPN. Run the server at home in one command, then use Instagram, Google and WhatsApp from
-            anywhere, even inside China.
-          </p>
-          <div class="hero__cta">
-            <a class="btn btn--accent" id="cta-download" href="#download">
-              <span class="btn__label">Download</span>
-              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v9m0 0 4-4m-4 4L4 7M3 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </a>
-            <a class="btn btn--ghost" href="#server">Set up a server</a>
+          <!-- The app's home screen, live -->
+          <div class="demo" aria-label="Try it: a live preview of the Umbra app">
+            <div class="demo__card">
+              <div class="demo__top">
+                <span class="demo__brand">umbra</span>
+                <span class="demo__state"><i></i><span class="demo__state-text">Not protected</span></span>
+              </div>
+
+              <div class="orb">
+                <canvas class="orb__halo" aria-hidden="true"></canvas>
+                <svg class="orb__ring" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="96" /></svg>
+                <button class="orb__btn" type="button" aria-pressed="false" aria-label="Connect">
+                  <svg class="orb__icon orb__icon--power" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7.1 6.6a7 7 0 1 0 9.8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <svg class="orb__icon orb__icon--shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.2 3 7.8 7 9.5 4-1.7 7-5.3 7-9.5V6l-7-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m9 12 2.2 2.2L15.5 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+
+              <div class="demo__status">
+                <b class="demo__title">Not connected</b>
+                <span class="demo__sub">Tap to connect</span>
+              </div>
+
+              <div class="demo__server">
+                <i class="flag flag--nl" aria-hidden="true"></i>
+                <span><b>Home</b><small>Automatic · Amsterdam</small></span>
+                <span class="demo__lat"><span class="demo__lat-num">–</span> ms</span>
+              </div>
+
+              <div class="demo__stats">
+                <div class="stat">
+                  <small>Download</small>
+                  <b><span class="stat__down">0</span> <em>MB/s</em></b>
+                </div>
+                <div class="stat">
+                  <small>Upload</small>
+                  <b><span class="stat__up">0</span> <em>MB/s</em></b>
+                </div>
+              </div>
+
+              <div class="demo__where">
+                <small>Websites see you in</small>
+                <div class="demo__place">
+                  <i class="flag flag--cn" aria-hidden="true"></i>
+                  <b class="demo__city">Shanghai, China</b>
+                </div>
+              </div>
+            </div>
+            <span class="demo__hint">↑ Tap the button to try it</span>
           </div>
-          <ul class="hero__platforms mono" aria-label="Platforms">
-            <li>macOS</li>
-            <li>Windows</li>
-            <li>Linux</li>
-            <li>Android</li>
-            <li>iOS</li>
-          </ul>
         </div>
-        <a class="hero__scroll mono" href="#how" aria-label="Scroll to how it works"><i></i>Scroll</a>
+
+        <ul class="container promises" aria-label="What Umbra doesn't do">
+          <li><b>No accounts</b><span>Nothing to sign up for.</span></li>
+          <li><b>No subscription</b><span>It runs on your own computer.</span></li>
+          <li><b>No tracking</b><span>No analytics, no telemetry.</span></li>
+          <li><b>Nobody in the middle</b><span>Only you see your traffic.</span></li>
+        </ul>
       </section>
 
-      <!-- MARQUEE ------------------------------------------------------- -->
-      <section class="marquee" aria-label="What Umbra doesn't do">
-        <div class="marquee__row">
-          <div class="marquee__track">
-            <span>No accounts</span><i class="marquee__mark"></i>
-            <span class="outline">No subscription</span><i class="marquee__mark"></i>
-            <span>No tracking</span><i class="marquee__mark"></i>
-            <span class="outline">Nobody in the middle</span><i class="marquee__mark"></i>
-          </div>
-        </div>
-      </section>
-
-      <!-- 02 · HOW IT GETS THROUGH ------------------------------------- -->
-      <section class="journey" id="how" data-label="How it gets through">
+      <!-- HOW IT GETS THROUGH -------------------------------------------- -->
+      <section class="journey" id="how">
         <div class="journey__pin">
           <div class="container journey__head">
-            <span class="eyebrow mono">02 — How it gets through</span>
-            <h2 class="display reveal">Hidden in <em>plain sight.</em></h2>
+            <span class="eyebrow">How it gets through</span>
+            <h2 class="h2 reveal">Hidden in plain sight.</h2>
           </div>
 
           <div class="journey__stage container">
             <svg class="journey__line" aria-hidden="true"><path class="journey__track" /><path class="journey__glow" /></svg>
-            <div class="node node--phone" data-node="0">
+            <div class="node" data-node="0">
               <div class="node__icon">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
               </div>
-              <b>Your phone</b><span class="mono">Shanghai</span>
+              <b>Your phone</b><span>In China</span>
             </div>
             <div class="node node--wall" data-node="1">
               <div class="gfw"><canvas aria-hidden="true"></canvas><i class="gfw__scan"></i></div>
-              <b>The Great Firewall</b><span class="mono gfw__verdict">Inspecting…</span>
+              <b>The Great Firewall</b><span class="gfw__verdict">Inspecting…</span>
             </div>
-            <div class="node node--home" data-node="2">
+            <div class="node" data-node="2">
               <div class="node__icon">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11 12 4l8.5 7M6 9.5V20h12V9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
               </div>
-              <b>Your server</b><span class="mono">Amsterdam · at home</span>
+              <b>Your server</b><span>At home</span>
             </div>
-            <div class="node node--net" data-node="3">
+            <div class="node" data-node="3">
               <div class="node__icon">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 12h17M12 3.5c2.6 2.6 3.6 5.5 3.6 8.5s-1 5.9-3.6 8.5M12 3.5C9.4 6.1 8.4 9 8.4 12s1 5.9 3.6 8.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
               </div>
-              <b>The open internet</b><span class="mono">Instagram · Google · WhatsApp</span>
+              <b>The open internet</b><span>Instagram, Google, WhatsApp</span>
             </div>
-            <div class="packet" aria-hidden="true"><i></i><span class="packet__tag mono">your traffic</span></div>
+            <div class="packet" aria-hidden="true"><i></i><span class="packet__tag">your traffic</span></div>
           </div>
 
           <ol class="journey__steps container">
-            <li class="step"><span class="mono">1</span>Your phone wraps everything it sends in a disguise.</li>
-            <li class="step"><span class="mono">2</span>The firewall sees an ordinary visit to a big website, and lets it pass.</li>
-            <li class="step"><span class="mono">3</span>Your server at home unwraps it and fetches the real thing.</li>
+            <li class="step">Your phone encrypts everything and shapes it to look like ordinary web browsing.</li>
+            <li class="step">The firewall can't tell it apart from a normal visit to an everyday website, so it lets it pass.</li>
+            <li class="step">Your server at home unwraps it and fetches the real page for you.</li>
           </ol>
         </div>
       </section>
 
-      <!-- 03 · METHODS -------------------------------------------------- -->
-      <section class="methods" id="methods" data-label="Three disguises">
-        <div class="methods__pin">
-          <div class="container methods__head">
-            <span class="eyebrow mono">03 — Three disguises, one port</span>
-            <h2 class="display reveal">If one gets blocked,<br />the <em>next</em> takes over.</h2>
-          </div>
-          <div class="methods__track">
-            <article class="mcard">
-              <span class="mcard__num" aria-hidden="true">1</span>
-              <div class="mcard__body">
-                <canvas class="mcard__art" data-art="stealth" aria-hidden="true"></canvas>
-                <h3>Stealth</h3>
-                <p class="mcard__tech mono">VLESS · REALITY · Vision · TCP 443</p>
-                <p>Borrows the handshake of a real, big website. To the firewall it looks exactly like a visit to it.</p>
+      <!-- FAILOVER ------------------------------------------------------- -->
+      <section class="failover" id="failover">
+        <div class="failover__pin">
+          <div class="container failover__grid">
+            <div class="failover__copy">
+              <span class="eyebrow">Three ways in</span>
+              <h2 class="h2 reveal">If one gets blocked, the next takes over.</h2>
+              <p class="lead">
+                Your server speaks three disguises on one port. Automatic mode tests them every 30 seconds and always
+                uses the fastest one that still works.
+              </p>
+              <dl class="methods">
+                <div><dt><span class="badge badge--stealth">Stealth</span></dt><dd>Borrows the handshake of a real, big website.</dd></div>
+                <div><dt><span class="badge badge--plus">Stealth+</span></dt><dd>Genuine HTTP/2 traffic, a different shape.</dd></div>
+                <div><dt><span class="badge badge--turbo">Turbo</span></dt><dd>Runs over UDP. Fast on crowded networks.</dd></div>
+              </dl>
+            </div>
+
+            <div class="servers" aria-label="Automatic mode switching servers">
+              <div class="servers__head">
+                <b>Servers</b>
+                <span class="servers__count">3 ways in</span>
               </div>
-            </article>
-            <article class="mcard">
-              <span class="mcard__num" aria-hidden="true">2</span>
-              <div class="mcard__body">
-                <canvas class="mcard__art" data-art="xhttp" aria-hidden="true"></canvas>
-                <h3>Stealth+</h3>
-                <p class="mcard__tech mono">VLESS · XHTTP · REALITY · same port</p>
-                <p>Genuine HTTP/2 traffic with a different shape, for the days the first disguise draws attention.</p>
+              <div class="servers__auto">
+                <span class="servers__spark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+                </span>
+                <span><b>Automatic</b><small>Uses the fastest one that works</small></span>
+                <i class="radio radio--on" aria-hidden="true"></i>
               </div>
-            </article>
-            <article class="mcard">
-              <span class="mcard__num" aria-hidden="true">3</span>
-              <div class="mcard__body">
-                <canvas class="mcard__art" data-art="turbo" aria-hidden="true"></canvas>
-                <h3>Turbo</h3>
-                <p class="mcard__tech mono">Hysteria2 · Salamander · UDP 443</p>
-                <p>A different layer entirely. Fast on lossy, crowded networks where TCP crawls.</p>
+              <div class="servers__list">
+                <div class="srow" data-row="turbo">
+                  <i class="flag flag--nl" aria-hidden="true"></i>
+                  <span class="srow__name"><b>Home</b><span class="badge badge--turbo">Turbo</span></span>
+                  <span class="srow__lat"><i></i><span>71 ms</span></span>
+                  <span class="srow__use">In use</span>
+                </div>
+                <div class="srow" data-row="stealth">
+                  <i class="flag flag--nl" aria-hidden="true"></i>
+                  <span class="srow__name"><b>Home</b><span class="badge badge--stealth">Stealth</span></span>
+                  <span class="srow__lat"><i></i><span>84 ms</span></span>
+                  <span class="srow__use">In use</span>
+                </div>
+                <div class="srow" data-row="plus">
+                  <i class="flag flag--nl" aria-hidden="true"></i>
+                  <span class="srow__name"><b>Home</b><span class="badge badge--plus">Stealth+</span></span>
+                  <span class="srow__lat"><i></i><span>96 ms</span></span>
+                  <span class="srow__use">In use</span>
+                </div>
               </div>
-            </article>
-            <article class="mcard mcard--auto">
-              <span class="mcard__num" aria-hidden="true">A</span>
-              <div class="mcard__body">
-                <canvas class="mcard__art" data-art="auto" aria-hidden="true"></canvas>
-                <h3>Automatic</h3>
-                <p class="mcard__tech mono">All three, tested every 30 s</p>
-                <p>Uses the fastest one that works and moves your traffic over before you notice a block.</p>
+              <div class="toast" role="status">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.6M4 20v-4h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span><b>Turbo was blocked</b><small>Switched to Stealth. You didn't notice a thing.</small></span>
               </div>
-            </article>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- 04 · THE APP -------------------------------------------------- -->
-      <section class="app" id="app" data-label="The app">
+      <!-- THE APP --------------------------------------------------------- -->
+      <section class="app" id="app">
         <div class="container app__grid">
           <div class="app__device">
             <div class="phone">
@@ -221,8 +255,8 @@
             </div>
           </div>
           <div class="app__copy">
-            <span class="eyebrow mono">04 — The app</span>
-            <h2 class="display reveal">Calm on<br />the <em>outside.</em></h2>
+            <span class="eyebrow">The app</span>
+            <h2 class="h2 reveal">Calm on the outside.</h2>
             <div class="feature" data-screen="0">
               <h3>One big button.</h3>
               <p>Tap it and you're through. Live download and upload speeds, latency, and the location websites see, all at a glance.</p>
@@ -243,23 +277,23 @@
         </div>
 
         <div class="container bento">
-          <div class="tile tile--speed">
-            <span class="eyebrow mono">Live</span>
-            <div class="tile__big"><span class="num" data-count="9.2">0</span><small>MB/s</small></div>
-            <p>Real speeds, a 90-second traffic graph, and data per session.</p>
+          <div class="tile tile--wide">
+            <span class="eyebrow">It tells you</span>
+            <h3>Server not answering? You'll know.</h3>
+            <p>If your server is off or a network blocks it, Umbra says so instead of pretending you're protected.</p>
           </div>
           <div class="tile">
-            <span class="eyebrow mono">Private</span>
+            <span class="eyebrow">Private</span>
             <h3>No accounts. No analytics.</h3>
             <p>The app only talks to your own server.</p>
           </div>
           <div class="tile">
-            <span class="eyebrow mono">Discreet</span>
+            <span class="eyebrow">Discreet</span>
             <h3>Low glow, neutral name.</h3>
             <p>And a switch that hides your IP for screenshots.</p>
           </div>
-          <div class="tile tile--platforms">
-            <span class="eyebrow mono">Everywhere</span>
+          <div class="tile tile--wide">
+            <span class="eyebrow">Everywhere</span>
             <div class="tile__big"><span class="num" data-count="5">0</span><small>platforms</small></div>
             <p>macOS, Windows, Linux, Android and iOS, from one codebase.</p>
           </div>
@@ -272,12 +306,12 @@
         </div>
       </section>
 
-      <!-- 05 · SERVER ---------------------------------------------------- -->
-      <section class="server" id="server" data-label="Your server">
+      <!-- YOUR SERVER ----------------------------------------------------- -->
+      <section class="server" id="server">
         <div class="container server__grid">
           <div class="server__copy">
-            <span class="eyebrow mono">05 — Your server</span>
-            <h2 class="display reveal">One command.<br /><em>Two minutes.</em></h2>
+            <span class="eyebrow">Your server</span>
+            <h2 class="h2 reveal">One command. Two minutes.</h2>
             <p class="lead">
               An old laptop, a Raspberry Pi or a cloud server will do. A home connection is best: China blocks cloud
               ranges first, and a household IP looks like any other.
@@ -287,14 +321,14 @@
           <div class="term" role="group" aria-label="Install command">
             <div class="term__bar">
               <i></i><i></i><i></i>
-              <span class="mono">home-server — bash</span>
-              <button class="term__copy mono" type="button">Copy</button>
+              <span>home-server — bash</span>
+              <button class="term__copy" type="button">Copy</button>
             </div>
-            <pre class="term__body mono"><code><span class="t-prompt">$</span> <span class="t-cmd" data-cmd="curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash"></span><span class="t-caret"></span>
+            <pre class="term__body"><code><span class="t-prompt">$</span> <span class="t-cmd" data-cmd="curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash"></span><span class="t-caret"></span>
 <span class="t-out"><span class="t-brand">◐ umbra</span>  server installer</span>
 <span class="t-out"><b>●</b> 1/6  Checking this computer    <span class="t-ok">✓ Ubuntu 24.04 LTS</span></span>
-<span class="t-out"><b>●</b> 2/6  Installing                <span class="t-ok">✓ Xray (checksum verified)</span></span>
-<span class="t-out"><b>●</b> 3/6  Creating your keys        <span class="t-ok">✓ looks like www.microsoft.com</span></span>
+<span class="t-out"><b>●</b> 2/6  Installing                <span class="t-ok">✓ Xray, checksum verified</span></span>
+<span class="t-out"><b>●</b> 3/6  Creating your keys        <span class="t-ok">✓ disguise ready</span></span>
 <span class="t-out"><b>●</b> 4/6  Finding your address      <span class="t-ok">✓ 203.0.113.7:443</span></span>
 <span class="t-out"><b>●</b> 5/6  Starting the VPN service  <span class="t-ok">✓ running</span></span>
 <span class="t-out"><b>●</b> 6/6  Done. Your links and QR code are ready.</span></code></pre>
@@ -302,36 +336,36 @@
         </div>
       </section>
 
-      <!-- 06 · DOWNLOAD -------------------------------------------------- -->
-      <section class="download" id="download" data-label="Download">
+      <!-- DOWNLOAD -------------------------------------------------------- -->
+      <section class="download" id="download">
         <div class="container">
-          <span class="eyebrow mono">06 — Get the app</span>
-          <h2 class="display reveal">Pick your <em>device.</em></h2>
+          <span class="eyebrow">Get the app</span>
+          <h2 class="h2 reveal">Pick your device.</h2>
           <div class="dl">
             <a class="dl__card" data-os="mac" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-macOS-AppleSilicon.dmg">
-              <span class="dl__badge mono">For you</span>
+              <span class="dl__badge">For you</span>
               <b>macOS</b><span>Apple silicon · M1 and later</span>
-              <small class="mono">Umbra-macOS-AppleSilicon.dmg</small>
+              <small>Umbra-macOS-AppleSilicon.dmg</small>
             </a>
             <a class="dl__card" data-os="win" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows-Setup.exe">
-              <span class="dl__badge mono">For you</span>
+              <span class="dl__badge">For you</span>
               <b>Windows</b><span>10 and 11</span>
-              <small class="mono">Umbra-Windows-Setup.exe</small>
+              <small>Umbra-Windows-Setup.exe</small>
             </a>
             <a class="dl__card" data-os="android" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Android.apk">
-              <span class="dl__badge mono">For you</span>
+              <span class="dl__badge">For you</span>
               <b>Android</b><span>Android 7 and later</span>
-              <small class="mono">Umbra-Android.apk</small>
+              <small>Umbra-Android.apk</small>
             </a>
             <a class="dl__card" data-os="linux" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.AppImage">
-              <span class="dl__badge mono">For you</span>
+              <span class="dl__badge">For you</span>
               <b>Linux</b><span>AppImage · .deb also available</span>
-              <small class="mono">Umbra-Linux.AppImage</small>
+              <small>Umbra-Linux.AppImage</small>
             </a>
             <a class="dl__card" data-os="ios" href="https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#sideloading-on-ios-read-this-first" target="_blank" rel="noopener">
-              <span class="dl__badge mono">For you</span>
+              <span class="dl__badge">For you</span>
               <b>iPhone</b><span>Sign it with your own developer account</span>
-              <small class="mono">How it works →</small>
+              <small>How it works →</small>
             </a>
           </div>
           <p class="dl__note">
@@ -347,13 +381,19 @@
     </main>
 
     <footer class="foot">
-      <div class="foot__word" aria-hidden="true"><span>umbra</span><span class="foot__fill">umbra</span></div>
+      <div class="container foot__top">
+        <div class="foot__mark" aria-hidden="true">
+          <canvas class="foot__field"></canvas>
+          <span>umbra</span>
+        </div>
+        <p class="foot__tag">Your own private VPN,<br />built to get through.</p>
+      </div>
       <div class="container foot__row">
         <p>Free for personal use under PolyForm Noncommercial. <a href="https://github.com/SwiftAkira/umbra/blob/main/LICENSE.md">License</a></p>
         <nav aria-label="Footer">
           <a href="https://github.com/SwiftAkira/umbra">GitHub</a>
           <a href="https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md">Server guide</a>
-          <a href="https://github.com/SwiftAkira/umbra/blob/main/docs/anti-censorship.md">How it gets through</a>
+          <a href="https://github.com/SwiftAkira/umbra/blob/main/docs/anti-censorship.md">The research</a>
         </nav>
         <p class="foot__legal">Umbra is a privacy tool. Laws about VPNs differ by country; you're responsible for how you use it.</p>
       </div>
