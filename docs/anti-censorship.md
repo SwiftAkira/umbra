@@ -86,6 +86,75 @@ over popular VPS providers and warns against SSH from inside China.
 The Umbra app can still import Trojan, VMess and Shadowsocks links (useful for existing
 subscriptions), but the server only sets up the three methods above.
 
+## 2026: what's new
+
+**The firewall's own code leaked.** In September 2025, source code and documents from Geedge (a
+company that builds this kind of firewall, including for China) leaked and have since been
+analysed ([USENIX Security '26](https://www.usenix.org/system/files/usenixsecurity26-ablove.pdf),
+[InterSecLab](https://interseclab.org/wp-content/uploads/2025/09/The-Internet-Coup_September2025.pdf)) [L]:
+
+- Rules can match TLS fingerprints (JA3/JA4), the first packets in each direction, the SNI, the
+  **ASN** (which network an IP belongs to) and the country.
+- Besides blocking, it can **slow a connection down** or **block it only after a number of packets**.
+- It can flag **large, unidentified flows and block them after a set time** (e.g. 24 hours), and keeps
+  a **reputation per subscriber**. Someone known to use a VPN gets their next unknown heavy flows treated
+  as suspicious, which can expose a new server they switch to. (That's the export product; how much of
+  it runs in China isn't measured.)
+
+**Measured since our first notes:**
+
+- **TLS-in-TLS** (the pattern of a TLS handshake inside another one) can be spotted with 0.05–0.2%
+  false positives. Detection rates: VLESS over TLS 75%, **XTLS Vision 51%**, NaiveProxy 33%, and
+  **12–37% when connections are multiplexed**. Padding alone doesn't help, and a censor only needs to
+  catch one flow to block the IP ([USENIX '24](https://www.usenix.org/system/files/usenixsecurity24-xue-fingerprinting.pdf)) [P].
+- **QUIC:** the firewall only reads the **first packet** of a UDP flow. After it blocks one, it blocks
+  that **IP and port** for 180 s, so a different destination port gets through
+  ([USENIX '25](https://gfw.report/publications/usenixsecurity25/en/)) [P]. Hysteria2 with Salamander
+  looks random from the first packet, so it's outside that check.
+- **Provinces add their own blocking.** Henan blocks ~4.2 million domains by SNI, five times the national
+  list ([S&P '25](https://gfw.report/publications/sp25/en/)) [P]; similar reports from Fujian in 2026 [A].
+  A cover site that works nationally can still be blocked there.
+
+**Not proven, but watched:** active probing that tells REALITY apart from the real cover site (three
+proofs of concept, none seen in the wild; the first was fixed in Xray 25.6.7) [M/A]; machine-learning
+classifiers (the leaked papers claim them, no measurement shows them blocking REALITY or XHTTP) [L];
+and a blocking wave from about **26 October 2026**, reported mostly **by port**, with Hysteria2
+reportedly hit least [A].
+
+**How Umbra's methods hold up:**
+
+| Method | Status, November 2026 |
+| --- | --- |
+| Stealth (REALITY + Vision) | Works. Its biggest remaining fingerprint is the maximum record size; a CloseNotify fingerprint was fixed in September 2026 [M]. When a server does get caught, it looks like the IP going silent, not a reset [A]. |
+| Stealth+ (XHTTP) | Works, no published detection. Multiplexing is the best measured counter to TLS-in-TLS, so it's probably the hardest of the TCP methods to spot [P/I]. Splitting upload and download over different paths has no known counter yet [M]. |
+| Turbo (Hysteria2 + Salamander) | Works. The firewall's QUIC checks don't see it [P]. Packet sizes still cluster around 1,200 bytes; Salamander's newer *gecko* mode randomises them [M]. |
+| A home IP | Helps: the randomness check only targeted data-center ranges, and the March 2026 blocks clustered on hosting providers [P/M]. But any single IP can still be blocked. |
+
+## Why we don't write our own protocol
+
+We looked at it. A new protocol would have to look like a mainstream browser's TLS from the first
+byte, hide the TLS-in-TLS pattern, survive replay and probing as well as REALITY does after three
+years of fixes, and have no crypto mistakes. Then:
+
+- China already blocks traffic it **can't identify**, and accepts the collateral damage [P]. A new
+  protocol is unidentified by definition.
+- We can't test from inside China, while REALITY and Hysteria2 are tested daily by millions of users.
+- The leaks show censors prioritise popular tools [L]. A home server with a few users already gets
+  that protection with Xray.
+
+So Umbra puts its own ideas into **how the proven protocols are used**, not into new cryptography:
+
+| | Improvement | Impact | Effort |
+| --- | --- | --- | --- |
+| 1 | More than one way in: friends' home servers on other providers, a name that follows IP changes, and an app that notices a silenced IP (no reply at all, rather than a reset) and moves on | High | Medium |
+| 2 | A CDN path for XHTTP, with **upload and download split** (one through the CDN, one direct) | High | Medium |
+| 3 | Turbo: Salamander *gecko* mode and a **port range** (port hopping), against per-port blocks and throttling | Medium–high | Low |
+| 4 | Stealth+: multiplexing with randomised connection lifetimes, so there's no single long, heavy flow | Medium | Low |
+| 5 | Cover sites that are plausible for a European home IP and aren't blocked in any province | Medium | Low |
+| 6 | A seasonal playbook: spare ports and IPs ready before March, June and October | Medium | Medium |
+
+Not worth it for China: a custom protocol, plain Shadowsocks-style random TCP, WireGuard, Snowflake.
+
 ## Choosing a REALITY cover site
 
 From the [REALITY docs](https://github.com/XTLS/REALITY) [M]:
@@ -100,7 +169,7 @@ The installer tests a shortlist (`xray tls ping` + an HTTP/2 check) and picks on
 
 ---
 
-**Legend:** [P] peer-reviewed / GFW Report measurement · [M] Xray maintainer, official docs or
-release notes · [A] anecdotal user report. Research compiled November 2026; this changes fast.
+**Legend:** [P] peer-reviewed / GFW Report measurement · [L] analysis of the leaked Geedge firewall code
+(September 2025) · [M] Xray maintainer, official docs or release notes · [A] anecdotal user report · [I] our inference. Research compiled November 2026; this changes fast.
 Check [net4people/bbs](https://github.com/net4people/bbs) and [gfw.report](https://gfw.report)
 for the latest.
