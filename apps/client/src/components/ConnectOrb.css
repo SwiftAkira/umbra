@@ -10,8 +10,8 @@
   position: absolute;
   inset: -38%;
   pointer-events: none;
-  mask-image: radial-gradient(circle, #000 52%, transparent 71%);
-  -webkit-mask-image: radial-gradient(circle, #000 52%, transparent 71%);
+  mask-image: radial-gradient(circle closest-side, #000 48%, transparent 100%);
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 48%, transparent 100%);
 }
 
 .orb__svg {
