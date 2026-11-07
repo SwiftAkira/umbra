@@ -61,6 +61,104 @@ const OTHER: RouterGuide = {
 const BEHIND_A_BOX =
   "Is this router plugged into a modem or box from your internet provider? Then that box blocks the way first: put it in <b>bridge mode</b> (ask your provider), or forward TCP and UDP 443 on that box too, to this router's own address.";
 
+const FRITZ: RouterGuide = {
+  id: "fritz",
+  name: "FRITZ!Box",
+  covers: "AVM / FRITZ!",
+  urls: ["fritz.box", "192.168.178.1"],
+  login:
+    "The password is on the label underneath the FRITZ!Box, next to <i>FRITZ!Box password</i> (unless you changed it).",
+  forward: [
+    "Go to <b>Internet → Permit Access</b> and open the <b>Port Sharing</b> tab.",
+    "Click <b>Add Device for Sharing</b> and pick the server under <b>Device</b>. Not in the list? Choose <i>Enter the IP address manually</i> and type {ip}.",
+    "Click <b>New Sharing</b>, choose <b>Port Sharing</b>, set <b>Application</b> to <b>Other application</b> and fill in rule 1. Make sure the sharing is switched on, then click <b>OK</b>.",
+    "A FRITZ!Box can't do TCP and UDP in one rule, so click <b>New Sharing</b> again and fill in rule 2, the same but with <b>UDP</b>. Then click <b>Apply</b>.",
+  ],
+  forms: [
+    {
+      title: "New Sharing · Port Sharing",
+      fields: [
+        ["Application", "Other application"],
+        ["Name", "umbra-tcp"],
+        ["Protocol", "TCP"],
+        ["Port to device", "443"],
+        ["through port", "443"],
+        ["Port requested externally (IPv4)", "443"],
+      ],
+    },
+    {
+      title: "New Sharing · Port Sharing",
+      fields: [
+        ["Application", "Other application"],
+        ["Name", "umbra-udp"],
+        ["Protocol", "UDP"],
+        ["Port to device", "443"],
+        ["through port", "443"],
+        ["Port requested externally (IPv4)", "443"],
+      ],
+    },
+  ],
+  reserve: [
+    "Go to <b>Home Network → Network</b>, open the <b>Network Connections</b> tab and click <b>✎</b> (Edit) next to the server.",
+    "On the <b>Home Network</b> tab, tick <b>Assign permanent IPv4 address</b> (older FRITZ!OS: <i>Always assign this network device the same IPv4 address</i>), check it says {ip}, and click <b>Apply</b>.",
+  ],
+  notes: [
+    "A yellow <b>!</b> next to <i>Port assigned externally</i> means 443 was already taken, usually by the FRITZ!Box itself. Check <i>Internet → Permit Access → FRITZ!Box Services → TCP port for HTTPS</i>: if it says 443, change it to another number, then delete and re-add the two umbra rules.",
+    "Leave <i>Permit independent port sharing</i> off. Umbra doesn't need it.",
+    "Port sharing needs a <b>public IPv4 address</b>. Some cable and fibre lines (called <i>DS-Lite</i>) don't have one: ask your provider for a full IPv4 address. <code>sudo umbra doctor</code> warns you about this.",
+  ],
+  help: [
+    {
+      label: "FRITZ!: port sharing",
+      url: "https://uk.fritz.com/service/knowledge-base/dok/FRITZ-Box-7690/893_Configuring-static-port-sharing-in-the-FRITZ-Box/",
+    },
+    {
+      label: "FRITZ!: same IP address every time",
+      url: "https://uk.fritz.com/service/knowledge-base/dok/FRITZ-Box-7690/201_Configuring-FRITZ-Box-to-always-assign-the-same-IP-address-to-a-network-device/",
+    },
+  ],
+};
+
+const TPLINK: RouterGuide = {
+  id: "tplink",
+  name: "TP-Link",
+  covers: "Archer and Deco",
+  urls: ["tplinkwifi.net", "192.168.0.1"],
+  login:
+    "Log in with the password you chose when you first set it up (or your TP-Link ID). Very old models: <i>admin</i> / <i>admin</i>. Have a <b>Deco</b>? Use the Deco app instead: see below.",
+  forward: [
+    "Go to <b>Advanced → NAT Forwarding → Port Forwarding</b> and click <b>Add</b>. On some models it's called <b>Virtual Servers</b>, in the same menu.",
+    "Fill it in like this, tick <b>Enable This Entry</b> and click <b>Save</b>. <i>ALL</i> covers TCP and UDP, so one rule is enough.",
+  ],
+  forms: [
+    {
+      title: "Port Forwarding · Add",
+      fields: [
+        ["Service Name", "umbra"],
+        ["Device IP Address", "{ip}"],
+        ["External Port", "443"],
+        ["Internal Port", "443"],
+        ["Protocol", "ALL"],
+      ],
+    },
+  ],
+  reserve: [
+    "Go to <b>Advanced → Network → DHCP Server</b>, find <b>Address Reservation</b> and click <b>Add</b>.",
+    "Enter the server's <b>MAC Address</b> (it's next to the server in the router's list of connected devices) and {ip} as the <b>IP Address</b>. Make sure it's enabled, then save.",
+  ],
+  notes: [
+    "<b>Deco mesh:</b> in the Deco app, go to <i>More → Advanced → NAT Forwarding → Port Forwarding → +</i>, pick the server as <i>Internal IP</i> and enter 443 for both ports (if it asks for a protocol, choose all or both). To reserve its address: <i>More → Advanced → Address Reservation → +</i>.",
+    "Leave <b>Remote Management</b> off (<i>Advanced → System → Administration</i>): when it's on, it can use port 443 itself.",
+    "TP-Link routers hand out <b>192.168.0.x</b> addresses, so your server's IP probably starts with 192.168.0.",
+    BEHIND_A_BOX,
+  ],
+  help: [
+    { label: "TP-Link: port forwarding", url: "https://www.tp-link.com/us/support/faq/1379/" },
+    { label: "reserve an IP", url: "https://www.tp-link.com/us/support/faq/1554/" },
+    { label: "Deco port forwarding", url: "https://www.tp-link.com/us/support/faq/1797/" },
+  ],
+};
+
 const ASUS: RouterGuide = {
   id: "asus",
   name: "ASUS",
@@ -142,7 +240,7 @@ const NETGEAR: RouterGuide = {
   ],
 };
 
-export const ROUTERS: RouterGuide[] = [ASUS, NETGEAR, OTHER];
+export const ROUTERS: RouterGuide[] = [FRITZ, TPLINK, ASUS, NETGEAR, OTHER];
 
 const fillIp = (s: string) => s.replaceAll("{ip}", '<span class="fill" data-fill="ip"></span>');
 
