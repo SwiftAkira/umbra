@@ -1,138 +1,256 @@
 <div align="center">
 
-<img src="apps/client/public/icon.svg" width="88" alt="" />
-
-# Umbra
-
-**Your own private VPN, built for getting online from inside China.**<br/>
-Run the server at home in one command. Connect from your phone or laptop with an app that's calm, quiet and actually nice to look at.
-
-[Set up a server](docs/server-setup.md) · [Get the app](#get-the-app) · [How it gets through](docs/anti-censorship.md)
+<img src="docs/images/banner.webp" alt="umbra: your own private VPN, built to get through" width="100%" />
 
 <br/>
 
-<img src="docs/images/desktop.png" alt="Umbra on desktop: connected, with live download and upload speeds, a live traffic graph, session data, latency and the location websites see" width="860" />
+[![Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml)
+[![CI](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-de8a6a)](LICENSE)
+[![Core](https://img.shields.io/badge/core-Xray%2026.10.31-3b3935)](https://github.com/XTLS/Xray-core)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20iOS-3b3935)](#get-the-app)
+[![Stars](https://img.shields.io/github/stars/SwiftAkira/umbra?color=de8a6a)](https://github.com/SwiftAkira/umbra/stargazers)
+
+**Your own private VPN, built to get through.**<br/>
+Run the server at home in one command. Connect from your phone or laptop, even from inside China.
+
+[**Set up a server**](docs/server-setup.md) &nbsp;·&nbsp; [**Get the app**](#get-the-app) &nbsp;·&nbsp; [**How it gets through**](docs/anti-censorship.md) &nbsp;·&nbsp; [**FAQ**](#faq)
+
+<br/>
+
+<img src="docs/images/demo.gif" alt="Umbra connecting: the dithered light field comes alive, live download and upload speeds appear, then the servers and usage screens" width="100%" />
 
 </div>
 
 <br/>
 
+## Why Umbra
+
 <table>
 <tr>
-<td width="50%"><img src="docs/images/mobile.png" alt="Umbra on a phone, connected" /></td>
-<td width="50%"><img src="docs/images/desktop-usage.png" alt="Usage history with per-day bars" /></td>
+<td width="33%" valign="top">
+
+### 🕶️ Hard to block
+Your server speaks three disguises on one port: **Stealth** (VLESS + REALITY + Vision) looks like a visit to a big website, **Stealth+** (XHTTP) is real HTTP/2, and **Turbo** (Hysteria2 + Salamander) runs over UDP.
+
+</td>
+<td width="33%" valign="top">
+
+### 🔀 Fails over by itself
+Paste all three links and **Automatic** mode always uses the fastest one that works. If one gets blocked, traffic moves to the next before you notice.
+
+</td>
+<td width="33%" valign="top">
+
+### 🏠 Yours, not a company's
+No accounts, no subscription, nobody in the middle. The server runs on an old laptop, a Raspberry Pi or a cloud VPS, and installs with **one command**.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧭 Made for China
+Smart routing sends WeChat, Alipay and Taobao direct (fast, and they keep working) and everything else through your server. DNS can't be poisoned or leaked.
+
+</td>
+<td valign="top">
+
+### 📈 Everything at a glance
+Live download and upload speeds, a 90-second traffic graph, latency, data per session, day and month, and the location websites see.
+
+</td>
+<td valign="top">
+
+### 🤫 Discreet by design
+A neutral name, a calm low-glow look that doesn't light up a screen in public, and a switch to hide your IP for screenshots.
+
+</td>
 </tr>
 </table>
 
-## Why Umbra
-
-- **No company in the middle.** You run the server on your own computer at home (or a cloud server).
-  Nobody else has your traffic, and there's no subscription.
-- **Hard to block.** The server speaks three ways at once: **Stealth** (VLESS + REALITY + XTLS Vision),
-  **Stealth+** (VLESS + XHTTP + REALITY) and **Turbo** (Hysteria2 + Salamander over UDP). The app
-  always uses the fastest one that works and **switches automatically** when one gets blocked.
-  [Why these three →](docs/anti-censorship.md)
-- **Home IPs are hard to block.** China blocks servers mostly by IP range, and cloud/VPS
-  ranges are hit first. A normal home connection is much less likely to end up on a list.
-  [The trade-offs →](docs/server-setup.md#1-pick-where-your-server-lives)
-- **Smart routing.** Chinese apps and sites (WeChat, Alipay, Taobao…) connect directly, so they stay fast and
-  keep working. Everything else goes through your server.
-- **Everything at a glance.** Live download/upload speed, a 90-second traffic graph, latency,
-  data used per session/day/month, and the location websites see.
-- **Discreet by design.** A neutral name, a soft clay accent instead of neon, and an option to hide your IP on screen.
-
-## How it works
-
-```
- your phone in China                                   your home (or a cloud server)
-┌──────────────────┐   looks like a visit to a big   ┌─────────────────────────────┐
-│ Umbra app        │   website / random UDP noise    │ Umbra server (Xray-core)    │
-│  · Chinese sites ─┼──► direct                       │  :443 TCP  Stealth/Stealth+ │──► Instagram,
-│  · everything    ─┼═════════════════════════════════►│  :443 UDP  Turbo            │    Google, …
-│    else          │      Great Firewall              │                             │
-└──────────────────┘                                  └─────────────────────────────┘
-```
+<div align="center">
+<img src="docs/images/phones.webp" alt="Umbra on three phones: the servers list with automatic failover, the connected home screen with live stats, and usage history" width="100%" />
+</div>
 
 ## Get started
 
 <a id="set-up-a-server"></a>
 
-### 1 · Set up your server (≈ 30 minutes, no coding)
+### 1 · Set up your server
 
-On a computer running Ubuntu, Debian or Raspberry Pi OS:
+On any computer running Ubuntu, Debian or Raspberry Pi OS:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
 ```
 
-It prints three links and a QR code. If the server is at home, forward **TCP + UDP port 443** on your
-router. **[Step-by-step guide →](docs/server-setup.md)**
+Two minutes later it prints your connection links and a QR code. Running it at home? Forward **TCP + UDP port 443** on your router.
+
+> [!TIP]
+> **A home internet connection is the best place for your server.** China blocks cloud and VPS IP ranges first; a normal household IP is far less likely to end up on a list. The [step-by-step guide](docs/server-setup.md) covers everything, from installing Ubuntu to router settings, CGNAT and dynamic IPs.
 
 <a id="get-the-app"></a>
 
 ### 2 · Get the app
 
-| Platform | How |
+| Platform | Download |
 | --- | --- |
-| **macOS** | Download the `.dmg` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **Windows** | Download the `.exe` installer from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **Android** | Sideload the `.apk` from [Releases](https://github.com/SwiftAkira/umbra/releases) ([how](docs/mobile.md#installing-the-apk)) |
-| **iOS** | Build and sideload yourself, needs a paid Apple developer account ([why and how](docs/mobile.md#sideloading-on-ios-read-this-first)) |
-| **Linux** | `.AppImage` / `.deb` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
+| **Android** | `umbra-android.apk` from [Releases](https://github.com/SwiftAkira/umbra/releases) · [how to install](docs/mobile.md#installing-the-apk) |
+| **macOS** | `.dmg` for Apple silicon or Intel from [Releases](https://github.com/SwiftAkira/umbra/releases) |
+| **Windows** | `-setup.exe` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
+| **Linux** | `.AppImage` or `.deb` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
+| **iOS** | Sign the unsigned build with your own Apple developer account ([why](docs/mobile.md#sideloading-on-ios-read-this-first)) |
 
-> **No release yet, or want the newest build?** Every push builds all the apps. Sign in to GitHub,
-> open the latest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml),
-> and download from **Artifacts** at the bottom of the page.
+> [!NOTE]
+> **No release yet, or want the very latest?** Every push builds every app. Sign in to GitHub, open the newest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml) and download from **Artifacts** at the bottom.
 
 ### 3 · Connect
 
-Open Umbra → **Add a server** → paste the three links → tap the big button. That's it.
+Open Umbra → **Add a server** → paste all three links → tap the big button. That's it.
 
-> **Before you travel:** install the app and import your links *before* you arrive in China, and test
-> once on mobile data (not your home Wi-Fi).
+> [!IMPORTANT]
+> Install the app and import your links **before** you travel, and test once on mobile data (not your home Wi-Fi).
 
-## Project layout
+## How it works
 
-This is a monorepo with a client and a server:
+```mermaid
+flowchart LR
+    A["📱 Umbra app<br/>in China"] -->|"WeChat, Alipay, Taobao…<br/>go direct"| CN["Chinese sites"]
+    A ==>|"Stealth · Stealth+ · Turbo<br/>looks like ordinary web traffic"| G{{"Great Firewall"}}
+    G ==> S["🏠 Your Umbra server<br/>Xray-core"]
+    S --> W["🌍 Instagram, Google, …"]
+```
+
+| In the app | Protocol | Why it gets through |
+| --- | --- | --- |
+| **Stealth** | VLESS + REALITY + XTLS Vision · TCP 443 | Borrows a real website's TLS handshake; no "TLS inside TLS" fingerprint |
+| **Stealth+** | VLESS + XHTTP + REALITY · same port | Genuinely HTTP/2, a different traffic shape than Stealth |
+| **Turbo** | Hysteria2 + Salamander · UDP 443 | A different layer entirely; fast on lossy networks |
+
+Everything runs inside one engine, [Xray-core](https://github.com/XTLS/Xray-core). The research behind these choices, with sources, is in [How Umbra gets through the Great Firewall](docs/anti-censorship.md).
+
+## On the desktop
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/desktop.webp" alt="Umbra on desktop, connected, with live speeds and a traffic graph" /></td>
+<td width="50%"><img src="docs/images/usage.webp" alt="Usage history with per-day halftone bars" /></td>
+</tr>
+</table>
+
+## Umbra vs. the alternatives
+
+| | **Umbra** | Commercial VPN | DIY Xray panel |
+| --- | :---: | :---: | :---: |
+| Built for use in China | ✅ | Hit or miss | ✅ |
+| Who can see your traffic | Only you | The VPN company | Only you |
+| Setup | One command + an app | Sign up | Hours of config |
+| Automatic failover between protocols | ✅ | Rarely | Manual |
+| Live stats, usage history | ✅ | Varies | ❌ |
+| Cost | Free (your own computer) | $5–15 / month | VPS + your time |
+
+## Roadmap
+
+- [x] Desktop apps for macOS, Windows and Linux
+- [x] Android app
+- [x] One-command server with Stealth, Stealth+ and Turbo
+- [x] Automatic failover, smart routing for China
+- [x] Every app built and tested on every push
+- [ ] First tagged release
+- [ ] CDN fallback (XHTTP through Cloudflare) for when a server IP gets blocked
+- [ ] Scan a QR code in the app
+- [ ] Per-app routing on Android
+- [ ] 中文 translation
+- [ ] iOS via TestFlight
+
+Ideas welcome: [open an issue](https://github.com/SwiftAkira/umbra/issues/new/choose).
+
+## FAQ
+
+<details>
+<summary><b>Is it really free?</b></summary>
+
+Yes, for any noncommercial use. Use it, change it, share it. You just can't sell it or run it as a paid service ([PolyForm Noncommercial](LICENSE)).
+</details>
+
+<details>
+<summary><b>Why run the server at home instead of a cloud server?</b></summary>
+
+China blocks proxy servers mostly by IP address, and cloud/VPS ranges get hit first. A home connection looks like any other household. On symmetric fiber your home line won't be the bottleneck; on cable or DSL your *upload* speed sets the pace in China. [More in the guide](docs/server-setup.md#1-pick-where-your-server-lives).
+</details>
+
+<details>
+<summary><b>Does it work on iPhone?</b></summary>
+
+The iOS app builds, but iPhone VPN apps need Apple's Network Extension entitlement, which requires a paid Apple developer account to sign. Without one, your Umbra server's links also work in App Store clients that support VLESS/Hysteria2; the Turbo link is the most widely compatible. [Details](docs/mobile.md#sideloading-on-ios-read-this-first).
+</details>
+
+<details>
+<summary><b>What if my server gets blocked?</b></summary>
+
+Automatic mode switches to whichever method still works. If the IP itself is blocked, get a new IP from your provider (or restart your router if it's dynamic), run `sudo umbra address auto` and re-import. Two servers in different places is the best insurance.
+</details>
+
+<details>
+<summary><b>Does Umbra collect any data?</b></summary>
+
+No accounts, no analytics, no telemetry. The app only talks to your own server, plus two public IP-lookup services (through your tunnel) to show which location websites see.
+</details>
+
+<details>
+<summary><b>Is this legal?</b></summary>
+
+Laws about VPNs and circumvention differ by country. You're responsible for how you use it. Umbra is a privacy tool.
+</details>
+
+## Under the hood
 
 ```
 apps/
-  client/                 the Umbra app: Tauri 2 + React + Motion
-    src/                  UI (screens, components, stores, mock engine for browser preview)
-    src-tauri/            desktop/mobile app shell
+  client/                 the app: Tauri 2 + React + Motion, one codebase for 5 platforms
+    src/                  UI, with a simulated engine so it runs in a plain browser
+    src-tauri/            app shell
     tauri-plugin-vpn/     VPN engine: Rust (desktop) · Kotlin VpnService · Swift Packet Tunnel
-    native/xraybridge/    Go wrapper that embeds Xray-core on Android & iOS (gomobile)
+    native/xraybridge/    Xray-core as a library for Android and iOS (gomobile)
   server/
-    install.sh            one-command installer + the `umbra` management tool
+    install.sh            the one-command installer, which then becomes the `umbra` tool
     test/e2e.sh           installs a server in a sandbox and tunnels through every protocol
 packages/
-  xray-config/            share-link parser + Xray config builder (shared, tested against real Xray)
-docs/                     server guide, anti-censorship notes, mobile build guide
+  xray-config/            share-link parser + Xray config builder, validated against real Xray
+docs/                     server guide · anti-censorship research · mobile builds
 ```
-
-### Develop
 
 ```bash
 pnpm install
-pnpm dev                       # UI in your browser with a simulated VPN (try /?demo&connect)
-pnpm --filter @umbra/client fetch-core   # download Xray + rule files for your platform
-pnpm tauri dev                 # the real desktop app
-pnpm test                      # unit tests
-apps/server/test/e2e.sh        # full server ⇄ client tunnel test
+pnpm dev                    # the UI in your browser with a simulated VPN (try /?demo&connect)
+pnpm tauri dev              # the real desktop app (run `pnpm fetch-core` once first)
+pnpm test                   # unit tests; set XRAY_BIN to validate configs with real Xray
+apps/server/test/e2e.sh     # full server ⇄ app tunnel test
 ```
 
-Tech: [Tauri 2](https://tauri.app), React 19, [Motion](https://motion.dev), Zustand,
-[Xray-core](https://github.com/XTLS/Xray-core) v26.10.31, Bricolage Grotesque.
-See [apps/client/README.md](apps/client/README.md) and [docs/mobile.md](docs/mobile.md) for builds.
+Built with [Tauri 2](https://tauri.app), React 19, [Motion](https://motion.dev), Zustand and
+[Xray-core](https://github.com/XTLS/Xray-core). See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+
+## Star history
+
+<a href="https://star-history.com/#SwiftAkira/umbra&Date">
+  <img src="https://api.star-history.com/svg?repos=SwiftAkira/umbra&type=Date" alt="Star history" width="100%" />
+</a>
+
+## Thanks
+
+[Project X / Xray-core](https://github.com/XTLS/Xray-core) for the engine and REALITY ·
+[Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) for the China routing lists ·
+[GFW Report](https://gfw.report) and [net4people](https://github.com/net4people/bbs) for the research ·
+[Tauri](https://tauri.app) and [Motion](https://motion.dev) for making a beautiful cross-platform app possible ·
+[Bricolage Grotesque](https://fonts.google.com/specimen/Bricolage+Grotesque) for the type.
 
 ## License
 
-Umbra is **free to use, modify and share for any noncommercial purpose** under the
-[PolyForm Noncommercial License 1.0.0](LICENSE). **Selling it, or running it as a paid service, is
-not allowed.** Third-party components keep their own licenses (see [NOTICE](NOTICE)), notably
-Xray-core (MPL-2.0).
+Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Third-party components keep their own licenses; see [NOTICE](NOTICE).
 
 > Required Notice: Copyright (c) 2026 SwiftAkira (https://github.com/SwiftAkira/umbra)
 
-<sub>Umbra is a privacy tool. Laws about VPNs and circumvention differ by country, and you're responsible for how you use it.
-This project is not affiliated with Project X / XTLS.</sub>
+<sub>Umbra is a privacy tool. Laws about VPNs and circumvention differ by country, and you're responsible for how you use it. Not affiliated with Project X / XTLS.</sub>
