@@ -80,6 +80,7 @@ module can't depend on a local `.aar` directly.
 ```bash
 cd apps/client
 pnpm tauri android init
+node scripts/apply-mobile-icons.mjs android   # Umbra's adaptive + themed icon
 ```
 
 ### 1.3 Run on a phone
@@ -195,6 +196,7 @@ cd apps/client/native/xraybridge
 ```bash
 cd apps/client
 pnpm tauri ios init
+node scripts/apply-mobile-icons.mjs ios   # light, dark and tinted app icon
 ```
 
 This creates `src-tauri/gen/apple/` with an XcodeGen `project.yml`.
