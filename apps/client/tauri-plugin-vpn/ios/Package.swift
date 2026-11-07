@@ -1,4 +1,4 @@
-// swift-tools-version:5.3
+// swift-tools-version:5.9
 //
 // The Tauri side of the iOS VPN plugin. It runs inside the app and talks to the
 // PacketTunnel extension (see ./PacketTunnel) through NetworkExtension.
