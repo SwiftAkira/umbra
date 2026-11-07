@@ -105,9 +105,17 @@ Two minutes later it prints your connection links and a QR code. Running it at h
 
 All files, checksums and release notes: [latest release](https://github.com/SwiftAkira/umbra/releases/latest).
 
-> [!TIP]
-> The apps aren't signed with paid Apple or Microsoft certificates, so the first launch shows a warning.
-> **macOS:** System Settings → Privacy & Security → **Open Anyway**. **Windows:** **More info** → **Run anyway**.
+<a id="mac-not-opened"></a>
+
+> [!IMPORTANT]
+> **Mac says “Umbra Not Opened”?** The apps aren't notarized by Apple yet (that takes a paid developer account), so macOS blocks the first launch. To open it:
+> 1. Click **Done** (not *Move to Bin*).
+> 2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to *“Umbra” was blocked*. The button only shows for about an hour after you tried to open the app.
+> 3. Confirm with your password (and **Open Anyway** again if it asks). After that it opens normally.
+>
+> Comfortable with Terminal? This does the same in one go: `xattr -dr com.apple.quarantine /Applications/Umbra.app`
+>
+> **Windows** may show *Windows protected your PC*: click **More info → Run anyway**.
 
 > [!NOTE]
 > **Want the very latest?** Every push builds every app. Sign in to GitHub, open the newest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml) and download from **Artifacts** at the bottom.

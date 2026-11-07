@@ -22,6 +22,8 @@ const os = detectOs();
 const OS_NAME: Record<Os, string> = { mac: "macOS", win: "Windows", android: "Android", linux: "Linux", ios: "iPhone" };
 const yours = document.querySelector<HTMLAnchorElement>(`.dl__card[data-os="${os}"]`);
 yours?.classList.add("is-yours");
+if (os === "mac") $(".machelp").classList.add("is-yours");
+$$<HTMLButtonElement>("[data-copy]").forEach((b) => b.addEventListener("click", () => copyText(b.dataset.copy!, b)));
 const cta = $<HTMLAnchorElement>("#cta-download");
 $(".btn__label", cta).textContent = os === "ios" ? "Get it for iPhone" : `Download for ${OS_NAME[os]}`;
 if (yours && os !== "ios") cta.href = yours.href;

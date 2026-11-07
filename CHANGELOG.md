@@ -4,9 +4,13 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ## Unreleased
 
+### Apps
+
+- **Clearer help when macOS says "Umbra Not Opened":** the Mac installer window, the website, the README and the release notes now walk you through opening it (Done → Privacy & Security → Open Anyway), with a Terminal one-liner as an alternative
+
 ### Website
 
-- **A step-by-step server setup page** at [swiftakira.github.io/umbra/setup](https://swiftakira.github.io/umbra/setup/): pick a laptop, a Raspberry Pi or a cloud server, type your username and server address once, and every command on the page is filled in for you. Tick off steps as you go (it remembers where you were), with a fix-it list for when something doesn't work
+- **A step-by-step server setup page** at [swiftakira.github.io/umbra/setup](https://swiftakira.github.io/umbra/setup/): pick a laptop, a Raspberry Pi or a cloud server, type your username and server address once, and every command on the page is filled in for you. The router step shows the exact menus for FRITZ!Box, TP-Link, ASUS and NETGEAR. Tick off steps as you go (it remembers where you were), with a fix-it list for when something doesn't work
 
 ### Server
 
