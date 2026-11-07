@@ -368,45 +368,15 @@ sudo systemctl restart systemd-logind</code></pre>
                 <div data-only="pc pi">
                   <p>
                     Your router turns away connections from the internet. One rule (called <b>port forwarding</b>) lets
-                    your phone through to the server, from anywhere in the world.
+                    your phone through to the server, from anywhere in the world. Then you make sure the server always
+                    keeps the same address, so the rule keeps working.
                   </p>
-                  <ol class="sub">
-                    <li>
-                      Open your router's page in a browser and log in. It's usually one of these, and the password is
-                      often on a sticker on the router:
-                      <span class="chips"><a class="chip-link" href="http://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a><a class="chip-link" href="http://192.168.0.1" target="_blank" rel="noopener">192.168.0.1</a></span>
-                    </li>
-                    <li>
-                      Find <b>Port forwarding</b>. Often under <i>Advanced</i>, and some routers call it
-                      <span class="chips"><span class="chip-word">Virtual server</span><span class="chip-word">NAT</span><span class="chip-word">Port mapping</span><span class="chip-word">Applications &amp; Gaming</span></span>
-                    </li>
-                    <li>
-                      Add these two rules (or one rule with protocol <i>Both</i> / <i>TCP+UDP</i>):
-                      <div class="router" aria-label="The two port forwarding rules">
-                        <div class="router__bar"><span>Port forwarding</span><i>+ Add rule</i></div>
-                        <div class="router__head" aria-hidden="true"><span>Name</span><span>Protocol</span><span>External port</span><span>Internal IP</span><span>Internal port</span></div>
-                        <div class="router__row">
-                          <span data-k="Name">umbra</span>
-                          <span data-k="Protocol"><em>TCP</em></span>
-                          <span data-k="External port">443</span>
-                          <span data-k="Internal IP"><span class="fill" data-fill="ip">192.168.1.50</span></span>
-                          <span data-k="Internal port">443</span>
-                        </div>
-                        <div class="router__row">
-                          <span data-k="Name">umbra-udp</span>
-                          <span data-k="Protocol"><em>UDP</em></span>
-                          <span data-k="External port">443</span>
-                          <span data-k="Internal IP"><span class="fill" data-fill="ip">192.168.1.50</span></span>
-                          <span data-k="Internal port">443</span>
-                        </div>
-                      </div>
-                    </li>
-                    <li>
-                      While you're in there, find <b>DHCP reservation</b> (or <i>Static lease</i>, <i>Address
-                      reservation</i>) and reserve <span class="fill" data-fill="ip">192.168.1.50</span> for the server.
-                      Then it keeps that address, and the rules keep working.
-                    </li>
-                  </ol>
+                  <p class="pick-label">
+                    Which router do you have?
+                    <span>The brand is printed on the router itself. Got the box from your internet provider? Pick the provider.</span>
+                  </p>
+                  <div class="routers" role="radiogroup" aria-label="Your router"></div>
+                  <div class="rpanel" aria-live="polite"></div>
                 </div>
                 <div data-only="vps">
                   <p>

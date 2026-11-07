@@ -5,6 +5,7 @@
 import { $, $$, CLAY, copyText, footerField, gsap, revealHeadings, scrollToEl, ScrollTrigger, SplitText } from "./common";
 import "./guide.css";
 import { clamp01, dither, flow, reduceMotion, setDevelop, type Field } from "./dither";
+import { renderRouter, ROUTERS } from "./routers";
 
 type Path = "pc" | "pi" | "vps";
 interface Saved {
@@ -13,11 +14,12 @@ interface Saved {
   ip: string;
   done: number[];
   checks: number[];
+  router: string;
 }
 
 const KEY = "umbra-setup-v1";
 const STEPS = 6;
-const fresh = (): Saved => ({ path: "pc", user: "", ip: "", done: [], checks: [] });
+const fresh = (): Saved => ({ path: "pc", user: "", ip: "", done: [], checks: [], router: "" });
 
 function load(): Saved {
   try {
@@ -30,6 +32,7 @@ function load(): Saved {
       ip: typeof v.ip === "string" ? v.ip.slice(0, 45) : "",
       done: Array.isArray(v.done) ? v.done.filter((n) => Number.isInteger(n) && n >= 1 && n <= STEPS) : [],
       checks: Array.isArray(v.checks) ? v.checks.filter((n) => Number.isInteger(n)) : [],
+      router: ROUTERS.some((r) => r.id === v.router) ? v.router! : "",
     };
   } catch {
     return fresh();
@@ -152,6 +155,43 @@ ipInput.addEventListener("input", () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Which router: the exact clicks for that one                           */
+/* ------------------------------------------------------------------ */
+
+const routerList = $(".routers");
+const routerPanel = $(".rpanel");
+routerList.innerHTML = ROUTERS.map(
+  (r) =>
+    `<button class="rpick" type="button" role="radio" aria-checked="false" data-router="${r.id}"><b>${r.label ?? r.name}</b><small>${r.covers}</small></button>`,
+).join("");
+const routerButtons = $$<HTMLButtonElement>(".rpick", routerList);
+
+function setRouter(id: string, user = false) {
+  state.router = id;
+  routerButtons.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.router === id)));
+  const r = ROUTERS.find((x) => x.id === id);
+  routerPanel.innerHTML = r ? renderRouter(r) : "";
+  routerPanel.classList.remove("rpanel-enter");
+  if (user && r && !reduceMotion) {
+    void routerPanel.offsetWidth; // restart the animation
+    routerPanel.classList.add("rpanel-enter");
+  }
+  fill();
+  save();
+  ScrollTrigger.refresh();
+}
+routerButtons.forEach((b) => b.addEventListener("click", () => setRouter(b.dataset.router!, true)));
+routerList.addEventListener("keydown", (e) => {
+  const i = routerButtons.findIndex((b) => b.dataset.router === state.router);
+  const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (!d) return;
+  e.preventDefault();
+  const next = routerButtons[(Math.max(i, 0) + d + routerButtons.length) % routerButtons.length]!;
+  next.focus();
+  setRouter(next.dataset.router!, true);
+});
+
+/* ------------------------------------------------------------------ */
 /* Copy buttons                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -247,6 +287,7 @@ steps.forEach((s, i) => {
 $(".rail__reset").addEventListener("click", () => {
   if (!confirm("Clear your progress and details on this page?")) return;
   Object.assign(state, fresh(), { path: state.path });
+  setRouter("");
   userInput.value = "";
   ipInput.value = "";
   $$<HTMLInputElement>("[data-check]").forEach((c) => (c.checked = false));
@@ -404,6 +445,7 @@ if (!reduceMotion) {
 
 /* ------------------------------------------------------------------ */
 
+setRouter(state.router);
 setPath(state.path);
 fill();
 progress();
