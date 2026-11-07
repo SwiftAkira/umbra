@@ -3,7 +3,7 @@ name = "umbra"
 version = "0.1.0"
 description = "Umbra – a beautiful VLESS / Xray VPN client"
 edition = "2021"
-license-file = "../../../LICENSE"
+license-file = "../../../LICENSE.md"
 publish = false
 default-run = "umbra"
 

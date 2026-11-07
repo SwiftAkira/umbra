@@ -302,4 +302,4 @@ Still stuck? [Open an issue](https://github.com/SwiftAkira/umbra/issues) with th
 ---
 
 <sub>Using circumvention tools may be restricted where you are. You're responsible for how you use
-this software. See the [license](../LICENSE).</sub>
+this software. See the [license](../LICENSE.md).</sub>

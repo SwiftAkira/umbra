@@ -6,7 +6,7 @@
 
 [![Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml)
 [![CI](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-de8a6a)](LICENSE)
+[![License](https://img.shields.io/badge/license-free%20for%20personal%20use-de8a6a)](LICENSE.md)
 [![Core](https://img.shields.io/badge/core-Xray%2026.10.31-3b3935)](https://github.com/XTLS/Xray-core)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20iOS-3b3935)](#get-the-app)
 [![Stars](https://img.shields.io/github/stars/SwiftAkira/umbra?color=de8a6a)](https://github.com/SwiftAkira/umbra/stargazers)
@@ -171,7 +171,7 @@ Ideas welcome: [open an issue](https://github.com/SwiftAkira/umbra/issues/new/ch
 <details>
 <summary><b>Is it really free?</b></summary>
 
-Yes, for any noncommercial use. Use it, change it, share it. You just can't sell it or run it as a paid service ([PolyForm Noncommercial](LICENSE)).
+Yes, for personal and other noncommercial use: run your own server, use the apps, change the code, share it. Selling Umbra, running it as a paid service or using it in a business needs a commercial license from the author. [The license, in plain words](LICENSE.md).
 </details>
 
 <details>
@@ -248,7 +248,9 @@ Built with [Tauri 2](https://tauri.app), React 19, [Motion](https://motion.dev),
 
 ## License
 
-Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+Selling Umbra, running it as a paid service or using it in a business needs a
+[commercial license](LICENSE.md#commercial-licenses).
 Third-party components keep their own licenses; see [NOTICE](NOTICE).
 
 > Required Notice: Copyright (c) 2026 SwiftAkira (https://github.com/SwiftAkira/umbra)

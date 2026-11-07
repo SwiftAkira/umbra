@@ -2,7 +2,7 @@
   "name": "umbra",
   "private": true,
   "description": "A beautiful, cross-platform VLESS / Xray VPN client (and, soon, its server).",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "SEE LICENSE IN LICENSE.md",
   "packageManager": "pnpm@10.28.0",
   "engines": {
     "node": ">=22"
