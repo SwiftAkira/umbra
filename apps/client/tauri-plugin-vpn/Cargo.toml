@@ -2,7 +2,7 @@
 name = "tauri-plugin-vpn"
 version = "0.1.0"
 edition = "2021"
-description = "cnvpn VPN engine: runs Xray-core on desktop, bridges to VpnService / Packet Tunnel on mobile"
+description = "umbra VPN engine: runs Xray-core on desktop, bridges to VpnService / Packet Tunnel on mobile"
 license-file = "../../../LICENSE"
 publish = false
 links = "tauri-plugin-vpn"

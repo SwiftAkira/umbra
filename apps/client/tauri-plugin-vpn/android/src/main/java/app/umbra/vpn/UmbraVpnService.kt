@@ -1,4 +1,4 @@
-package com.cnvpn.vpn
+package app.umbra.vpn
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -27,16 +27,16 @@ import xraybridge.Xraybridge
  * [SocketProtector] callback, so the app itself does NOT need to be excluded
  * from the VPN (and its WebView traffic is protected too).
  */
-class CnVpnService : VpnService() {
+class UmbraVpnService : VpnService() {
 
     companion object {
-        private const val TAG = "cnvpn"
-        const val ACTION_START = "com.cnvpn.vpn.START"
-        const val ACTION_STOP = "com.cnvpn.vpn.STOP"
+        private const val TAG = "umbra"
+        const val ACTION_START = "app.umbra.vpn.START"
+        const val ACTION_STOP = "app.umbra.vpn.STOP"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_SESSION = "sessionName"
 
-        private const val CHANNEL_ID = "cnvpn_tunnel"
+        private const val CHANNEL_ID = "umbra_tunnel"
         private const val NOTIFICATION_ID = 0x0c11
 
         private const val MTU = 1500
@@ -47,19 +47,19 @@ class CnVpnService : VpnService() {
 
         /** The running service, used by the plugin to protect its own probe sockets. */
         @Volatile
-        var instance: CnVpnService? = null
+        var instance: UmbraVpnService? = null
             private set
 
-        private fun lastConfigFile(ctx: Context) = File(ctx.filesDir, "cnvpn-last-config.json")
-        private fun lastSessionFile(ctx: Context) = File(ctx.filesDir, "cnvpn-last-session.txt")
+        private fun lastConfigFile(ctx: Context) = File(ctx.filesDir, "umbra-last-config.json")
+        private fun lastSessionFile(ctx: Context) = File(ctx.filesDir, "umbra-last-session.txt")
     }
 
     /** One thread so start/stop requests are handled strictly in order. */
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "cnvpn-vpn") }
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "umbra-vpn") }
     private var tun: ParcelFileDescriptor? = null
 
     private val protector = object : SocketProtector {
-        override fun protect(fd: Long): Boolean = this@CnVpnService.protect(fd.toInt())
+        override fun protect(fd: Long): Boolean = this@UmbraVpnService.protect(fd.toInt())
     }
 
     override fun onCreate() {
@@ -76,7 +76,7 @@ class CnVpnService : VpnService() {
             }
             ACTION_START -> {
                 val config = intent.getStringExtra(EXTRA_CONFIG)
-                val session = intent.getStringExtra(EXTRA_SESSION) ?: "cnvpn"
+                val session = intent.getStringExtra(EXTRA_SESSION) ?: "umbra"
                 if (config.isNullOrEmpty()) {
                     VpnState.set(VpnState.Phase.ERROR, "No configuration was provided")
                     stopSelf()
@@ -92,7 +92,7 @@ class CnVpnService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val session = lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "cnvpn"
+                val session = lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "umbra"
                 begin(config, session)
             }
         }
@@ -208,7 +208,7 @@ class CnVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "VPN status", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shows while cnvpn is protecting your connection"
+                    description = "Shows while umbra is protecting your connection"
                     setShowBadge(false)
                 }
             )
@@ -218,11 +218,11 @@ class CnVpnService : VpnService() {
         }
         val stop = PendingIntent.getService(
             this, 2,
-            Intent(this, CnVpnService::class.java).setAction(ACTION_STOP),
+            Intent(this, UmbraVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_cnvpn_vpn)
+            .setSmallIcon(R.drawable.ic_umbra_vpn)
             .setContentTitle("Protected")
             .setContentText(session)
             .setOngoing(true)

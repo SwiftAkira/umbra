@@ -14,7 +14,7 @@ import { buildClientConfig, parseShareLink, type BuildOptions, type ConfigTarget
 import { LINKS } from "./fixtures";
 
 const bin = process.env.XRAY_BIN;
-const dir = bin ? mkdtempSync(join(tmpdir(), "cnvpn-xray-")) : "";
+const dir = bin ? mkdtempSync(join(tmpdir(), "umbra-xray-")) : "";
 
 function xrayTest(name: string, cfg: object) {
   const file = join(dir, `${name}.json`);

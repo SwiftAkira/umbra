@@ -1,5 +1,5 @@
 {
-  "name": "@cnvpn/client",
+  "name": "@umbra/client",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -14,7 +14,7 @@
     "fetch-core": "node scripts/fetch-core.mjs"
   },
   "dependencies": {
-    "@cnvpn/xray-config": "workspace:*",
+    "@umbra/xray-config": "workspace:*",
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@tauri-apps/api": "^2.12.4",

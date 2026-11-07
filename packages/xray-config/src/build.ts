@@ -228,8 +228,8 @@ function buildInbounds(o: BuildOptions): Json[] {
       sniffing,
     };
     if (o.platform === "windows") {
-      tun.settings.name = "cnvpn";
-      tun.settings.desc = "cnvpn";
+      tun.settings.name = "umbra";
+      tun.settings.desc = "umbra";
       // Windows asks every network adapter for DNS at once – block that so nothing leaks
       tun.settings.autoSystemWfpBlockLeak = ["dns"];
     } else if (o.platform === "linux") {

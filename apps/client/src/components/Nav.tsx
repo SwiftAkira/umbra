@@ -13,43 +13,37 @@ const ITEMS: { id: Screen; label: string; icon: ReactNode }[] = [
   { id: "settings", label: "Settings", icon: <SlidersHorizontal size={20} /> },
 ];
 
+/** Eclipse mark: a crescent of light around the umbra (the shadow's core). */
 export function Logo({ compact = false }: { compact?: boolean }) {
   const on = useConnection((s) => s.state === "connected");
-  const gid = `logo-${useId().replace(/:/g, "")}`;
+  const mid = `logo-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   return (
     <div className={`logo ${on ? "logo--on" : ""}`}>
       <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden>
         <defs>
-          <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="var(--oat-200)" />
-            <stop offset="100%" stopColor="var(--oat-500)" />
-          </linearGradient>
+          <mask id={mid}>
+            <rect width="32" height="32" fill="#fff" />
+            <motion.circle
+              r="10.4"
+              fill="#000"
+              initial={false}
+              animate={{ cx: on ? 19.6 : 18.2, cy: on ? 12.4 : 13.8 }}
+              transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
+            />
+          </mask>
         </defs>
-        <path d="M16 2.5 4.5 7v8.2c0 7 4.9 12.3 11.5 14.3 6.6-2 11.5-7.3 11.5-14.3V7L16 2.5Z" fill={`url(#${gid})`} opacity="0.18" />
-        <path
-          d="M16 2.5 4.5 7v8.2c0 7 4.9 12.3 11.5 14.3 6.6-2 11.5-7.3 11.5-14.3V7L16 2.5Z"
-          fill="none"
-          stroke={`url(#${gid})`}
-          strokeWidth="1.6"
-        />
-        <motion.path
-          d="M10.5 16.5 14.2 20l7.3-8"
-          fill="none"
-          stroke="var(--accent)"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <circle cx="16" cy="16" r="11.6" fill="none" stroke="var(--oat-500)" strokeOpacity="0.45" strokeWidth="1" />
+        <motion.circle
+          cx="16"
+          cy="16"
+          r="11.6"
+          mask={`url(#${mid})`}
           initial={false}
-          animate={{ pathLength: on ? 1 : 0.0001, opacity: on ? 1 : 0 }}
-          transition={{ duration: 0.6 }}
+          animate={{ fill: on ? "var(--accent)" : "var(--oat-300)" }}
+          transition={{ duration: 0.8 }}
         />
-        {!on && <circle cx="16" cy="16" r="2.6" fill="var(--oat-300)" />}
       </svg>
-      {!compact && (
-        <span className="logo__word">
-          cn<span>vpn</span>
-        </span>
-      )}
+      {!compact && <span className="logo__word">umbra</span>}
     </div>
   );
 }

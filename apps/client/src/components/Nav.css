@@ -12,14 +12,7 @@
   color: var(--oat-100);
 }
 
-.logo__word span {
-  color: var(--oat-400);
-  font-weight: 500;
-}
 
-.logo--on .logo__word span {
-  color: var(--accent);
-}
 
 /* ---------- mobile: bottom tab bar ---------- */
 .nav {

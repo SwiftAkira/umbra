@@ -1,5 +1,5 @@
 {
-  "name": "cnvpn",
+  "name": "umbra",
   "private": true,
   "description": "A beautiful, cross-platform VLESS / Xray VPN client (and, soon, its server).",
   "license": "SEE LICENSE IN LICENSE",
@@ -8,9 +8,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --filter @cnvpn/client dev",
-    "tauri": "pnpm --filter @cnvpn/client tauri",
-    "fetch-core": "pnpm --filter @cnvpn/client fetch-core",
+    "dev": "pnpm --filter @umbra/client dev",
+    "tauri": "pnpm --filter @umbra/client tauri",
+    "fetch-core": "pnpm --filter @umbra/client fetch-core",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { RoutingMode } from "@cnvpn/xray-config";
+import type { RoutingMode } from "@umbra/xray-config";
 import type { TunnelMode } from "../lib/engine";
 
 export interface SettingsState {
@@ -44,6 +44,6 @@ export const useSettings = create<SettingsState>()(
       set: (patch) => set(patch),
       reset: () => set({ ...DEFAULT_SETTINGS }),
     }),
-    { name: "cnvpn.settings", version: 1 },
+    { name: "umbra.settings", version: 1 },
   ),
 );

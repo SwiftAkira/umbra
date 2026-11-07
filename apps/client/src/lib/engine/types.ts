@@ -2,7 +2,7 @@
  * The VPN engine contract shared by every platform.
  *
  * The UI never talks to Xray directly – it builds an Xray JSON config with
- * @cnvpn/xray-config and hands it to an engine:
+ * @umbra/xray-config and hands it to an engine:
  *   - TauriEngine: desktop (Rust spawns the bundled Xray binary) and
  *                  mobile (Kotlin VpnService / Swift Packet Tunnel run Xray as a library)
  *   - MockEngine:  browser preview with simulated traffic, for UI work

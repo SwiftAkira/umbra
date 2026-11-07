@@ -95,10 +95,10 @@ private let reached: Result<Void, Error> = .success(())
 class VpnPlugin: Plugin {
     private var manager: NETunnelProviderManager?
     private var lastError: String?
-    private let queue = DispatchQueue(label: "cnvpn.plugin", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "umbra.plugin", qos: .userInitiated)
 
     private var providerBundleId: String {
-        (Bundle.main.bundleIdentifier ?? "com.cnvpn.app") + ".PacketTunnel"
+        (Bundle.main.bundleIdentifier ?? "io.github.swiftakira.umbra") + ".PacketTunnel"
     }
 
     @objc public func capabilities(_ invoke: Invoke) {
@@ -109,7 +109,7 @@ class VpnPlugin: Plugin {
         let args = try invoke.parseArgs(ConnectArgs.self)
         Task {
             do {
-                let m = try await self.prepareManager(config: args.config, name: args.sessionName ?? "cnvpn")
+                let m = try await self.prepareManager(config: args.config, name: args.sessionName ?? "umbra")
                 let conn = m.connection
                 if conn.status == .connected || conn.status == .connecting || conn.status == .reasserting {
                     conn.stopVPNTunnel()
@@ -277,17 +277,17 @@ class VpnPlugin: Plugin {
     }
 
     /// Creates/updates the VPN profile in iOS Settings. The first save shows the
-    /// system "Allow cnvpn to add VPN configurations?" prompt.
+    /// system "Allow Umbra to add VPN configurations?" prompt.
     private func prepareManager(config: String, name: String) async throws -> NETunnelProviderManager {
         guard let m = try await loadManager(createIfMissing: true) else { throw VpnError.failed("Could not create the VPN profile") }
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = providerBundleId
-        proto.serverAddress = "cnvpn"
+        proto.serverAddress = "umbra"
         // Kept so iOS can restart the tunnel by itself (e.g. after a reboot with On Demand)
         proto.providerConfiguration = ["config": config, "sessionName": name]
         proto.disconnectOnSleep = false
         m.protocolConfiguration = proto
-        m.localizedDescription = "cnvpn"
+        m.localizedDescription = "umbra"
         m.isEnabled = true
         do {
             try await m.saveToPreferences()
@@ -400,7 +400,7 @@ class VpnPlugin: Plugin {
     private func directGet(_ urlString: String, timeoutMs: Int) async throws -> HttpResponse {
         guard let url = URL(string: urlString) else { throw VpnError.failed("Invalid URL") }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Double(timeoutMs) / 1000)
-        req.setValue("cnvpn", forHTTPHeaderField: "User-Agent")
+        req.setValue("umbra", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(decoding: data.prefix(maxBody), as: UTF8.self)

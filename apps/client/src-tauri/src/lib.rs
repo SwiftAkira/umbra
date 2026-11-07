@@ -4,5 +4,5 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_vpn::init())
         .run(tauri::generate_context!())
-        .expect("error while running cnvpn");
+        .expect("error while running Umbra");
 }

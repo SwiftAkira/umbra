@@ -1,9 +1,9 @@
-package com.cnvpn.vpn
+package app.umbra.vpn
 
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Process-wide tunnel state shared by [CnVpnService] (which changes it) and
+ * Process-wide tunnel state shared by [UmbraVpnService] (which changes it) and
  * [VpnPlugin] (which reports it to the UI and waits on it).
  * The service runs in the app's main process, so a plain singleton is enough.
  */

@@ -1,4 +1,4 @@
-//! cnvpn VPN engine as a Tauri plugin.
+//! umbra VPN engine as a Tauri plugin.
 //!
 //! The UI builds a complete Xray-core JSON config and calls `connect`.
 //! - Desktop (Windows / macOS / Linux): runs the bundled `xray` binary, sets the

@@ -10,7 +10,7 @@ importers:
 
   apps/client:
     dependencies:
-      '@cnvpn/xray-config':
+      '@umbra/xray-config':
         specifier: workspace:*
         version: link:../../packages/xray-config
       '@fontsource-variable/bricolage-grotesque':

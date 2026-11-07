@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ArrowUp, ChevronRight, Clock, Eye, EyeOff, Gauge, Globe2, Layers, Plus, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { describeProfile, stripFlag } from "@cnvpn/xray-config";
+import { describeProfile, stripFlag } from "@umbra/xray-config";
 import { AnimatedValue } from "../components/AnimatedValue";
 import { Sparkline, ThroughputChart } from "../components/Charts";
 import { ConnectOrb } from "../components/ConnectOrb";

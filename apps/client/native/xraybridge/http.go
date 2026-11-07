@@ -56,7 +56,7 @@ func MeasureDelay(url string, timeoutMs int) int64 {
 	if err != nil {
 		return -1
 	}
-	req.Header.Set("User-Agent", "cnvpn")
+	req.Header.Set("User-Agent", "umbra")
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -90,7 +90,7 @@ func HttpGet(url string, timeoutMs int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "cnvpn")
+	req.Header.Set("User-Agent", "umbra")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("request failed: %w", err)

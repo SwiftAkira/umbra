@@ -1,4 +1,4 @@
-// Package xraybridge embeds Xray-core for the cnvpn mobile apps.
+// Package xraybridge embeds Xray-core for the umbra mobile apps.
 //
 // It is compiled with gomobile into an Android .aar and an iOS .xcframework.
 // Only gomobile-compatible types (string, int, int64, bool, error and
@@ -102,7 +102,7 @@ func Start(configJSON string, assetDir string, tunFd int, protector SocketProtec
 		return fmt.Errorf("failed to start core: %w", err)
 	}
 	instance = inst
-	appendLog("[Info] cnvpn: Xray " + core.Version() + " started")
+	appendLog("[Info] umbra: Xray " + core.Version() + " started")
 	return nil
 }
 
@@ -115,7 +115,7 @@ func Stop() error {
 	}
 	err := instance.Close()
 	instance = nil
-	appendLog("[Info] cnvpn: Xray stopped")
+	appendLog("[Info] umbra: Xray stopped")
 	return err
 }
 

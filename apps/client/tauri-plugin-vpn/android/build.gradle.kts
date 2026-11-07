@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.cnvpn.vpn"
+    namespace = "app.umbra.vpn"
     compileSdk = 36
 
     defaultConfig {
@@ -39,7 +39,7 @@ android {
 val bridgeJar = file("libs/xraybridge.jar")
 if (!bridgeJar.exists()) {
     logger.warn(
-        "cnvpn: ${bridgeJar.path} is missing – run apps/client/native/xraybridge/build-android.sh first"
+        "umbra: ${bridgeJar.path} is missing – run apps/client/native/xraybridge/build-android.sh first"
     )
 }
 

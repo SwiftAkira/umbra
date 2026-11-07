@@ -7,13 +7,13 @@ React UI ──invoke──▶ tauri-plugin-vpn (Rust)
                         │
           ┌─────────────┴──────────────┐
      Android (Kotlin)              iOS (Swift)
-     VpnPlugin ─▶ CnVpnService     VpnPlugin ─▶ PacketTunnel extension
+     VpnPlugin ─▶ UmbraVpnService     VpnPlugin ─▶ PacketTunnel extension
                      │                               │
                xraybridge.aar                XrayBridge.xcframework
                 (Xray-core, Go)                (Xray-core, Go)
 ```
 
-- **Android**: `CnVpnService` is a `VpnService`. It creates the TUN interface and hands its
+- **Android**: `UmbraVpnService` is a `VpnService`. It creates the TUN interface and hands its
   file descriptor to Xray. Xray's own sockets are exempted with `VpnService.protect()`.
 - **iOS**: Apple only allows VPNs inside a **Network Extension** (`PacketTunnel`). It is a
   separate process that iOS limits to about **50 MB of memory**. The app controls it through
@@ -95,16 +95,16 @@ pnpm tauri android dev
 1. Create a signing key **once** and keep it safe. You need the same key for every update:
 
    ```bash
-   keytool -genkey -v -keystore ~/cnvpn-release.jks -keyalg RSA -keysize 2048 \
-           -validity 10000 -alias cnvpn
+   keytool -genkey -v -keystore ~/umbra-release.jks -keyalg RSA -keysize 2048 \
+           -validity 10000 -alias umbra
    ```
 
 2. Create `apps/client/src-tauri/gen/android/keystore.properties`. Don't commit it; it's gitignored:
 
    ```properties
-   storeFile=/Users/you/cnvpn-release.jks
+   storeFile=/Users/you/umbra-release.jks
    storePassword=…
-   keyAlias=cnvpn
+   keyAlias=umbra
    password=…
    ```
 
@@ -126,11 +126,11 @@ pnpm tauri android dev
 
 - The first connect shows Android's **"Connection request"** dialog. That's the system VPN
   permission. If someone taps *Cancel*, the app shows "VPN permission was declined".
-- **Always-on VPN** works: *Settings → Network → VPN → cnvpn → ⚙ → Always-on*. The service
+- **Always-on VPN** works: *Settings → Network → VPN → umbra → ⚙ → Always-on*. The service
   restarts with the last config it used.
 - On Android 13+, allow notifications to see the "Protected" notification with its
   *Disconnect* button. The VPN works either way.
-- Logs: `adb logcat -s cnvpn GoLog`.
+- Logs: `adb logcat -s umbra GoLog`.
 
 ---
 
@@ -171,8 +171,8 @@ This creates `src-tauri/gen/apple/` with an XcodeGen `project.yml`.
    [`tauri-plugin-vpn/ios/PacketTunnel/project-extension.yml`](../apps/client/tauri-plugin-vpn/ios/PacketTunnel/project-extension.yml):
    - add the whole `PacketTunnel:` target under `targets:`
    - add the `entitlements` and the two `dependencies` lines to your existing app target
-     (for example `cnvpn_iOS`)
-   - replace `com.cnvpn.app` with the `identifier` from `src-tauri/tauri.conf.json`, and
+     (for example `Umbra_iOS`)
+   - replace `io.github.swiftakira.umbra` with the `identifier` from `src-tauri/tauri.conf.json`, and
      `YOUR_TEAM_ID` with your team id (find it at developer.apple.com → Membership)
 2. Regenerate the project:
 
@@ -198,7 +198,7 @@ Network Extensions **don't run in the iOS Simulator**. Test on a real device.
 
 ### 2.5 iOS notes
 
-- On the first connect, iOS asks **"cnvpn would like to add VPN configurations"**. Tap
+- On the first connect, iOS asks **"Umbra would like to add VPN configurations"**. Tap
   *Allow* and enter the passcode. After that the profile shows up in *Settings → VPN*.
 - **Memory**: the extension calls `XraybridgeSetMemoryLimit(40)` to stay under the ~50 MB
   limit. The full `geosite.dat` (10+ MB) is the biggest cost when it loads. If the tunnel gets
@@ -209,7 +209,7 @@ Network Extensions **don't run in the iOS Simulator**. Test on a real device.
     Loyalsoldier's smaller `cn` files, or
   - turn off **Block ads** in Settings, which skips the large ads list.
 - Logs: in Xcode, *Debug → Attach to Process → PacketTunnel*, or Console.app with the
-  filter `subsystem:com.cnvpn.tunnel`.
+  filter `subsystem:io.github.swiftakira.umbra.tunnel`.
 
 ---
 

@@ -1,4 +1,4 @@
-package com.cnvpn.vpn
+package app.umbra.vpn
 
 import android.app.Activity
 import android.content.Intent
@@ -30,7 +30,7 @@ class ConnectArgs {
     var socksPort: Int = 10808
     var httpPort: Int = 10809
     var metricsPort: Int = 10813
-    var sessionName: String = "cnvpn"
+    var sessionName: String = "umbra"
 }
 
 @InvokeArg
@@ -60,7 +60,7 @@ class TcpPingArgs {
 @TauriPlugin
 class VpnPlugin(private val activity: Activity) : Plugin(activity) {
 
-    private val io = Executors.newCachedThreadPool { r -> Thread(r, "cnvpn-plugin").apply { isDaemon = true } }
+    private val io = Executors.newCachedThreadPool { r -> Thread(r, "umbra-plugin").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
     companion object {
@@ -90,7 +90,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val permission = VpnService.prepare(activity)
         if (permission != null) {
-            // Shows Android's "cnvpn wants to set up a VPN connection" dialog
+            // Shows Android's "umbra wants to set up a VPN connection" dialog
             startActivityForResult(invoke, permission, "onVpnPermission")
         } else {
             startTunnel(invoke, args)
@@ -120,10 +120,10 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 else -> false
             }
         }
-        val intent = Intent(activity, CnVpnService::class.java)
-            .setAction(CnVpnService.ACTION_START)
-            .putExtra(CnVpnService.EXTRA_CONFIG, args.config)
-            .putExtra(CnVpnService.EXTRA_SESSION, args.sessionName)
+        val intent = Intent(activity, UmbraVpnService::class.java)
+            .setAction(UmbraVpnService.ACTION_START)
+            .putExtra(UmbraVpnService.EXTRA_CONFIG, args.config)
+            .putExtra(UmbraVpnService.EXTRA_SESSION, args.sessionName)
         try {
             // The app is in the foreground here, so a plain startService is allowed;
             // the service promotes itself to foreground right away.
@@ -151,7 +151,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             } else false
         }
         try {
-            activity.startService(Intent(activity, CnVpnService::class.java).setAction(CnVpnService.ACTION_STOP))
+            activity.startService(Intent(activity, UmbraVpnService::class.java).setAction(UmbraVpnService.ACTION_STOP))
         } catch (e: Exception) {
             try { Xraybridge.stop() } catch (_: Exception) {}
             VpnState.set(VpnState.Phase.DISCONNECTED)
@@ -215,7 +215,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 Socket().use { s ->
                     // While connected, keep the probe outside the tunnel so it measures the real path
-                    CnVpnService.instance?.protect(s)
+                    UmbraVpnService.instance?.protect(s)
                     val start = System.nanoTime()
                     s.connect(InetSocketAddress(args.host, args.port), args.timeoutMs)
                     ms = (System.nanoTime() - start) / 1_000_000
@@ -278,7 +278,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "cnvpn")
+            conn.setRequestProperty("User-Agent", "umbra")
             val status = conn.responseCode
             val stream = if (status >= 400) conn.errorStream else conn.inputStream
             val out = ByteArrayOutputStream()

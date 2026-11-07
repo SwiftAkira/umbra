@@ -1,11 +1,11 @@
 # xraybridge
 
 A tiny Go wrapper that embeds [Xray-core](https://github.com/XTLS/Xray-core) (v26.10.31)
-into the cnvpn **mobile** apps. It is compiled with `gomobile` into:
+into the umbra **mobile** apps. It is compiled with `gomobile` into:
 
 | Platform | Output | Used by |
 | --- | --- | --- |
-| Android | `tauri-plugin-vpn/android/libs/xraybridge.aar` | `CnVpnService` (VpnService) |
+| Android | `tauri-plugin-vpn/android/libs/xraybridge.aar` | `UmbraVpnService` (VpnService) |
 | iOS | `tauri-plugin-vpn/ios/Frameworks/XrayBridge.xcframework` | `PacketTunnelProvider` (Network Extension) |
 
 Desktop builds do **not** use this; they run the official Xray binary as a sidecar.

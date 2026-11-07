@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Everything the cnvpn UI needs: start/stop the tunnel, read its status and stats, run latency tests."
+description = "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests."
 permissions = [
   "allow-capabilities",
   "allow-connect",

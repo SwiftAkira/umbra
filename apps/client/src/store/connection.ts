@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { buildClientConfig, proxyTag, TAGS } from "@cnvpn/xray-config";
+import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
 import { activeServers, newId, useServers } from "./servers";
@@ -292,7 +292,7 @@ export async function connect() {
       socksPort: st.ports.socks,
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
-      sessionName: list.length > 1 ? "cnvpn · Automatic" : `cnvpn · ${list[0]!.profile.name}`,
+      sessionName: list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
     });
   } catch (e) {
     set({ state: "error", error: friendlyError(e) });

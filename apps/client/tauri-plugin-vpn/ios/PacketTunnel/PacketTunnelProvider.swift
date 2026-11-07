@@ -9,8 +9,8 @@ import XrayBridge
 ///
 /// The app talks to it with `sendProviderMessage` – see `handleAppMessage`.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let log = OSLog(subsystem: "com.cnvpn.tunnel", category: "tunnel")
-    private let work = DispatchQueue(label: "cnvpn.tunnel", qos: .userInitiated)
+    private let log = OSLog(subsystem: "io.github.swiftakira.umbra.tunnel", category: "tunnel")
+    private let work = DispatchQueue(label: "umbra.tunnel", qos: .userInitiated)
 
     private static let tunAddress = "172.19.0.1"
     private static let tunMask = "255.255.255.252"
@@ -127,7 +127,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - helpers
 
     private static func error(_ message: String) -> NSError {
-        NSError(domain: "com.cnvpn.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "io.github.swiftakira.umbra.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     /// Finds the utun file descriptor that NEPacketTunnelProvider opened for us.

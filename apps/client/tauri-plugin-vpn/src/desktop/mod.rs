@@ -102,7 +102,7 @@ impl<R: Runtime> Vpn<R> {
             .app
             .path()
             .app_local_data_dir()
-            .unwrap_or_else(|_| std::env::temp_dir().join("cnvpn"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("umbra"))
             .join("core");
         let _ = std::fs::create_dir_all(&dir);
         dir
@@ -276,7 +276,7 @@ impl<R: Runtime> Vpn<R> {
         {
             if !is_elevated() {
                 return Err(Error::msg(
-                    "Whole-device mode needs administrator rights. Right-click cnvpn → Run as administrator, or switch to \"Apps & browsers\" in Settings.",
+                    "Whole-device mode needs administrator rights. Right-click umbra → Run as administrator, or switch to \"Apps & browsers\" in Settings.",
                 ));
             }
             Ok(Core::Child(self.spawn_child(xray, assets, config)?))
@@ -423,7 +423,7 @@ impl<R: Runtime> Vpn<R> {
     fn client(&self, timeout_ms: u64, direct: bool) -> Result<reqwest::Client> {
         let mut b = reqwest::Client::builder()
             .timeout(Duration::from_millis(timeout_ms.clamp(500, 60_000)))
-            .user_agent("cnvpn");
+            .user_agent("umbra");
         if direct {
             b = b.no_proxy();
         } else {

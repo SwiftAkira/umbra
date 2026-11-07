@@ -63,7 +63,7 @@ function hostTriple() {
 
 async function download(url) {
   process.stdout.write(`  ↓ ${url}\n`);
-  const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "cnvpn-fetch-core" } });
+  const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "umbra-fetch-core" } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
   return Buffer.from(await res.arrayBuffer());
 }

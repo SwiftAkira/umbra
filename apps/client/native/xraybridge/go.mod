@@ -1,4 +1,4 @@
-module github.com/swiftakira/cnvpn/xraybridge
+module github.com/swiftakira/umbra/xraybridge
 
 go 1.27
 

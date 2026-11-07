@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { countryFromName, parseShareLinks, type ProxyProfile } from "@cnvpn/xray-config";
+import { countryFromName, parseShareLinks, type ProxyProfile } from "@umbra/xray-config";
 
 export interface ServerEntry {
   id: string;
@@ -144,7 +144,7 @@ export const useServers = create<ServersState>()(
           selected: s.servers.some((x) => x.id === s.selected && x.subscriptionId === id) ? "auto" : s.selected,
         })),
     }),
-    { name: "cnvpn.servers", version: 1 },
+    { name: "umbra.servers", version: 1 },
   ),
 );
 

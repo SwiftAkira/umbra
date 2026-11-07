@@ -1,5 +1,5 @@
 //! Android / iOS: every command is forwarded to the native plugin
-//! (`com.cnvpn.vpn.VpnPlugin` in Kotlin, `VpnPlugin` in Swift).
+//! (`app.umbra.vpn.VpnPlugin` in Kotlin, `VpnPlugin` in Swift).
 //! Native calls block until the OS answers (e.g. the VPN permission dialog),
 //! so they run on a blocking thread.
 
@@ -17,7 +17,7 @@ tauri::ios_plugin_binding!(init_plugin_vpn);
 
 pub fn init<R: Runtime, C: DeserializeOwned>(_app: &AppHandle<R>, api: PluginApi<R, C>) -> crate::Result<Vpn<R>> {
     #[cfg(target_os = "android")]
-    let handle = api.register_android_plugin("com.cnvpn.vpn", "VpnPlugin")?;
+    let handle = api.register_android_plugin("app.umbra.vpn", "VpnPlugin")?;
     #[cfg(target_os = "ios")]
     let handle = api.register_ios_plugin(init_plugin_vpn)?;
     Ok(Vpn(handle))

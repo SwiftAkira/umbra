@@ -22,7 +22,7 @@ pub struct ElevatedCore {
 }
 
 const RUNNER: &str = r#"#!/bin/sh
-# cnvpn privileged runner – started by the cnvpn app, stops when the app says so.
+# umbra privileged runner – started by the umbra app, stops when the app says so.
 FLAG="$1"; CFG="$2"; LOG="$3"; XRAY="$4"; ASSETS="$5"; APPPID="$6"
 export XRAY_LOCATION_ASSET="$ASSETS"
 : > "$LOG"; chmod 644 "$LOG"
@@ -67,7 +67,7 @@ pub fn spawn(xray: &Path, assets: &Path, config: &str, dir: &Path) -> Result<Ele
     {
         let shell = format!("/bin/sh {args} >/dev/null 2>&1 &");
         let apple = format!(
-            "do shell script \"{}\" with administrator privileges with prompt \"cnvpn needs your permission to protect every app on this Mac.\"",
+            "do shell script \"{}\" with administrator privileges with prompt \"Umbra needs your permission to protect every app on this Mac.\"",
             shell.replace('\\', "\\\\").replace('"', "\\\"")
         );
         let out = Command::new("/usr/bin/osascript")

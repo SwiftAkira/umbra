@@ -1,4 +1,4 @@
-package com.cnvpn.vpn
+package app.umbra.vpn
 
 import android.content.Context
 import android.os.Build
@@ -11,7 +11,7 @@ import java.io.File
  * filesDir/xray once per app install/update.
  */
 object GeoAssets {
-    private const val TAG = "cnvpn"
+    private const val TAG = "umbra"
     private const val ASSET_DIR = "xray"
     private val FILES = listOf("geoip.dat", "geosite.dat")
 

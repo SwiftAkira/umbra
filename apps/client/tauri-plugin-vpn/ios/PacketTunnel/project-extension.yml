@@ -5,8 +5,8 @@
 # inside src-tauri/gen/apple. Paths are relative to src-tauri/gen/apple.
 #
 # Replace:
-#   cnvpn_iOS            -> the app target name in your project.yml
-#   com.cnvpn.app        -> "identifier" from src-tauri/tauri.conf.json
+#   Umbra_iOS            -> the app target name in your project.yml
+#   io.github.swiftakira.umbra        -> "identifier" from src-tauri/tauri.conf.json
 #   YOUR_TEAM_ID         -> your Apple Developer team id
 
 targets:
@@ -32,7 +32,7 @@ targets:
       base:
         PRODUCT_NAME: PacketTunnel
         # MUST be "<app identifier>.PacketTunnel" – the plugin looks it up by that name
-        PRODUCT_BUNDLE_IDENTIFIER: com.cnvpn.app.PacketTunnel
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.swiftakira.umbra.PacketTunnel
         DEVELOPMENT_TEAM: YOUR_TEAM_ID
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.0"
@@ -48,7 +48,7 @@ targets:
       - sdk: libresolv.tbd
 
   # Add these to the EXISTING app target (don't replace it):
-  cnvpn_iOS:
+  Umbra_iOS:
     entitlements:
       path: ../../../tauri-plugin-vpn/ios/PacketTunnel/App.entitlements
     dependencies:

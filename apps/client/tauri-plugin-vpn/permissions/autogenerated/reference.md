@@ -1,6 +1,6 @@
 ## Default Permission
 
-Everything the cnvpn UI needs: start/stop the tunnel, read its status and stats, run latency tests.
+Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests.
 
 #### This default permission set includes the following:
 

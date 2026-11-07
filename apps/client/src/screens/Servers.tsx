@@ -13,7 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { describeProfile, stripFlag } from "@cnvpn/xray-config";
+import { describeProfile, stripFlag } from "@umbra/xray-config";
 import { Card, EASE_OUT, Flag, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { DitherSkeleton } from "../components/Dither";
 import { readClipboard, writeClipboard } from "../lib/clipboard";
@@ -237,7 +237,7 @@ function EmptyServers() {
       </div>
       <h2>Add your first server</h2>
       <p className="muted">
-        Run the cnvpn installer on your home computer or server. When it finishes it shows a link and a QR code — paste
+        Run the Umbra installer on your home computer or server. When it finishes it shows a link and a QR code — paste
         the link here.
       </p>
       <button type="button" className="btn btn--primary" onClick={() => openAdd()}>

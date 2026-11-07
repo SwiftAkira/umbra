@@ -223,12 +223,12 @@ export function Settings() {
       </Card>
 
       <Card title="About">
-        <Row icon={<Cpu size={17} />} title="cnvpn" hint={`App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}`} />
+        <Row icon={<Cpu size={17} />} title="Umbra" hint={`App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}`} />
         <Row
           icon={<Code2 size={17} />}
           title="Source code"
           hint="Free for personal use · PolyForm Noncommercial 1.0.0"
-          onClick={() => window.open("https://github.com/SwiftAkira/cnvpn", "_blank")}
+          onClick={() => window.open("https://github.com/SwiftAkira/umbra", "_blank")}
         />
       </Card>
 

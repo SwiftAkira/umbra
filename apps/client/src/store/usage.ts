@@ -57,7 +57,7 @@ export const useUsage = create<UsageState>()(
       addSession: (rec) => set((s) => ({ sessions: [rec, ...s.sessions].slice(0, MAX_SESSIONS) })),
       clear: () => set({ days: {}, sessions: [] }),
     }),
-    { name: "cnvpn.usage", version: 1 },
+    { name: "umbra.usage", version: 1 },
   ),
 );
 

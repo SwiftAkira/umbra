@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "cnvpn",
+  "productName": "Umbra",
   "version": "0.1.0",
-  "identifier": "com.cnvpn.app",
+  "identifier": "io.github.swiftakira.umbra",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "cnvpn",
+        "title": "Umbra",
         "width": 1180,
         "height": 780,
         "minWidth": 380,
@@ -32,7 +32,7 @@
     "targets": "all",
     "category": "Utility",
     "shortDescription": "Beautiful VPN client for your own Xray server",
-    "longDescription": "cnvpn connects to your own Xray (VLESS / REALITY / Hysteria2) server with automatic failover, live traffic stats and smart routing for use in China.",
+    "longDescription": "Umbra connects to your own Xray (VLESS / REALITY / Hysteria2) server with automatic failover, live traffic stats and smart routing for use in China.",
     "copyright": "Copyright (c) 2026 SwiftAkira – PolyForm Noncommercial 1.0.0",
     "icon": [
       "icons/32x32.png",
