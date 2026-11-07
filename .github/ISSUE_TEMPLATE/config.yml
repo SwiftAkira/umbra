@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setting up a server? Start with the guide
+    url: https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md
+    about: Step by step, including router port forwarding, CGNAT and troubleshooting.
+  - name: Report a security problem privately
+    url: https://github.com/SwiftAkira/umbra/security/advisories/new
+    about: Please don't post security issues publicly.

@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! ⚠️ **Never paste your share links, keys or server IP here.** Anyone with a link can use your server.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [App (Android), App (iOS), App (macOS), App (Windows), App (Linux), Server installer / umbra command, Docs]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: App → Settings → About, or `sudo umbra version` on the server
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where were you connecting from?
+      options: [Mainland China, Another country, Not relevant]
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: App → Settings → Advanced → Connection log, or the output of `sudo umbra doctor`. Remove anything that looks like a key or IP first.
+      render: text
