@@ -191,22 +191,265 @@ Right now your router doesn't know that connections from the internet should go 
 You tell it with **port forwarding**. Use the local IP the installer printed in step 3, e.g.
 `192.168.1.50`.
 
-1. Open your router's admin page in a browser. Usually it's
-   [http://192.168.1.1](http://192.168.1.1) or [http://192.168.0.1](http://192.168.0.1)
-   (check the sticker on the router).
-2. Log in. The password is often on the same sticker.
-3. Find **Port Forwarding**. Depending on the brand it may be called *Virtual Server*, *NAT*,
-   *Applications & Gaming* or *Port Mapping*, often under *Advanced*.
-4. Add **two rules** (or one rule with protocol "Both / TCP+UDP"):
+It's three parts on every router:
 
-   | Name | Protocol | External port | Internal IP | Internal port |
-   | --- | --- | --- | --- | --- |
-   | umbra | **TCP** | 443 | 192.168.1.50 | 443 |
-   | umbra-udp | **UDP** | 443 | 192.168.1.50 | 443 |
+- **A.** Open the router's page in a browser. The address and password are usually on a sticker on the router.
+- **B.** Forward **TCP and UDP port 443** to your server.
+- **C.** Reserve the server's address, so it stays the same and the rule keeps working.
 
-5. While you're there, give the server a **fixed local IP**. Look for *DHCP reservation* /
-   *Static lease* / *Address reservation* and pin it to the server, so the rule keeps working after
-   a reboot.
+Open yours below for the exact clicks and field names. The
+[setup page](https://swiftakira.github.io/umbra/setup/#s4) shows the same, with your server's IP
+already filled in.
+
+<details>
+<summary><b>FRITZ!Box</b> (AVM / FRITZ!)</summary>
+
+**A · Open the router page:** `fritz.box` or `192.168.178.1`. The password is on the label underneath the FRITZ!Box, next to *FRITZ!Box password* (unless you changed it).
+
+**B · Forward port 443 to your server**
+
+1. Go to **Internet → Permit Access** and open the **Port Sharing** tab.
+2. Click **Add Device for Sharing** and pick the server under **Device**. Not in the list? Choose *Enter the IP address manually* and type your server's IP.
+3. Click **New Sharing**, choose **Port Sharing**, set **Application** to **Other application** and fill in rule 1. Make sure the sharing is switched on, then click **OK**.
+4. A FRITZ!Box can't do TCP and UDP in one rule, so click **New Sharing** again and fill in rule 2, the same but with **UDP**. Then click **Apply**.
+
+*Rule 1:*
+
+| New Sharing · Port Sharing | |
+| --- | --- |
+| Application | Other application |
+| Name | umbra-tcp |
+| Protocol | TCP |
+| Port to device | 443 |
+| through port | 443 |
+| Port requested externally (IPv4) | 443 |
+
+*Rule 2:*
+
+| New Sharing · Port Sharing | |
+| --- | --- |
+| Application | Other application |
+| Name | umbra-udp |
+| Protocol | UDP |
+| Port to device | 443 |
+| through port | 443 |
+| Port requested externally (IPv4) | 443 |
+
+**C · Keep the server on the same address**
+
+1. Go to **Home Network → Network**, open the **Network Connections** tab and click **✎** (Edit) next to the server.
+2. On the **Home Network** tab, tick **Assign permanent IPv4 address** (older FRITZ!OS: *Always assign this network device the same IPv4 address*), check it says your server's IP, and click **Apply**.
+
+**Good to know**
+
+- A yellow **!** next to *Port assigned externally* means 443 was already taken, usually by the FRITZ!Box itself. Check *Internet → Permit Access → FRITZ!Box Services → TCP port for HTTPS*: if it says 443, change it to another number, then delete and re-add the two umbra rules.
+- Leave *Permit independent port sharing* off. Umbra doesn't need it.
+- Port sharing needs a **public IPv4 address**. Some cable and fibre lines (called *DS-Lite*) don't have one: ask your provider for a full IPv4 address. `sudo umbra doctor` warns you about this.
+
+Official help: [FRITZ!: port sharing](https://uk.fritz.com/service/knowledge-base/dok/FRITZ-Box-7690/893_Configuring-static-port-sharing-in-the-FRITZ-Box/) · [FRITZ!: same IP address every time](https://uk.fritz.com/service/knowledge-base/dok/FRITZ-Box-7690/201_Configuring-FRITZ-Box-to-always-assign-the-same-IP-address-to-a-network-device/)
+
+</details>
+
+<details>
+<summary><b>TP-Link</b> (Archer and Deco)</summary>
+
+**A · Open the router page:** `tplinkwifi.net` or `192.168.0.1`. Log in with the password you chose when you first set it up (or your TP-Link ID). Very old models: *admin* / *admin*. Have a **Deco**? Use the Deco app instead: see below.
+
+**B · Forward port 443 to your server**
+
+1. Go to **Advanced → NAT Forwarding → Port Forwarding** and click **Add**. On some models it's called **Virtual Servers**, in the same menu.
+2. Fill it in like this, tick **Enable This Entry** and click **Save**. *ALL* covers TCP and UDP, so one rule is enough.
+
+| Port Forwarding · Add | |
+| --- | --- |
+| Service Name | umbra |
+| Device IP Address | your server's IP |
+| External Port | 443 |
+| Internal Port | 443 |
+| Protocol | ALL |
+
+**C · Keep the server on the same address**
+
+1. Go to **Advanced → Network → DHCP Server**, find **Address Reservation** and click **Add**.
+2. Enter the server's **MAC Address** (it's next to the server in the router's list of connected devices) and your server's IP as the **IP Address**. Make sure it's enabled, then save.
+
+**Good to know**
+
+- **Deco mesh:** in the Deco app, go to *More → Advanced → NAT Forwarding → Port Forwarding → +*, pick the server as *Internal IP* and enter 443 for both ports (if it asks for a protocol, choose all or both). To reserve its address: *More → Advanced → Address Reservation → +*.
+- Leave **Remote Management** off (*Advanced → System → Administration*): when it's on, it can use port 443 itself.
+- TP-Link routers hand out **192.168.0.x** addresses, so your server's IP probably starts with 192.168.0.
+- Is this router plugged into a modem or box from your internet provider? Then that box blocks the way first: put it in **bridge mode** (ask your provider), or forward TCP and UDP 443 on that box too, to this router's own address.
+
+Official help: [TP-Link: port forwarding](https://www.tp-link.com/us/support/faq/1379/) · [reserve an IP](https://www.tp-link.com/us/support/faq/1554/) · [Deco port forwarding](https://www.tp-link.com/us/support/faq/1797/)
+
+</details>
+
+<details>
+<summary><b>ASUS</b> (RT, ROG and ZenWiFi)</summary>
+
+**A · Open the router page:** `www.asusrouter.com` or `192.168.50.1`. Log in with the username and password you made when you first set up the router. On some models the default is printed on a sticker underneath.
+
+**B · Forward port 443 to your server**
+
+1. Go to **Advanced Settings → WAN** and open the **Virtual Server / Port Forwarding** tab.
+2. Switch **Enable Port Forwarding** to **ON** (it's off by default), then click **Add profile**.
+3. Fill it in like this and click **OK**. *BOTH* means TCP and UDP, so one rule is enough.
+
+| Virtual Server / Port Forwarding · Add profile | |
+| --- | --- |
+| Service Name | umbra |
+| Protocol | BOTH |
+| External Port | 443 |
+| Internal Port | 443 |
+| Internal IP Address | your server's IP |
+| Source IP | leave empty |
+
+**C · Keep the server on the same address**
+
+1. Go to **Advanced Settings → LAN**, open the **DHCP Server** tab and set **Enable Manual Assignment** to **Yes**.
+2. In the list below it, pick the server under **Client Name (MAC Address)**, check the **IP Address** is your server's IP, click **+**, then **Apply**.
+
+**Good to know**
+
+- Using **AiCloud**? It also uses port 443 by default. Turn it off, or change *AiCloud Web access port* under *AiCloud 2.0 → Settings*.
+- Newer ASUS routers hand out **192.168.50.x** addresses, so your server's IP probably starts with 192.168.50.
+- Is this router plugged into a modem or box from your internet provider? Then that box blocks the way first: put it in **bridge mode** (ask your provider), or forward TCP and UDP 443 on that box too, to this router's own address.
+
+Official help: [ASUS: port forwarding](https://www.asus.com/support/faq/1037906/) · [ASUS: reserve an IP](https://www.asus.com/us/support/faq/1000906/)
+
+</details>
+
+<details>
+<summary><b>NETGEAR</b> (Nighthawk and Orbi)</summary>
+
+**A · Open the router page:** `www.routerlogin.net` or `orbilogin.com`. Username **admin**, and the password you chose when you first set it up (older models: *password*). Do this in the browser: the Nighthawk and Orbi apps don't have it.
+
+**B · Forward port 443 to your server**
+
+1. Go to **ADVANCED → Advanced Setup → Port Forwarding / Port Triggering**.
+2. Keep **Port Forwarding** selected and click **Add Custom Service**.
+3. Fill it in like this and click **Apply**. *TCP/UDP* covers both, so one rule is enough.
+
+| Port Forwarding · Add Custom Service | |
+| --- | --- |
+| Service Name | umbra |
+| Service Type | TCP/UDP |
+| External Starting Port | 443 |
+| External Ending Port | 443 |
+| Use the same port range for Internal port | ✓ ticked |
+| Internal IP address | your server's IP |
+
+**C · Keep the server on the same address**
+
+1. Go to **ADVANCED → Setup → LAN Setup**, and under **Address Reservation** click **Add**.
+2. Tick the server in the list (or type your server's IP, its MAC address and a name), then click **Apply**.
+3. Restart the server so it picks up the reserved address: `sudo reboot`.
+
+**Good to know**
+
+- On an **Orbi** the menus are the same; log in at orbilogin.com.
+- If the router is in **AP mode** (another router does the routing), forward the port on that other router instead.
+- Is this router plugged into a modem or box from your internet provider? Then that box blocks the way first: put it in **bridge mode** (ask your provider), or forward TCP and UDP 443 on that box too, to this router's own address.
+
+Official help: [NETGEAR: port forwarding](https://kb.netgear.com/24290/) · [NETGEAR: reserve an IP](https://kb.netgear.com/25722/)
+
+</details>
+
+<details>
+<summary><b>Ziggo</b> (SmartWifi modem, Connectbox)</summary>
+
+**A · Open the router page:** `smartwifiweb.ziggo.nl` or `192.168.178.1`. Easiest is **SmartWifi web** (the first link): log in with your *Mijn Ziggo* e-mail and password, plus a code by text message. At home you can also use 192.168.178.1 with the password on the sticker underneath (*Settings password*); click past the browser's certificate warning. Pick one of the two and stick with it: rules made in one don't show up in the other. The pages are in Dutch, so the English is in brackets.
+
+**B · Forward port 443 to your server**
+
+1. Click **Port Forwarding** in the menu on the left, then **Nieuwe regel aanmaken** (create a new rule).
+2. Fill it in like this and click **Regel toevoegen** (add rule). The IP field only wants the **last number** of your server's address. *UDP/TCP* covers both, so it's one rule: don't add a second one, the modem refuses it as *Overlappende regel*.
+
+| Port Forwarding · Nieuwe regel | |
+| --- | --- |
+| IP-adres | the last number of your server's IP |
+| Lokale startpoort | 443 |
+| Lokale eindpoort | 443 |
+| Externe startpoort | 443 |
+| Externe eindpoort | 443 |
+| Protocol | UDP/TCP |
+| Ingeschakeld | Aan |
+
+**C · Keep the server on the same address**
+
+1. Go to **Geavanceerde instellingen → DHCP** (advanced settings), scroll down to **Lijst IPv4 gereserveerd** (reserved list) and click **Apparaat toevoegen** (add device).
+2. Pick the server from the list (or type just the last number, the last number of your server's IP), click **Apparaat toevoegen**, then **Wijzigingen toepassen** (apply changes).
+
+**Good to know**
+
+- Using the page at 192.168.178.1 instead? On a Connectbox it's *Geavanceerde instellingen → Beveiliging → Poort forwarding → Voeg nieuwe regel toe*, with the same ports and protocol *Alle* (all).
+- Error *Overlappende regel* (overlapping rule)? Turn off UPnP (*Geavanceerde instellingen → UPnP*) and delete any rule it made for 443.
+- No *Port Forwarding* menu? After a restart it can take about 30 minutes to appear. If it never does, check your public IP: one starting with 213.127 is an old DS-Lite connection without its own IPv4 address. Ask Ziggo to switch you to a regular one.
+- Is the modem in **bridge mode** because you have your own router behind it? Then do this on your own router instead: pick its brand above.
+
+Official help: [Ziggo Community: port forwarding](https://community.vodafoneziggo.nl/t5/Producttips-Updates/Port-forwarding-op-het-SmartWifi-modem-voorheen-Connectbox/ba-p/653799) · [Ziggo: logging in to your modem](https://www.ziggo.nl/klantenservice/internet-wifi/modem-inloggen)
+
+</details>
+
+<details>
+<summary><b>KPN</b> (KPN Box 12 and 14, Experia Box)</summary>
+
+**A · Open the router page:** `mijnmodem.kpn` or `192.168.2.254`. The user name *admin* is already filled in. The password is the **Admin password** on the sticker on the back (unless you changed it). The pages are in Dutch, so the English is in brackets.
+
+**B · Forward port 443 to your server**
+
+1. Click **Beveiliging** (security) in the menu on the left, then **Port forwarding** along the top. It opens on IPv4, which is the one you want.
+2. Choose **Nieuw** (new) as the service, fill it in like this and click **Opslaan** (save). *Both* covers TCP and UDP, so one rule is enough.
+
+| Port forwarding · Nieuw | |
+| --- | --- |
+| Service | Nieuw, named umbra |
+| Protocol | Both |
+| Internet IP adres | leave empty |
+| Internet poort nummer | 443 |
+| Doel IP-adres | your server's IP |
+| Doel poort nummer | 443 |
+
+**C · Keep the server on the same address**
+
+1. Click **Thuisnetwerk** (home network) on the left, then **IP-adres reserveren** (reserve IP address) along the top.
+2. Pick the server in the drop-down: its IP and MAC address fill in by themselves. Check it says your server's IP, then click **Toevoegen** (add).
+
+**Good to know**
+
+- KPN boxes hand out **192.168.2.x** addresses, and the box itself is **192.168.2.254**, not .1. If you gave the server a fixed address by hand, its gateway has to be 192.168.2.254 or the forwarding quietly fails. Easier: let the box reserve the address, as in C.
+- Rules stopped working after the box updated itself? KPN's advice is a factory reset, then adding the rules again.
+
+Official help: [KPN: port forwarding](https://community.kpn.com/kennisbank-modem-instellingen-171/modems-met-kpn-software-port-forward-instellen-upnp-aanzetten-593715) · [KPN: reserve an IP](https://community.kpn.com/kennisbank-modem-instellingen-171/modems-met-kpn-software-dhcp-binding-vast-ip-instellen-593711)
+
+</details>
+
+<details>
+<summary><b>Something else</b> (Any other brand)</summary>
+
+**A · Open the router page:** `192.168.1.1` or `192.168.0.1` or `192.168.1.254` or `10.0.0.1`. One of these usually opens it. The address and password are almost always on a sticker on the router. Still lost? Search for *"your router's model" port forwarding*.
+
+**B · Forward port 443 to your server**
+
+1. Look for **Port forwarding**. Often it's under *Advanced*, *Network* or *Security*, and some routers call it *Virtual server*, *NAT*, *Port mapping* or *Applications & Gaming*.
+2. Add a rule like this one, then save. If the protocol can't be *Both* / *TCP/UDP*, add two rules: one for TCP and one for UDP.
+
+| Port forwarding · new rule | |
+| --- | --- |
+| Name | umbra |
+| Protocol | Both (TCP + UDP) |
+| External port | 443 |
+| Internal IP | your server's IP |
+| Internal port | 443 |
+
+**C · Keep the server on the same address**
+
+1. Look for **DHCP reservation** (also called *Static lease*, *Address reservation* or *Fixed IP*), usually under *LAN* or *Network*.
+2. Pick the server from the list of devices, or add your server's IP with the server's MAC address, and save.
+
+Official help: [portforward.com has screenshots for most models](https://portforward.com/router.htm)
+
+</details>
 
 Then, on the server, run:
 

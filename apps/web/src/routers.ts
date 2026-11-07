@@ -240,9 +240,102 @@ const NETGEAR: RouterGuide = {
   ],
 };
 
-export const ROUTERS: RouterGuide[] = [FRITZ, TPLINK, ASUS, NETGEAR, OTHER];
+const ZIGGO: RouterGuide = {
+  id: "ziggo",
+  name: "Ziggo modem",
+  label: "Ziggo",
+  covers: "SmartWifi modem, Connectbox",
+  urls: ["https://smartwifiweb.ziggo.nl", "192.168.178.1"],
+  login:
+    "Easiest is <b>SmartWifi web</b> (the first link): log in with your <i>Mijn Ziggo</i> e-mail and password, plus a code by text message. At home you can also use 192.168.178.1 with the password on the sticker underneath (<i>Settings password</i>); click past the browser's certificate warning. Pick one of the two and stick with it: rules made in one don't show up in the other. The pages are in Dutch, so the English is in brackets.",
+  forward: [
+    "Click <b>Port Forwarding</b> in the menu on the left, then <b>Nieuwe regel aanmaken</b> (create a new rule).",
+    "Fill it in like this and click <b>Regel toevoegen</b> (add rule). The IP field only wants the <b>last number</b> of your server's address. <i>UDP/TCP</i> covers both, so it's one rule: don't add a second one, the modem refuses it as <i>Overlappende regel</i>.",
+  ],
+  forms: [
+    {
+      title: "Port Forwarding · Nieuwe regel",
+      fields: [
+        ["IP-adres", "{last}"],
+        ["Lokale startpoort", "443"],
+        ["Lokale eindpoort", "443"],
+        ["Externe startpoort", "443"],
+        ["Externe eindpoort", "443"],
+        ["Protocol", "UDP/TCP"],
+        ["Ingeschakeld", "Aan"],
+      ],
+    },
+  ],
+  reserve: [
+    "Go to <b>Geavanceerde instellingen → DHCP</b> (advanced settings), scroll down to <b>Lijst IPv4 gereserveerd</b> (reserved list) and click <b>Apparaat toevoegen</b> (add device).",
+    "Pick the server from the list (or type just the last number, {last}), click <b>Apparaat toevoegen</b>, then <b>Wijzigingen toepassen</b> (apply changes).",
+  ],
+  notes: [
+    "Using the page at 192.168.178.1 instead? On a Connectbox it's <i>Geavanceerde instellingen → Beveiliging → Poort forwarding → Voeg nieuwe regel toe</i>, with the same ports and protocol <i>Alle</i> (all).",
+    "Error <i>Overlappende regel</i> (overlapping rule)? Turn off UPnP (<i>Geavanceerde instellingen → UPnP</i>) and delete any rule it made for 443.",
+    "No <i>Port Forwarding</i> menu? After a restart it can take about 30 minutes to appear. If it never does, check your public IP: one starting with 213.127 is an old DS-Lite connection without its own IPv4 address. Ask Ziggo to switch you to a regular one.",
+    "Is the modem in <b>bridge mode</b> because you have your own router behind it? Then do this on your own router instead: pick its brand above.",
+  ],
+  help: [
+    {
+      label: "Ziggo Community: port forwarding",
+      url: "https://community.vodafoneziggo.nl/t5/Producttips-Updates/Port-forwarding-op-het-SmartWifi-modem-voorheen-Connectbox/ba-p/653799",
+    },
+    { label: "Ziggo: logging in to your modem", url: "https://www.ziggo.nl/klantenservice/internet-wifi/modem-inloggen" },
+  ],
+};
 
-const fillIp = (s: string) => s.replaceAll("{ip}", '<span class="fill" data-fill="ip"></span>');
+const KPN: RouterGuide = {
+  id: "kpn",
+  name: "KPN Box",
+  label: "KPN",
+  covers: "KPN Box 12 and 14, Experia Box",
+  urls: ["mijnmodem.kpn", "192.168.2.254"],
+  login:
+    "The user name <i>admin</i> is already filled in. The password is the <b>Admin password</b> on the sticker on the back (unless you changed it). The pages are in Dutch, so the English is in brackets.",
+  forward: [
+    "Click <b>Beveiliging</b> (security) in the menu on the left, then <b>Port forwarding</b> along the top. It opens on IPv4, which is the one you want.",
+    "Choose <b>Nieuw</b> (new) as the service, fill it in like this and click <b>Opslaan</b> (save). <i>Both</i> covers TCP and UDP, so one rule is enough.",
+  ],
+  forms: [
+    {
+      title: "Port forwarding · Nieuw",
+      fields: [
+        ["Service", "Nieuw, named umbra"],
+        ["Protocol", "Both"],
+        ["Internet IP adres", "leave empty"],
+        ["Internet poort nummer", "443"],
+        ["Doel IP-adres", "{ip}"],
+        ["Doel poort nummer", "443"],
+      ],
+    },
+  ],
+  reserve: [
+    "Click <b>Thuisnetwerk</b> (home network) on the left, then <b>IP-adres reserveren</b> (reserve IP address) along the top.",
+    "Pick the server in the drop-down: its IP and MAC address fill in by themselves. Check it says {ip}, then click <b>Toevoegen</b> (add).",
+  ],
+  notes: [
+    "KPN boxes hand out <b>192.168.2.x</b> addresses, and the box itself is <b>192.168.2.254</b>, not .1. If you gave the server a fixed address by hand, its gateway has to be 192.168.2.254 or the forwarding quietly fails. Easier: let the box reserve the address, as in C.",
+    "Rules stopped working after the box updated itself? KPN's advice is a factory reset, then adding the rules again.",
+  ],
+  help: [
+    {
+      label: "KPN: port forwarding",
+      url: "https://community.kpn.com/kennisbank-modem-instellingen-171/modems-met-kpn-software-port-forward-instellen-upnp-aanzetten-593715",
+    },
+    {
+      label: "KPN: reserve an IP",
+      url: "https://community.kpn.com/kennisbank-modem-instellingen-171/modems-met-kpn-software-dhcp-binding-vast-ip-instellen-593711",
+    },
+  ],
+};
+
+export const ROUTERS: RouterGuide[] = [FRITZ, TPLINK, ASUS, NETGEAR, ZIGGO, KPN, OTHER];
+
+const fillIp = (s: string) =>
+  s
+    .replaceAll("{ip}", '<span class="fill" data-fill="ip"></span>')
+    .replaceAll("{last}", '<span class="fill" data-fill="last"></span>');
 
 /** The panel for one router */
 export function renderRouter(r: RouterGuide): string {
