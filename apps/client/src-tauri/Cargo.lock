@@ -3505,7 +3505,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-vpn"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "log",
@@ -4003,7 +4003,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "umbra"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "log",
  "serde",
