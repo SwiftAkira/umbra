@@ -1,47 +1,8 @@
-import "@fontsource-variable/bricolage-grotesque/standard.css";
-import "@fontsource-variable/jetbrains-mono";
+import { $, $$, CLAY, copyText, footerField, gsap, lenis, revealHeadings, ScrollTrigger, SplitText } from "./common";
 import "./styles.css";
-
-import { gsap } from "gsap";
-import { CustomEase } from "gsap/CustomEase";
-import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
-import { ScrambleTextPlugin } from "gsap/ScrambleTextPlugin";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { SplitText } from "gsap/SplitText";
-import Lenis from "lenis";
 import { clamp01, dither, flow, reduceMotion, setDevelop, type Field } from "./dither";
 
-gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin, DrawSVGPlugin, CustomEase);
-CustomEase.create("umbra", "0.16, 1, 0.3, 1");
-gsap.defaults({ ease: "umbra", duration: 1 });
-
-const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
-const $$ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => [...root.querySelectorAll<T>(sel)];
-const CLAY: [number, number, number] = [222, 138, 106];
 const now = () => performance.now() / 1000;
-
-/* ------------------------------------------------------------------ */
-/* Smooth scrolling                                                    */
-/* ------------------------------------------------------------------ */
-
-const lenis = reduceMotion ? null : new Lenis({ lerp: 0.09 });
-if (lenis) {
-  lenis.on("scroll", ScrollTrigger.update);
-  gsap.ticker.add((t) => lenis.raf(t * 1000));
-  gsap.ticker.lagSmoothing(0);
-}
-
-document.addEventListener("click", (e) => {
-  const a = (e.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
-  if (!a) return;
-  const id = a.getAttribute("href")!;
-  const el = id === "#top" ? 0 : document.querySelector<HTMLElement>(id);
-  if (el === null) return;
-  e.preventDefault();
-  if (lenis) lenis.scrollTo(el, { duration: 1.4 });
-  else if (el === 0) window.scrollTo({ top: 0, behavior: "smooth" });
-  else el.scrollIntoView({ behavior: "smooth" });
-});
 
 /* ------------------------------------------------------------------ */
 /* Point the main button at the right download                          */
@@ -238,20 +199,7 @@ function intro() {
     .add(heroIn(), 0.9);
 }
 
-/* ------------------------------------------------------------------ */
-/* Section headings rise word by word                                   */
-/* ------------------------------------------------------------------ */
-
-$$(".reveal").forEach((h) => {
-  const s = new SplitText(h, { type: "words", wordsClass: "word", mask: "words" });
-  if (reduceMotion) return;
-  gsap.from(s.words, { yPercent: 110, duration: 1, stagger: 0.05, scrollTrigger: { trigger: h, start: "top 85%", once: true } });
-});
-if (!reduceMotion) {
-  $$(".eyebrow").forEach((e) =>
-    gsap.from(e, { opacity: 0, y: 10, duration: 0.8, scrollTrigger: { trigger: e, start: "top 90%", once: true } }),
-  );
-}
+revealHeadings();
 
 /* ------------------------------------------------------------------ */
 /* How it gets through (pinned)                                         */
@@ -472,15 +420,7 @@ dither($<HTMLCanvasElement>(".gfw canvas"), gfwField, { cell: 3, rgb: CLAY, alph
   const full = cmd.dataset.cmd!;
   const lines = $$(".t-out");
   const copy = $<HTMLButtonElement>(".term__copy");
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(full);
-      copy.textContent = "Copied";
-    } catch {
-      copy.textContent = "Select it";
-    }
-    setTimeout(() => (copy.textContent = "Copy"), 1800);
-  });
+  copy.addEventListener("click", () => copyText(full, copy));
 
   if (reduceMotion) {
     cmd.textContent = full;
@@ -509,16 +449,7 @@ if (!reduceMotion) {
   gsap.from(".dl__card", { y: 40, opacity: 0, duration: 1, stagger: 0.07, scrollTrigger: { trigger: ".dl", start: "top 85%", once: true } });
 }
 
-// The footer mark: a quiet eclipse halo behind the wordmark
-dither(
-  $<HTMLCanvasElement>(".foot__field"),
-  (x, y, t, aspect) => {
-    const r = Math.hypot((x - 0.5) * aspect * 0.5, y - 0.55) * 2.2;
-    if (r > 1) return 0;
-    return (1 - r) ** 2 * (0.3 + 0.6 * (0.5 + 0.5 * Math.sin(r * 20 - t * 1.2))) * flow(x, y, t * 0.5);
-  },
-  { cell: 5, rgb: CLAY, alpha: 0.55, fps: 20 },
-);
+footerField();
 
 /* ------------------------------------------------------------------ */
 

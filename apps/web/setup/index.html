@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Set up your Umbra server · step by step</title>
+    <meta
+      name="description"
+      content="Set up your own Umbra VPN server in about 30 minutes, step by step. On an old laptop, a Raspberry Pi or a cloud server. No tech skills needed."
+    />
+    <meta name="theme-color" content="#0b0a09" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Set up your Umbra server, step by step" />
+    <meta property="og:description" content="About 30 minutes. If you can copy and paste, you can do this." />
+    <meta property="og:image" content="https://swiftakira.github.io/umbra/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body data-path="pc">
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="nav">
+      <div class="nav__bar">
+        <a class="nav__brand" href="../" aria-label="Umbra home">
+          <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+            <defs>
+              <mask id="nav-mask">
+                <rect width="32" height="32" fill="#fff" />
+                <circle cx="19.6" cy="12.4" r="10.4" fill="#000" />
+              </mask>
+            </defs>
+            <circle cx="16" cy="16" r="11.6" fill="none" stroke="#87837a" stroke-opacity=".5" stroke-width="1" />
+            <circle cx="16" cy="16" r="11.6" fill="#de8a6a" mask="url(#nav-mask)" />
+          </svg>
+          <span>umbra</span>
+        </a>
+        <nav class="nav__links" aria-label="Main">
+          <a class="nav__link" href="../">Home</a>
+          <a class="nav__link" href="#steps">The steps</a>
+          <a class="nav__link" href="#fix">If it doesn't work</a>
+          <a class="nav__link" href="https://github.com/SwiftAkira/umbra" target="_blank" rel="noopener">GitHub</a>
+        </nav>
+        <a class="btn btn--sm btn--light" href="../#download">Get the app</a>
+      </div>
+    </header>
+
+    <main>
+      <!-- HERO ------------------------------------------------------------ -->
+      <section class="ghero" id="top">
+        <canvas class="ghero__field" aria-hidden="true"></canvas>
+        <div class="container">
+          <span class="eyebrow">Server setup guide</span>
+          <h1 class="ghero__title">Your own server, <em>step by step.</em></h1>
+          <p class="lead">
+            About 30 minutes, no tech skills needed. If you can copy and paste, you can do this. Tell us two
+            things along the way and we'll fill in every command for you.
+          </p>
+          <ul class="needs" aria-label="What you need">
+            <li>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>
+              <span><b>A computer that can stay on</b>An old laptop, a mini PC or a Raspberry Pi</span>
+            </li>
+            <li data-only="pc pi">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 13V9m10 4V9M7 16.5h.01M10.5 16.5h.01" /></svg>
+              <span><b>Your router's password</b>It's often on a sticker on the router</span>
+            </li>
+            <li data-only="vps">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5Z" /></svg>
+              <span><b>An account at a cloud provider</b>About $5 a month for the smallest server</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
+              <span><b>Your phone, with Umbra on it</b><a href="../#download">Download it here</a></span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- CHOOSE A PATH --------------------------------------------------- -->
+      <section class="choose" id="choose">
+        <div class="container">
+          <h2 class="gh2 reveal">Where will your server live?</h2>
+          <p class="choose__sub">Pick one. The steps below change to match, and you can switch any time.</p>
+          <div class="paths" role="radiogroup" aria-label="Where your server lives">
+            <button class="path" type="button" role="radio" aria-checked="true" data-value="pc">
+              <span class="path__tag">Recommended</span>
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="11" width="30" height="20" rx="2.5" /><path d="M4 37h40l-3-6H7z" /></svg>
+              <b>An old laptop or PC</b>
+              <span class="path__where">At home</span>
+              <p>Hardest to block. A home connection looks like any other household, and websites see a normal home.</p>
+            </button>
+            <button class="path" type="button" role="radio" aria-checked="false" data-value="pi">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="3" /><rect x="15" y="18" width="10" height="10" rx="1" /><path d="M31 18h4M31 23h4M31 28h4M12 12V8m6 4V8m6 4V8m6 4V8" /></svg>
+              <b>A Raspberry Pi</b>
+              <span class="path__where">At home</span>
+              <p>Just as hard to block. Small, silent, and cheap to leave on all year.</p>
+            </button>
+            <button class="path" type="button" role="radio" aria-checked="false" data-value="vps">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 36a9 9 0 0 1-1.2-17.9A12 12 0 0 1 36 17a9 9 0 0 1-1 19Z" /><path d="M18 30h12" /></svg>
+              <b>A cloud server</b>
+              <span class="path__where">About $5 a month</span>
+              <p>Quickest to set up, with no router step. But cloud addresses get blocked in China more often.</p>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- THE STEPS ------------------------------------------------------- -->
+      <section class="guide" id="steps">
+        <div class="container guide__grid">
+          <aside class="rail" aria-label="Progress">
+            <div class="rail__inner">
+              <p class="rail__head"><span>Your progress</span><b class="rail__count">0 of 6</b></p>
+              <div class="rail__bar"><i></i></div>
+              <ol class="rail__list">
+                <li><a href="#s1" data-offset="-110"><span class="rail__num">1</span><span data-only="pc pi">Get Linux on it</span><span data-only="vps">Create the server</span></a></li>
+                <li><a href="#s2" data-offset="-110"><span class="rail__num">2</span><span>Connect to it</span></a></li>
+                <li><a href="#s3" data-offset="-110"><span class="rail__num">3</span><span>Run the installer</span></a></li>
+                <li><a href="#s4" data-offset="-110"><span class="rail__num">4</span><span data-only="pc pi">Open your router</span><span data-only="vps">Check it's reachable</span></a></li>
+                <li><a href="#s5" data-offset="-110"><span class="rail__num">5</span><span>Put it in the app</span></a></li>
+                <li><a href="#s6" data-offset="-110"><span class="rail__num">6</span><span>Test it</span></a></li>
+              </ol>
+              <p class="rail__saved">Your progress is saved in this browser.</p>
+              <button class="rail__reset" type="button">Start over</button>
+            </div>
+          </aside>
+
+          <div class="steps">
+            <!-- 1 ----------------------------------------------------------- -->
+            <article class="gstep" id="s1" data-step="1">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>1</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2><span data-only="pc pi">Get Linux on it</span><span data-only="vps">Create the server</span></h2>
+                  <p class="gstep__meta"><span data-only="pc">About 20 minutes</span><span data-only="pi">About 10 minutes</span><span data-only="vps">About 5 minutes</span></p>
+                </div>
+              </header>
+              <div class="gstep__body">
+                <!-- PC / laptop -->
+                <div data-only="pc">
+                  <p>
+                    Your server runs <b>Ubuntu</b>, a free version of Linux. It replaces whatever is on the computer
+                    now, so copy off anything you want to keep first.
+                  </p>
+                  <ol class="sub">
+                    <li>
+                      Download <b>Ubuntu Server</b> (the newest <i>LTS</i> version) on your everyday computer.
+                      <a class="link-btn" href="https://ubuntu.com/download/server" target="_blank" rel="noopener">ubuntu.com/download/server ↗</a>
+                    </li>
+                    <li>
+                      Put it on a USB stick (8 GB or bigger) with <b>balenaEtcher</b>: <i>Flash from file</i>, pick the
+                      stick, <i>Flash</i>.
+                      <a class="link-btn" href="https://etcher.balena.io" target="_blank" rel="noopener">etcher.balena.io ↗</a>
+                    </li>
+                    <li>
+                      Plug the stick into the server computer. Switch it on while tapping its boot-menu key, then pick
+                      the USB stick. The key is usually one of
+                      <kbd>F12</kbd> <kbd>F11</kbd> <kbd>F10</kbd> <kbd>Esc</kbd>.
+                    </li>
+                    <li>
+                      Follow the installer; the suggested answers are fine. Two things matter:
+                      <ul class="must">
+                        <li>Tick <b>Install OpenSSH server</b> when it asks about SSH.</li>
+                        <li>Remember the <b>username</b> and <b>password</b> you pick.</li>
+                      </ul>
+                    </li>
+                  </ol>
+                  <div class="note">
+                    <b>Using a laptop?</b> Keep it plugged in, and once Ubuntu is running, paste this so closing the lid
+                    doesn't put it to sleep:
+                    <div class="code">
+                      <pre><code>sudo mkdir -p /etc/systemd/logind.conf.d
+printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n' | sudo tee /etc/systemd/logind.conf.d/lid.conf
+sudo systemctl restart systemd-logind</code></pre>
+                      <button class="code__copy" type="button">Copy</button>
+                    </div>
+                  </div>
+                  <p class="tip">
+                    <b>Tip:</b> in the computer's BIOS settings, set <i>Restore on AC power loss</i> to <i>On</i>. Then
+                    it starts by itself after a power cut.
+                  </p>
+                </div>
+
+                <!-- Raspberry Pi -->
+                <div data-only="pi">
+                  <p>A Raspberry Pi 4 or 5 is plenty. Use a wired (Ethernet) connection to your router if you can.</p>
+                  <ol class="sub">
+                    <li>
+                      Install <b>Raspberry Pi Imager</b> on your everyday computer.
+                      <a class="link-btn" href="https://www.raspberrypi.com/software/" target="_blank" rel="noopener">raspberrypi.com/software ↗</a>
+                    </li>
+                    <li>
+                      Choose your Pi model, then <b>Raspberry Pi OS Lite (64-bit)</b> (it's under <i>Raspberry Pi OS
+                      (other)</i>), then your SD card.
+                    </li>
+                    <li>
+                      When Imager offers to <b>customise</b> the system, do it:
+                      <ul class="must">
+                        <li>Set a <b>username</b> and <b>password</b>, and remember them.</li>
+                        <li>Turn on <b>SSH</b>, with password login.</li>
+                      </ul>
+                    </li>
+                    <li>Write the card, put it in the Pi, plug in the network cable, then the power.</li>
+                  </ol>
+                  <p class="tip"><b>Good to know:</b> a Pi turns itself back on after a power cut.</p>
+                </div>
+
+                <!-- Cloud -->
+                <div data-only="vps">
+                  <ol class="sub">
+                    <li>At a cloud provider, create the smallest server with <b>Ubuntu</b> (the newest <i>LTS</i>). About $5 a month is plenty.</li>
+                    <li>
+                      For the location: <b>Tokyo, Seoul or Singapore</b> is fastest from China. Your home country makes
+                      websites see you there.
+                    </li>
+                    <li>Note the server's <b>IP address</b>, and how to log in (a password, or an SSH key you upload).</li>
+                    <li>
+                      Find the provider's <b>firewall</b> (called <i>Firewall</i>, <i>Security group</i> or
+                      <i>Security list</i>) and allow <b>TCP 443</b> and <b>UDP 443</b> from anywhere.
+                    </li>
+                  </ol>
+                  <p class="tip warn">
+                    <b>Heads up:</b> China blocks the address ranges of big, cheap cloud providers first. A less popular
+                    provider tends to last longer, and you may need to move to a new IP now and then.
+                  </p>
+                </div>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- 2 ----------------------------------------------------------- -->
+            <article class="gstep" id="s2" data-step="2">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>2</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2>Connect to it from your laptop</h2>
+                  <p class="gstep__meta">About 5 minutes</p>
+                </div>
+              </header>
+              <div class="gstep__body">
+                <p>
+                  You'll type commands on the server. It's easiest from your own laptop, so you can copy and paste.
+                  First, tell us two things and we'll fill them into every command on this page:
+                </p>
+                <div class="form">
+                  <label class="field">
+                    <span class="field__label">Your username on the server</span>
+                    <input id="f-user" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="yourname" maxlength="32" />
+                    <span class="field__help" data-only="pc pi">The one you picked in step 1.</span>
+                    <span class="field__help" data-only="vps">Often <code>root</code> or <code>ubuntu</code>; your provider shows it.</span>
+                  </label>
+                  <label class="field">
+                    <span class="field__label"><span data-only="pc pi">The server's local IP</span><span data-only="vps">The server's IP address</span></span>
+                    <input id="f-ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.1.50" maxlength="45" />
+                    <span class="field__help" data-only="pc pi">
+                      Find it in your router's list of connected devices, or type <code>hostname -I</code> on the server
+                      and use the first number.
+                    </span>
+                    <span class="field__help" data-only="vps">It's on the server's page in your provider's dashboard.</span>
+                    <span class="field__warn" hidden></span>
+                  </label>
+                </div>
+                <ol class="sub">
+                  <li>
+                    Open <b>Terminal</b> on a Mac (press <kbd>⌘</kbd> <kbd>Space</kbd>, type <i>Terminal</i>) or
+                    <b>PowerShell</b> on Windows (Start menu, type <i>PowerShell</i>).
+                  </li>
+                  <li>
+                    Paste this and press <kbd>Enter</kbd>:
+                    <div class="code">
+                      <pre><code>ssh <span class="fill" data-fill="user">yourname</span>@<span class="fill" data-fill="ip">192.168.1.50</span></code></pre>
+                      <button class="code__copy" type="button">Copy</button>
+                    </div>
+                  </li>
+                  <li>The first time, it asks <i>"Are you sure you want to continue connecting?"</i> Type <code>yes</code> and press <kbd>Enter</kbd>.</li>
+                  <li>Type your password and press <kbd>Enter</kbd>. Nothing shows while you type; that's normal.</li>
+                </ol>
+                <p class="ok-line">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg>
+                  You're in when the line ends in something like <code><span class="fill" data-fill="user">yourname</span>@server:~$</code>
+                </p>
+                <p class="tip" data-only="pc pi">
+                  <b>No laptop handy?</b> You can type everything on the server itself instead. It just means typing the
+                  links out later, so SSH is worth it.
+                </p>
+                <p class="tip" data-only="vps">
+                  <b>Rather not use SSH?</b> Most providers have a <i>Console</i> button on the server's page that opens a
+                  terminal in your browser.
+                </p>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- 3 ----------------------------------------------------------- -->
+            <article class="gstep" id="s3" data-step="3">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>3</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2>Run the installer</h2>
+                  <p class="gstep__meta">About 2 minutes</p>
+                </div>
+              </header>
+              <div class="gstep__body">
+                <p>Copy this one line, paste it into the terminal and press <kbd>Enter</kbd>:</p>
+                <div class="code code--big">
+                  <pre><code>curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash</code></pre>
+                  <button class="code__copy" type="button">Copy</button>
+                </div>
+                <p>It asks for your password once. Here's what you'll see, and what to do at each mark:</p>
+                <div class="walk">
+                  <div class="term walk__term" aria-label="What the installer shows">
+                    <div class="term__bar"><i></i><i></i><i></i><span><span class="fill" data-fill="user">yourname</span>@server</span></div>
+                    <pre class="term__body"><code><span class="t-prompt">$</span> <span class="t-cmd">curl -fsSL …/install.sh | sudo bash</span>
+<span class="w-line"><span class="t-brand">◐ umbra</span>  server installer</span>
+<span class="w-line"><b>●</b> 1/6  Checking this computer</span>
+<span class="w-line">  <span class="t-ok">✓</span> Ubuntu 24.04 LTS on x86_64</span>
+<span class="w-line"><b>●</b> 2/6  Installing</span>
+<span class="w-line">  <span class="t-ok">✓</span> Xray installed (checksum verified)</span>
+<span class="w-line"><b>●</b> 3/6  Creating your keys</span>
+<span class="w-line w-ask">  Give this server a name <span class="t-dim">[Home]</span> <i class="mark">1</i></span>
+<span class="w-line">  <span class="t-ok">✓</span> Keys created</span>
+<span class="w-line"><b>●</b> 4/6  Finding your address</span>
+<span class="w-line w-ask">  Address <span class="t-dim">[203.0.113.7]</span> <i class="mark">2</i></span>
+<span class="w-line">  <span class="t-ok">✓</span> Apps will connect to 203.0.113.7:443</span>
+<span class="w-line"><b>●</b> 5/6  Starting the VPN service</span>
+<span class="w-line">  <span class="t-ok">✓</span> Umbra is running</span>
+<span class="w-line"><b>●</b> 6/6  Done</span>
+<span class="w-line">  <span class="t-warn">!</span> This computer is behind a router. <i class="mark">3</i>
+      forward TCP 443 and UDP 443 to <span class="fill" data-fill="ip">192.168.1.50</span></span>
+<span class="w-line">  <span class="t-dim">Connection for "me"</span> <i class="mark">4</i>
+    vless://…#Home · Stealth
+    vless://…#Home · Stealth+
+    hysteria2://…#Home · Turbo</span>
+<span class="w-line"><canvas class="qr" width="25" height="25"></canvas></span></code></pre>
+                  </div>
+                  <ol class="notes">
+                    <li><i class="mark">1</i><div><b>A name for your server.</b> Press <kbd>Enter</kbd> to keep <i>Home</i>, or type one, like <i>Amsterdam</i>.</div></li>
+                    <li><i class="mark">2</i><div><b>Just press <kbd>Enter</kbd>.</b> Only type something here if you have a domain name for your server.</div></li>
+                    <li data-only="pc pi"><i class="mark">3</i><div><b>This is normal at home.</b> It's the next step. The number at the end is your server's local IP: check that it matches <span class="fill" data-fill="ip">192.168.1.50</span>.</div></li>
+                    <li data-only="vps"><i class="mark">3</i><div><b>On a cloud server this may show up too.</b> It just means: allow TCP and UDP 443 in the provider's firewall (step 1).</div></li>
+                    <li><i class="mark">4</i><div><b>Your three links and a QR code.</b> They're the key to your server. Leave the window open for step 5.</div></li>
+                  </ol>
+                </div>
+                <p class="tip">
+                  <b>Something went wrong?</b> Running the command again is always safe. If it says port 443 is in use,
+                  see <a href="#fix-port" data-offset="-110">the fix</a>.
+                </p>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- 4 ----------------------------------------------------------- -->
+            <article class="gstep" id="s4" data-step="4">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>4</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2><span data-only="pc pi">Open the door on your router</span><span data-only="vps">Check it's reachable</span></h2>
+                  <p class="gstep__meta"><span data-only="pc pi">About 5 minutes</span><span data-only="vps">1 minute</span></p>
+                </div>
+              </header>
+              <div class="gstep__body">
+                <div data-only="pc pi">
+                  <p>
+                    Your router turns away connections from the internet. One rule (called <b>port forwarding</b>) lets
+                    your phone through to the server, from anywhere in the world.
+                  </p>
+                  <ol class="sub">
+                    <li>
+                      Open your router's page in a browser and log in. It's usually one of these, and the password is
+                      often on a sticker on the router:
+                      <span class="chips"><a class="chip-link" href="http://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a><a class="chip-link" href="http://192.168.0.1" target="_blank" rel="noopener">192.168.0.1</a></span>
+                    </li>
+                    <li>
+                      Find <b>Port forwarding</b>. Often under <i>Advanced</i>, and some routers call it
+                      <span class="chips"><span class="chip-word">Virtual server</span><span class="chip-word">NAT</span><span class="chip-word">Port mapping</span><span class="chip-word">Applications &amp; Gaming</span></span>
+                    </li>
+                    <li>
+                      Add these two rules (or one rule with protocol <i>Both</i> / <i>TCP+UDP</i>):
+                      <div class="router" aria-label="The two port forwarding rules">
+                        <div class="router__bar"><span>Port forwarding</span><i>+ Add rule</i></div>
+                        <div class="router__head" aria-hidden="true"><span>Name</span><span>Protocol</span><span>External port</span><span>Internal IP</span><span>Internal port</span></div>
+                        <div class="router__row">
+                          <span data-k="Name">umbra</span>
+                          <span data-k="Protocol"><em>TCP</em></span>
+                          <span data-k="External port">443</span>
+                          <span data-k="Internal IP"><span class="fill" data-fill="ip">192.168.1.50</span></span>
+                          <span data-k="Internal port">443</span>
+                        </div>
+                        <div class="router__row">
+                          <span data-k="Name">umbra-udp</span>
+                          <span data-k="Protocol"><em>UDP</em></span>
+                          <span data-k="External port">443</span>
+                          <span data-k="Internal IP"><span class="fill" data-fill="ip">192.168.1.50</span></span>
+                          <span data-k="Internal port">443</span>
+                        </div>
+                      </div>
+                    </li>
+                    <li>
+                      While you're in there, find <b>DHCP reservation</b> (or <i>Static lease</i>, <i>Address
+                      reservation</i>) and reserve <span class="fill" data-fill="ip">192.168.1.50</span> for the server.
+                      Then it keeps that address, and the rules keep working.
+                    </li>
+                  </ol>
+                </div>
+                <div data-only="vps">
+                  <p>
+                    There's no router here. Just make sure the provider's firewall allows <b>TCP 443</b> and
+                    <b>UDP 443</b> (step 1).
+                  </p>
+                </div>
+                <p>Then check from the server. Paste this:</p>
+                <div class="code">
+                  <pre><code>sudo umbra doctor</code></pre>
+                  <button class="code__copy" type="button">Copy</button>
+                </div>
+                <div class="term term--small" aria-label="What a healthy server shows">
+                  <pre class="term__body"><code><span class="t-ok">✓</span> Service is running
+<span class="t-ok">✓</span> Listening on TCP 443
+<span class="t-ok">✓</span> Listening on UDP 443
+<span class="t-ok">✓</span> Config is valid
+<span class="t-ok">✓</span> Public address matches (203.0.113.7)
+<span class="t-dim">Behind a router: make sure TCP+UDP 443 are forwarded to <span class="fill" data-fill="ip">192.168.1.50</span></span>
+<span class="t-ok">✓</span> No CGNAT: your router has its own public IP
+
+<b class="t-ok">All good.</b></code></pre>
+                </div>
+                <p class="muted-s">
+                  It checks the server from the inside. It can't see your router from the outside, so the real proof is
+                  step 6.
+                </p>
+                <div class="note warn" data-only="pc pi">
+                  <b>If it says "Looks like your internet provider uses CGNAT"</b>: your provider shares one address
+                  between many homes, and port forwarding can't work then. Call them and ask for
+                  <b>"a public IPv4 address"</b>. It's often free, or a few euros a month. Or use a cloud server instead.
+                </div>
+                <p class="tip" data-only="vps">
+                  <b>On a cloud server</b> you can ignore lines about a router or CGNAT: cloud networks look like that on
+                  the inside.
+                </p>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- 5 ----------------------------------------------------------- -->
+            <article class="gstep" id="s5" data-step="5">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>5</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2>Put it in the app</h2>
+                  <p class="gstep__meta">About 3 minutes</p>
+                </div>
+              </header>
+              <div class="gstep__body gstep__body--split">
+                <div>
+                  <ol class="sub">
+                    <li>
+                      Install Umbra on your phone (and laptop, if you like):
+                      <span class="chips">
+                        <a class="chip-link" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Android.apk">Android</a>
+                        <a class="chip-link" href="https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#sideloading-on-ios-read-this-first" target="_blank" rel="noopener">iPhone</a>
+                        <a class="chip-link" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-macOS-AppleSilicon.dmg">Mac</a>
+                        <a class="chip-link" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows-Setup.exe">Windows</a>
+                        <a class="chip-link" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.AppImage">Linux</a>
+                      </span>
+                    </li>
+                    <li>
+                      Get the three links onto your phone. Either:
+                      <ul class="must">
+                        <li>
+                          In the terminal on your laptop, select the three lines and copy them. Send them to yourself in
+                          an end-to-end encrypted app, like Signal's <i>Note to Self</i>, or with AirDrop.
+                        </li>
+                        <li>Or scan the QR code with your phone's camera and copy the text it shows.</li>
+                      </ul>
+                    </li>
+                    <li>Copy all three links on your phone. In Umbra, tap <b>Add your server</b>, then <b>Paste from clipboard</b>.</li>
+                    <li>
+                      You'll see <b>"3 servers added"</b>: <i>Home · Stealth</i>, <i>Home · Stealth+</i> and
+                      <i>Home · Turbo</i>. Leave <b>Automatic</b> selected; it uses the fastest one that works and
+                      switches by itself if one gets blocked.
+                    </li>
+                  </ol>
+                  <p class="tip">
+                    <b>Lost the links?</b> Run <code>sudo umbra share</code> on the server to see them again.
+                  </p>
+                  <p class="tip warn">
+                    <b>Anyone with these links can use your server.</b> Treat them like a password, and don't post them
+                    anywhere public.
+                  </p>
+                </div>
+                <figure class="mini-phone">
+                  <div class="mini-phone__screen">
+                    <img src="/shots/p-servers-home.webp" alt="Umbra's Servers screen: Automatic selected, with Home · Stealth, Home · Stealth+ and Home · Turbo" loading="lazy" />
+                  </div>
+                  <div class="mini-toast" aria-hidden="true">
+                    <i></i>
+                    <span><b>3 servers added</b>Automatic mode will use the fastest one.</span>
+                  </div>
+                </figure>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- 6 ----------------------------------------------------------- -->
+            <article class="gstep" id="s6" data-step="6">
+              <header class="gstep__head">
+                <span class="gstep__num"><span>6</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12.5 4 4 8-9" /></svg></span>
+                <div>
+                  <h2>Test it like you're in China</h2>
+                  <p class="gstep__meta">2 minutes</p>
+                </div>
+              </header>
+              <div class="gstep__body">
+                <p>
+                  Do this <b>on mobile data</b>, not on your home Wi-Fi: many routers can't loop back to themselves, so
+                  home Wi-Fi isn't a fair test. Tick each one as you go:
+                </p>
+                <ul class="checks">
+                  <li><label><input type="checkbox" data-check="0" /><span class="checks__box"></span><span>Turn off Wi-Fi on your phone.</span></label></li>
+                  <li><label><input type="checkbox" data-check="1" /><span class="checks__box"></span><span>Open Umbra and tap the big button. It says <b>Protected</b>.</span></label></li>
+                  <li><label><input type="checkbox" data-check="2" /><span class="checks__box"></span><span>Wait 15 seconds. It <b>still</b> says Protected, with a latency under the server name.</span></label></li>
+                  <li><label><input type="checkbox" data-check="3" /><span class="checks__box"></span><span><b>Websites see you in</b> shows your <span data-only="pc pi">home city</span><span data-only="vps">server's city</span>.</span></label></li>
+                  <li><label><input type="checkbox" data-check="4" /><span class="checks__box"></span><span>Open any website in your browser. It loads.</span></label></li>
+                </ul>
+                <div class="note warn">
+                  <b>It says "Server not answering"?</b> Umbra is on, but your phone can't reach the server.
+                  <span data-only="pc pi">Check the two router rules and CGNAT (step 4), and that the server is on.</span>
+                  <span data-only="vps">Check the provider's firewall (step 1), and that the server is on.</span>
+                  <a href="#fix" data-offset="-110">More fixes ↓</a>
+                </div>
+                <p class="tip">
+                  <b>Install the app and add your links before you go.</b> App stores and GitHub can be hard to reach
+                  from inside China.
+                </p>
+              </div>
+              <footer class="gstep__foot">
+                <button class="done" type="button"><span class="done__box"></span><span class="done__label">Mark as done</span></button>
+              </footer>
+            </article>
+
+            <!-- Finished ----------------------------------------------------- -->
+            <div class="finish" aria-live="polite">
+              <canvas class="finish__field" aria-hidden="true"></canvas>
+              <div class="finish__body">
+                <span class="eyebrow">All six done</span>
+                <h2 class="gh2">You have your own VPN.</h2>
+                <p>Wherever you are, tap the button and you're home. Here's how to keep it that way.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AFTER SETUP ----------------------------------------------------- -->
+      <section class="after" id="after">
+        <div class="container">
+          <span class="eyebrow">After setup</span>
+          <h2 class="gh2 reveal">Keep it running smoothly.</h2>
+          <div class="cards">
+            <div class="card card--wide">
+              <h3>Before you fly</h3>
+              <ul class="ticks">
+                <li>Umbra is installed on every phone and laptop you're bringing.</li>
+                <li>Each one has its links added, and you tested it on mobile data (step 6).</li>
+                <li data-only="pc pi">You know what to do if your home IP changes (below).</li>
+                <li>Optional, but the best insurance: a second server, like a friend's home or a cloud server. Add both; Automatic picks whichever works.</li>
+                <li>Don't log into your server from inside China. Set everything up before you go.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Add family and friends</h3>
+              <p>Each person gets their own links, so you can cut one off without touching the others.</p>
+              <div class="code code--sm"><pre><code>sudo umbra add moms-phone</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <div class="code code--sm"><pre><code>sudo umbra remove moms-phone</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <p class="muted-s">Everyone shares your <span data-only="pc pi">home upload speed</span><span data-only="vps">server's bandwidth</span>.</p>
+            </div>
+            <div class="card" data-only="pc pi">
+              <h3>If your home IP changes</h3>
+              <p>Most homes get a new public IP now and then, often after a router restart. Then run:</p>
+              <div class="code code--sm"><pre><code>sudo umbra address auto</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <p class="muted-s">
+                In the app, remove the old servers (<i>Servers</i> → tap one → <i>Remove server</i>) and paste the new
+                links. For good: turn on <b>DDNS</b> in your router, then <code>sudo umbra address yourname.example.com</code>.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Keep it healthy</h3>
+              <p>Every month or two, update Umbra's engine and tools:</p>
+              <div class="code code--sm"><pre><code>sudo umbra update</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <p class="muted-s">
+                <span data-only="pc vps">Ubuntu installs its own security updates.</span>
+                <span data-only="pi">For automatic security updates, run <code>sudo apt install unattended-upgrades</code> once.</span>
+                Umbra restarts by itself after a reboot or power cut.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FIX IT ---------------------------------------------------------- -->
+      <section class="fix" id="fix">
+        <div class="container fix__grid">
+          <div>
+            <span class="eyebrow">If it doesn't work</span>
+            <h2 class="gh2 reveal">Find what you see.</h2>
+            <p class="choose__sub">
+              On the server, <code>sudo umbra doctor</code> explains most problems. Still stuck?
+              <a href="https://github.com/SwiftAkira/umbra/issues" target="_blank" rel="noopener">Open an issue</a> with
+              its output (it never shows your keys).
+            </p>
+          </div>
+          <div class="faq">
+            <details>
+              <summary>The app says "Server not answering"</summary>
+              <p>
+                Umbra is connected, but nothing reaches your server. On mobile data, check
+                <span data-only="pc pi">the router rules and CGNAT (step 4)</span><span data-only="vps">the provider's firewall (step 1)</span>,
+                and that the server is switched on. On your home Wi-Fi, it can be normal: see below.
+              </p>
+            </details>
+            <details>
+              <summary>The app says "Couldn't connect"</summary>
+              <p>
+                Run <code>sudo umbra doctor</code> on the server. Most often it's
+                <span data-only="pc pi">the router rules (step 4), or your home IP changed (see "If your home IP changes" above)</span><span data-only="vps">the provider's firewall (step 1)</span>.
+              </p>
+            </details>
+            <details data-only="pc pi">
+              <summary>It works on my home Wi-Fi, but not on mobile data</summary>
+              <p>The router rules aren't working yet, or your provider uses CGNAT. Go through step 4 again.</p>
+            </details>
+            <details>
+              <summary>It works on mobile data, but not on my home Wi-Fi</summary>
+              <p>That's normal: many routers can't loop back to themselves. It will work everywhere else.</p>
+            </details>
+            <details>
+              <summary>It doesn't work on hotel, school or office Wi-Fi</summary>
+              <p>Some networks block it, or keep devices apart. Try mobile data to make sure your server is fine.</p>
+            </details>
+            <details id="fix-port">
+              <summary>"Port 443 is already used by another program"</summary>
+              <p>
+                Something else on the server, usually a web server like nginx or apache, uses port 443. Stop it, or
+                install Umbra on port 8443 instead:
+              </p>
+              <div class="code code--sm"><pre><code>curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo UMBRA_PORT=8443 bash</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <p><span data-only="pc pi">Then forward 8443 instead of 443 in step 4.</span><span data-only="vps">Then allow 8443 instead of 443 in the provider's firewall.</span></p>
+            </details>
+            <details>
+              <summary>"This installer supports Ubuntu, Debian and Raspberry Pi OS"</summary>
+              <p>The server runs a different kind of Linux. Reinstall it with Ubuntu (step 1).</p>
+            </details>
+            <details>
+              <summary>"sudo: umbra: command not found"</summary>
+              <p>Run the install command from step 3 again. It's always safe to repeat, and keeps your keys.</p>
+            </details>
+            <details>
+              <summary>In China, Stealth stopped working but Turbo still works</summary>
+              <p>Normal during blocking waves. Automatic mode has already switched for you.</p>
+            </details>
+            <details>
+              <summary>In China, nothing works at all</summary>
+              <p>
+                The server's IP may be blocked.
+                <span data-only="pc pi">Ask your provider for a new IP (or restart the router if your IP changes now and then). Then someone at home runs <code>sudo umbra address auto</code> and sends you the new links.</span>
+                <span data-only="vps">Most providers let you swap to a new IP. Then run <code>sudo umbra address auto</code> and add the new links.</span>
+                A second server is the best insurance.
+              </p>
+            </details>
+            <details>
+              <summary>It's slow in China</summary>
+              <p>
+                Evenings in China are congested on every route; pick <i>Turbo</i> in the app's server list.
+                <span data-only="pc pi">On cable or DSL, your home <b>upload</b> speed is the limit: check it at speedtest.net.</span>
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMANDS -------------------------------------------------------- -->
+      <section class="cheats" id="commands">
+        <div class="container">
+          <span class="eyebrow">Every command</span>
+          <h2 class="gh2 reveal">The whole toolbox.</h2>
+          <div class="cmds">
+            <div class="cmd"><code>sudo umbra share</code><span>Show your links and QR code again</span></div>
+            <div class="cmd"><code>sudo umbra add <i>name</i></code><span>New links for another device or person</span></div>
+            <div class="cmd"><code>sudo umbra remove <i>name</i></code><span>Cut a device off, right away</span></div>
+            <div class="cmd"><code>sudo umbra list</code><span>See every device</span></div>
+            <div class="cmd"><code>sudo umbra status</code><span>Is it running?</span></div>
+            <div class="cmd"><code>sudo umbra doctor</code><span>Find and explain problems</span></div>
+            <div class="cmd"><code>sudo umbra address auto</code><span>Your IP changed: new links</span></div>
+            <div class="cmd"><code>sudo umbra update</code><span>Newest engine and tools</span></div>
+            <div class="cmd"><code>sudo umbra logs</code><span>Live log (<kbd>Ctrl</kbd> <kbd>C</kbd> to stop)</span></div>
+            <div class="cmd"><code>sudo umbra repair</code><span>Rebuild the settings and restart</span></div>
+            <div class="cmd"><code>sudo umbra uninstall</code><span>Remove everything</span></div>
+          </div>
+          <p class="choose__sub">
+            Prefer reading it all on one page?
+            <a href="https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md" target="_blank" rel="noopener">The full written guide</a>
+            has the same steps, and more detail.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <a class="mpill" href="#s1" data-offset="-90" aria-label="Go to the next step">
+      <span class="mpill__ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" /><circle class="mpill__arc" cx="18" cy="18" r="15" /></svg><b class="mpill__n">0/6</b></span>
+      <span class="mpill__text"><small>Next</small><span class="mpill__title">Get Linux on it</span></span>
+    </a>
+
+    <footer class="foot">
+      <div class="container foot__top">
+        <div class="foot__mark" aria-hidden="true">
+          <canvas class="foot__field"></canvas>
+          <span>umbra</span>
+        </div>
+        <p class="foot__tag">Your own private VPN,<br />built to get through.</p>
+      </div>
+      <div class="container foot__row">
+        <p>Free for personal use under PolyForm Noncommercial. <a href="https://github.com/SwiftAkira/umbra/blob/main/LICENSE.md">License</a></p>
+        <nav aria-label="Footer">
+          <a href="../">Home</a>
+          <a href="../#download">Get the app</a>
+          <a href="https://github.com/SwiftAkira/umbra">GitHub</a>
+          <a href="https://github.com/SwiftAkira/umbra/blob/main/docs/anti-censorship.md">The research</a>
+        </nav>
+        <p class="foot__legal">Umbra is a privacy tool. Laws about VPNs differ by country; you're responsible for how you use it.</p>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/guide.ts"></script>
+  </body>
+</html>
