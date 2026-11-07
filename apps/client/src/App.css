@@ -37,6 +37,8 @@
 @media (min-width: 900px) {
   .main {
     padding: 32px 36px 40px;
+    /* the scrollbar's space is mirrored on the left, so content stays centred */
+    scrollbar-gutter: stable both-edges;
   }
   .mobile-top {
     display: none;

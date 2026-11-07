@@ -1,8 +1,9 @@
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { useEffect } from "react";
+import { MotionConfig, motion } from "motion/react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Aurora } from "./components/Aurora";
 import { Logo, Nav } from "./components/Nav";
 import { Toasts } from "./components/ui";
+import { useDitherReveal } from "./lib/dissolve";
 import { DEMO_LINKS, demoUsageDays } from "./lib/engine/mock";
 import { isTauri } from "./lib/engine/tauri";
 import { Home } from "./screens/Home";
@@ -55,23 +56,34 @@ export function App() {
             <header className="mobile-top">
               <Logo />
             </header>
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={screen}
-                className="screen"
-                initial={{ opacity: 0, y: 14, filter: "blur(6px)" }}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                exit={{ opacity: 0, y: -8, filter: "blur(6px)" }}
-                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              >
-                <Screen />
-              </motion.div>
-            </AnimatePresence>
+            <ScreenView key={screen}>
+              <Screen />
+            </ScreenView>
           </main>
         </div>
         <AddServerSheet />
         <Toasts />
       </div>
     </MotionConfig>
+  );
+}
+
+/**
+ * Screens switch straight away: the new one rises a few pixels while its
+ * content develops in through an ordered-dither pattern (~0.3 s).
+ */
+function ScreenView({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDitherReveal(ref);
+  return (
+    <motion.div
+      ref={ref}
+      className="screen"
+      initial={{ y: 6 }}
+      animate={{ y: 0 }}
+      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+    >
+      {children}
+    </motion.div>
   );
 }

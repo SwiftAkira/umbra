@@ -56,7 +56,7 @@ function Bars({ keys }: { keys: string[] }) {
                   className="bars__bar"
                   initial={{ height: 0 }}
                   animate={{ height: `${Math.max(pct, total ? 3 : 1.5)}%` }}
-                  transition={{ type: "spring", stiffness: 140, damping: 20, delay: i * 0.015 }}
+                  transition={{ type: "spring", stiffness: 220, damping: 26, delay: i * 0.008 }}
                 >
                   <span className="bars__up" style={{ height: `${upPct}%` }} />
                 </motion.div>
@@ -177,7 +177,7 @@ export function Usage() {
                 key={s.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.03 }}
+                transition={{ duration: 0.25, delay: Math.min(i, 8) * 0.02 }}
               >
                 <span className="sessions__name">{s.serverName}</span>
                 <span className="faint">
