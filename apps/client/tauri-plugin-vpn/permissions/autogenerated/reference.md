@@ -1,0 +1,259 @@
+## Default Permission
+
+Everything the cnvpn UI needs: start/stop the tunnel, read its status and stats, run latency tests.
+
+#### This default permission set includes the following:
+
+- `allow-capabilities`
+- `allow-connect`
+- `allow-disconnect`
+- `allow-status`
+- `allow-metrics`
+- `allow-measure-delay`
+- `allow-http-get`
+- `allow-tcp-ping`
+- `allow-logs`
+
+## Permission Table
+
+<table>
+<tr>
+<th>Identifier</th>
+<th>Description</th>
+</tr>
+
+
+<tr>
+<td>
+
+`vpn:allow-capabilities`
+
+</td>
+<td>
+
+Enables the capabilities command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-capabilities`
+
+</td>
+<td>
+
+Denies the capabilities command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-connect`
+
+</td>
+<td>
+
+Enables the connect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-connect`
+
+</td>
+<td>
+
+Denies the connect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-disconnect`
+
+</td>
+<td>
+
+Enables the disconnect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-disconnect`
+
+</td>
+<td>
+
+Denies the disconnect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-http-get`
+
+</td>
+<td>
+
+Enables the http_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-http-get`
+
+</td>
+<td>
+
+Denies the http_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-logs`
+
+</td>
+<td>
+
+Enables the logs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-logs`
+
+</td>
+<td>
+
+Denies the logs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-measure-delay`
+
+</td>
+<td>
+
+Enables the measure_delay command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-measure-delay`
+
+</td>
+<td>
+
+Denies the measure_delay command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-metrics`
+
+</td>
+<td>
+
+Enables the metrics command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-metrics`
+
+</td>
+<td>
+
+Denies the metrics command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-status`
+
+</td>
+<td>
+
+Enables the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-status`
+
+</td>
+<td>
+
+Denies the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-tcp-ping`
+
+</td>
+<td>
+
+Enables the tcp_ping command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-tcp-ping`
+
+</td>
+<td>
+
+Denies the tcp_ping command without any pre-configured scope.
+
+</td>
+</tr>
+</table>

@@ -1,0 +1,82 @@
+//! Android / iOS: every command is forwarded to the native plugin
+//! (`com.cnvpn.vpn.VpnPlugin` in Kotlin, `VpnPlugin` in Swift).
+//! Native calls block until the OS answers (e.g. the VPN permission dialog),
+//! so they run on a blocking thread.
+
+use serde::{de::DeserializeOwned, Serialize};
+use tauri::{
+    plugin::{PluginApi, PluginHandle},
+    AppHandle, Runtime,
+};
+
+use crate::models::*;
+use crate::{Error, Result};
+
+#[cfg(target_os = "ios")]
+tauri::ios_plugin_binding!(init_plugin_vpn);
+
+pub fn init<R: Runtime, C: DeserializeOwned>(_app: &AppHandle<R>, api: PluginApi<R, C>) -> crate::Result<Vpn<R>> {
+    #[cfg(target_os = "android")]
+    let handle = api.register_android_plugin("com.cnvpn.vpn", "VpnPlugin")?;
+    #[cfg(target_os = "ios")]
+    let handle = api.register_ios_plugin(init_plugin_vpn)?;
+    Ok(Vpn(handle))
+}
+
+pub struct Vpn<R: Runtime>(PluginHandle<R>);
+
+#[derive(Serialize)]
+struct Empty {}
+
+impl<R: Runtime> Vpn<R> {
+    async fn call<P, T>(&self, cmd: &'static str, payload: P) -> Result<T>
+    where
+        P: Serialize + Send + 'static,
+        T: DeserializeOwned + Send + 'static,
+    {
+        let handle = self.0.clone();
+        tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<T>(cmd, payload))
+            .await
+            .map_err(|e| Error::msg(e.to_string()))?
+            .map_err(Into::into)
+    }
+
+    pub async fn capabilities(&self) -> Result<Capabilities> {
+        self.call("capabilities", Empty {}).await
+    }
+
+    pub async fn connect(&self, opts: ConnectOptions) -> Result<()> {
+        let _: serde_json::Value = self.call("connect", opts).await?;
+        Ok(())
+    }
+
+    pub async fn disconnect(&self) -> Result<()> {
+        let _: serde_json::Value = self.call("disconnect", Empty {}).await?;
+        Ok(())
+    }
+
+    pub async fn status(&self) -> Result<Status> {
+        self.call("status", Empty {}).await
+    }
+
+    pub async fn metrics(&self) -> Result<Option<String>> {
+        let r: MetricsResult = self.call("metrics", Empty {}).await?;
+        Ok(r.json.filter(|s| !s.is_empty()))
+    }
+
+    pub async fn measure_delay(&self, o: UrlOptions) -> Result<DelayResult> {
+        self.call("measureDelay", o).await
+    }
+
+    pub async fn http_get(&self, o: UrlOptions) -> Result<HttpResult> {
+        self.call("httpGet", o).await
+    }
+
+    pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
+        self.call("tcpPing", o).await
+    }
+
+    pub async fn logs(&self) -> Result<LogsResult> {
+        self.call("logs", Empty {}).await
+    }
+}

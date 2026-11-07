@@ -1,0 +1,518 @@
+//! Desktop engine: runs the bundled Xray-core binary.
+//!
+//! * "proxy" mode – Xray listens on local SOCKS/HTTP ports and we point the OS
+//!   system proxy at them. No admin rights needed.
+//! * "tun" mode – Xray creates a TUN interface and routes the whole machine
+//!   through it. Needs admin: on Windows the app must run elevated, on macOS
+//!   and Linux we start Xray through the OS password prompt (see `elevated`).
+
+mod sysproxy;
+#[cfg(unix)]
+mod elevated;
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+
+use serde::de::DeserializeOwned;
+use tauri::{plugin::PluginApi, AppHandle, Manager, Runtime};
+use tokio::sync::{Mutex, OnceCell};
+
+use crate::models::*;
+use crate::{Error, Result};
+
+const MAX_LOG_LINES: usize = 400;
+const READY_TIMEOUT: Duration = Duration::from_secs(12);
+
+pub fn init<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _api: PluginApi<R, C>) -> crate::Result<Vpn<R>> {
+    let vpn = Vpn {
+        app: app.clone(),
+        inner: Arc::new(Mutex::new(Inner::default())),
+        logs: Arc::new(StdMutex::new(VecDeque::new())),
+        core_version: OnceCell::new(),
+    };
+    vpn.recover_after_crash();
+    Ok(vpn)
+}
+
+enum Core {
+    Child(Child),
+    #[cfg(unix)]
+    Elevated(elevated::ElevatedCore),
+}
+
+#[derive(Default)]
+struct Inner {
+    status: Status,
+    core: Option<Core>,
+    opts: Option<ConnectOptions>,
+    proxy_set: bool,
+}
+
+pub struct Vpn<R: Runtime> {
+    app: AppHandle<R>,
+    inner: Arc<Mutex<Inner>>,
+    logs: Arc<StdMutex<VecDeque<String>>>,
+    core_version: OnceCell<Option<String>>,
+}
+
+impl<R: Runtime> Vpn<R> {
+    /* -------------------------------------------------------------- */
+    /* paths                                                          */
+    /* -------------------------------------------------------------- */
+
+    /// Tauri places `externalBin` sidecars next to the main executable.
+    fn xray_path(&self) -> Result<PathBuf> {
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().ok_or_else(|| Error::msg("core not found: no exe dir"))?;
+        let name = if cfg!(windows) { "xray.exe" } else { "xray" };
+        let p = dir.join(name);
+        if p.exists() {
+            Ok(p)
+        } else {
+            Err(Error::msg(format!(
+                "core not found at {} – run `pnpm fetch-core` before building",
+                p.display()
+            )))
+        }
+    }
+
+    /// geoip.dat / geosite.dat (bundled resources)
+    fn asset_dir(&self) -> PathBuf {
+        if let Ok(res) = self.app.path().resource_dir() {
+            let core = res.join("core");
+            if core.join("geosite.dat").exists() {
+                return core;
+            }
+            if res.join("geosite.dat").exists() {
+                return res;
+            }
+        }
+        self.xray_path()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_default()
+    }
+
+    fn state_dir(&self) -> PathBuf {
+        let dir = self
+            .app
+            .path()
+            .app_local_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir().join("cnvpn"))
+            .join("core");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn proxy_marker(&self) -> PathBuf {
+        self.state_dir().join("system-proxy.active")
+    }
+
+    fn pid_file(&self) -> PathBuf {
+        self.state_dir().join("xray.pid")
+    }
+
+    /* -------------------------------------------------------------- */
+    /* crash recovery                                                 */
+    /* -------------------------------------------------------------- */
+
+    /// If the app died while connected, undo the system proxy (otherwise the
+    /// user would have no internet) and stop the orphaned core.
+    fn recover_after_crash(&self) {
+        if self.proxy_marker().exists() {
+            log::warn!("previous session left the system proxy on – clearing it");
+            let _ = sysproxy::unset();
+            let _ = std::fs::remove_file(self.proxy_marker());
+        }
+        if let Ok(pid) = std::fs::read_to_string(self.pid_file()) {
+            if let Ok(pid) = pid.trim().parse::<u32>() {
+                kill_pid(pid);
+            }
+            let _ = std::fs::remove_file(self.pid_file());
+        }
+        #[cfg(unix)]
+        elevated::cleanup_stale(&self.state_dir());
+    }
+
+    /* -------------------------------------------------------------- */
+    /* logging                                                        */
+    /* -------------------------------------------------------------- */
+
+    fn push_log(logs: &StdMutex<VecDeque<String>>, line: String) {
+        if let Ok(mut l) = logs.lock() {
+            if l.len() >= MAX_LOG_LINES {
+                l.pop_front();
+            }
+            l.push_back(line);
+        }
+    }
+
+    fn last_error_line(&self) -> Option<String> {
+        let logs = self.logs.lock().ok()?;
+        logs.iter()
+            .rev()
+            .find(|l| l.contains("Failed") || l.contains("failed") || l.contains("[Error]") || l.contains("panic"))
+            .or_else(|| logs.back())
+            .map(|l| l.trim().to_string())
+    }
+
+    /* -------------------------------------------------------------- */
+    /* public API                                                     */
+    /* -------------------------------------------------------------- */
+
+    pub async fn capabilities(&self) -> Result<Capabilities> {
+        let version = self
+            .core_version
+            .get_or_init(|| async {
+                let path = self.xray_path().ok()?;
+                let mut cmd = Command::new(path);
+                cmd.arg("version");
+                hide_window(&mut cmd);
+                let out = cmd.output().ok()?;
+                let first = String::from_utf8_lossy(&out.stdout).lines().next()?.to_string();
+                first.split_whitespace().nth(1).map(str::to_string)
+            })
+            .await
+            .clone();
+        Ok(Capabilities {
+            platform: match std::env::consts::OS {
+                "macos" => "macos",
+                "windows" => "windows",
+                _ => "linux",
+            }
+            .into(),
+            mobile: false,
+            modes: vec![TunnelMode::Proxy, TunnelMode::Tun],
+            core_version: version,
+        })
+    }
+
+    pub async fn connect(&self, opts: ConnectOptions) -> Result<()> {
+        let mut inner = self.inner.lock().await;
+        self.stop_locked(&mut inner);
+        if let Ok(mut l) = self.logs.lock() {
+            l.clear();
+        }
+        inner.status = Status { state: State::Connecting, error: None, since: None };
+
+        match self.start_locked(&mut inner, &opts).await {
+            Ok(()) => {
+                inner.status = Status { state: State::Connected, error: None, since: Some(now_ms()) };
+                inner.opts = Some(opts);
+                Ok(())
+            }
+            Err(e) => {
+                self.stop_locked(&mut inner);
+                let msg = e.to_string();
+                inner.status = Status { state: State::Error, error: Some(msg.clone()), since: None };
+                Err(Error::msg(msg))
+            }
+        }
+    }
+
+    async fn start_locked(&self, inner: &mut Inner, opts: &ConnectOptions) -> Result<()> {
+        let xray = self.xray_path()?;
+        let assets = self.asset_dir();
+
+        let core = match opts.mode {
+            TunnelMode::Proxy => Core::Child(self.spawn_child(&xray, &assets, &opts.config)?),
+            TunnelMode::Tun => self.spawn_tun(&xray, &assets, &opts.config)?,
+        };
+        inner.core = Some(core);
+
+        // Ready = the local SOCKS port answers (present in every desktop config)
+        self.wait_ready(inner, opts.socks_port).await?;
+
+        if opts.mode == TunnelMode::Proxy {
+            let _ = std::fs::write(self.proxy_marker(), b"1");
+            sysproxy::set(opts.http_port, opts.socks_port)
+                .map_err(|e| Error::msg(format!("Couldn't set the system proxy: {e}")))?;
+            inner.proxy_set = true;
+        }
+        Ok(())
+    }
+
+    fn spawn_child(&self, xray: &Path, assets: &Path, config: &str) -> Result<Child> {
+        let mut cmd = Command::new(xray);
+        // Config comes in through stdin so secrets never touch the disk
+        cmd.args(["run", "-c", "stdin:"])
+            .env("XRAY_LOCATION_ASSET", assets)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = xray.parent() {
+            cmd.current_dir(dir);
+        }
+        hide_window(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| Error::msg(format!("Couldn't start the VPN core: {e}")))?;
+        {
+            let mut stdin = child.stdin.take().ok_or_else(|| Error::msg("no stdin"))?;
+            stdin.write_all(config.as_bytes())?;
+        } // dropping stdin closes it so Xray starts
+        for pipe in [
+            child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let logs = self.logs.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines().map_while(std::result::Result::ok) {
+                    Self::push_log(&logs, line);
+                }
+            });
+        }
+        let _ = std::fs::write(self.pid_file(), child.id().to_string());
+        Ok(child)
+    }
+
+    fn spawn_tun(&self, xray: &Path, assets: &Path, config: &str) -> Result<Core> {
+        #[cfg(windows)]
+        {
+            if !is_elevated() {
+                return Err(Error::msg(
+                    "Whole-device mode needs administrator rights. Right-click cnvpn → Run as administrator, or switch to \"Apps & browsers\" in Settings.",
+                ));
+            }
+            Ok(Core::Child(self.spawn_child(xray, assets, config)?))
+        }
+        #[cfg(unix)]
+        {
+            if elevated::is_root() {
+                return Ok(Core::Child(self.spawn_child(xray, assets, config)?));
+            }
+            Self::push_log(&self.logs, "Asking for administrator permission to create the VPN interface…".into());
+            Ok(Core::Elevated(elevated::spawn(xray, assets, config, &self.state_dir())?))
+        }
+    }
+
+    async fn wait_ready(&self, inner: &mut Inner, port: u16) -> Result<()> {
+        let started = Instant::now();
+        // The OS password prompt can take a while – give elevated starts more time
+        let timeout = match inner.core {
+            #[cfg(unix)]
+            Some(Core::Elevated(_)) => Duration::from_secs(90),
+            _ => READY_TIMEOUT,
+        };
+        loop {
+            if let Some(exit) = self.core_exited(inner) {
+                let detail = self.last_error_line().unwrap_or(exit);
+                return Err(Error::msg(format!("The VPN core stopped: {detail}")));
+            }
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            if tokio::time::timeout(Duration::from_millis(300), tokio::net::TcpStream::connect(addr))
+                .await
+                .map(|r| r.is_ok())
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+            if started.elapsed() > timeout {
+                return Err(Error::msg("The VPN core didn't start in time (timed out)"));
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    /// Some(reason) if the core process is gone
+    fn core_exited(&self, inner: &mut Inner) -> Option<String> {
+        match inner.core.as_mut()? {
+            Core::Child(child) => match child.try_wait() {
+                Ok(Some(status)) => Some(format!("exited ({status})")),
+                Ok(None) => None,
+                Err(e) => Some(e.to_string()),
+            },
+            #[cfg(unix)]
+            Core::Elevated(core) => {
+                if let Some(line) = core.tail(5).into_iter().last() {
+                    Self::push_log(&self.logs, line);
+                }
+                if core.is_running() {
+                    None
+                } else {
+                    Some(core.tail(3).join(" ").trim().to_string()).filter(|s| !s.is_empty()).or(Some("exited".into()))
+                }
+            }
+        }
+    }
+
+    fn stop_locked(&self, inner: &mut Inner) {
+        if inner.proxy_set {
+            if let Err(e) = sysproxy::unset() {
+                log::error!("failed to clear system proxy: {e}");
+            }
+            inner.proxy_set = false;
+        }
+        let _ = std::fs::remove_file(self.proxy_marker());
+        match inner.core.take() {
+            Some(Core::Child(mut child)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            #[cfg(unix)]
+            Some(Core::Elevated(core)) => core.stop(),
+            None => {}
+        }
+        let _ = std::fs::remove_file(self.pid_file());
+        inner.opts = None;
+    }
+
+    pub async fn disconnect(&self) -> Result<()> {
+        let mut inner = self.inner.lock().await;
+        inner.status.state = State::Disconnecting;
+        self.stop_locked(&mut inner);
+        inner.status = Status::default();
+        Ok(())
+    }
+
+    /// Called when the app quits.
+    pub fn shutdown_blocking(&self) {
+        tauri::async_runtime::block_on(async {
+            let mut inner = self.inner.lock().await;
+            self.stop_locked(&mut inner);
+            inner.status = Status::default();
+        });
+    }
+
+    pub async fn status(&self) -> Result<Status> {
+        let mut inner = self.inner.lock().await;
+        if inner.status.state == State::Connected {
+            if let Some(reason) = self.core_exited(&mut inner) {
+                let detail = self.last_error_line().unwrap_or(reason);
+                self.stop_locked(&mut inner);
+                inner.status = Status {
+                    state: State::Error,
+                    error: Some(format!("The VPN core stopped: {detail}")),
+                    since: None,
+                };
+            }
+        }
+        Ok(inner.status.clone())
+    }
+
+    fn ports(&self) -> Option<(u16, u16)> {
+        let inner = self.inner.try_lock().ok()?;
+        let o = inner.opts.as_ref()?;
+        Some((o.socks_port, o.metrics_port))
+    }
+
+    pub async fn metrics(&self) -> Result<Option<String>> {
+        let Some((_, metrics_port)) = self.ports() else { return Ok(None) };
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .map_err(|e| Error::msg(e.to_string()))?;
+        let url = format!("http://127.0.0.1:{metrics_port}/debug/vars");
+        let Ok(resp) = client.get(url).send().await else { return Ok(None) };
+        let Ok(bytes) = resp.bytes().await else { return Ok(None) };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(None) };
+        // /debug/vars also contains memstats/cmdline – only pass on what the UI uses
+        let slim = serde_json::json!({
+            "stats": v.get("stats").cloned().unwrap_or_default(),
+            "observatory": v.get("observatory").cloned().unwrap_or_default(),
+        });
+        Ok(Some(slim.to_string()))
+    }
+
+    fn client(&self, timeout_ms: u64, direct: bool) -> Result<reqwest::Client> {
+        let mut b = reqwest::Client::builder()
+            .timeout(Duration::from_millis(timeout_ms.clamp(500, 60_000)))
+            .user_agent("cnvpn");
+        if direct {
+            b = b.no_proxy();
+        } else {
+            let (socks, _) = self.ports().ok_or_else(|| Error::msg("Not connected"))?;
+            let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks}")).map_err(|e| Error::msg(e.to_string()))?;
+            b = b.proxy(proxy);
+        }
+        b.build().map_err(|e| Error::msg(e.to_string()))
+    }
+
+    pub async fn measure_delay(&self, o: UrlOptions) -> Result<DelayResult> {
+        let Ok(client) = self.client(o.timeout_ms, false) else { return Ok(DelayResult { delay_ms: -1 }) };
+        let start = Instant::now();
+        let ok = client.get(&o.url).send().await.map(|r| r.status().as_u16() < 500).unwrap_or(false);
+        Ok(DelayResult { delay_ms: if ok { start.elapsed().as_millis() as i64 } else { -1 } })
+    }
+
+    pub async fn http_get(&self, o: UrlOptions) -> Result<HttpResult> {
+        let client = self.client(o.timeout_ms, o.direct)?;
+        let resp = client.get(&o.url).send().await.map_err(|e| Error::msg(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let bytes = resp.bytes().await.map_err(|e| Error::msg(e.to_string()))?;
+        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(1 << 20)]).into_owned();
+        Ok(HttpResult { status, body })
+    }
+
+    pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
+        let timeout = Duration::from_millis(o.timeout_ms.clamp(200, 20_000));
+        let host = o.host.trim_start_matches('[').trim_end_matches(']').to_string();
+        let started = Instant::now();
+        let fut = async {
+            let mut addrs = tokio::net::lookup_host((host.as_str(), o.port)).await?;
+            let addr = addrs.next().ok_or_else(|| std::io::Error::other("no address"))?;
+            let connect_start = Instant::now();
+            tokio::net::TcpStream::connect(addr).await?;
+            Ok::<_, std::io::Error>(connect_start.elapsed())
+        };
+        let delay = match tokio::time::timeout(timeout, fut).await {
+            Ok(Ok(d)) => d.as_millis() as i64,
+            _ => -1,
+        };
+        let _ = started;
+        Ok(DelayResult { delay_ms: delay })
+    }
+
+    pub async fn logs(&self) -> Result<LogsResult> {
+        {
+            let mut inner = self.inner.lock().await;
+            let _ = self.core_exited(&mut inner); // pulls fresh lines from elevated cores
+        }
+        let lines = self.logs.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default();
+        Ok(LogsResult { lines })
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+fn hide_window(_cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        _cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/F"]);
+        hide_window(&mut cmd);
+        let _ = cmd.output();
+    }
+    #[cfg(unix)]
+    {
+        // Only kill it if it is still an xray process (pids get reused)
+        let comm = Command::new("ps").args(["-p", &pid.to_string(), "-o", "comm="]).output();
+        if let Ok(out) = comm {
+            if String::from_utf8_lossy(&out.stdout).contains("xray") {
+                let _ = Command::new("kill").arg(pid.to_string()).output();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_elevated() -> bool {
+    unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}

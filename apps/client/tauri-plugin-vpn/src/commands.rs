@@ -1,0 +1,50 @@
+use tauri::{command, AppHandle, Runtime};
+
+use crate::models::*;
+use crate::{Result, VpnExt};
+
+#[command]
+pub(crate) async fn capabilities<R: Runtime>(app: AppHandle<R>) -> Result<Capabilities> {
+    app.vpn().capabilities().await
+}
+
+#[command]
+pub(crate) async fn connect<R: Runtime>(app: AppHandle<R>, options: ConnectOptions) -> Result<()> {
+    app.vpn().connect(options).await
+}
+
+#[command]
+pub(crate) async fn disconnect<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    app.vpn().disconnect().await
+}
+
+#[command]
+pub(crate) async fn status<R: Runtime>(app: AppHandle<R>) -> Result<Status> {
+    app.vpn().status().await
+}
+
+/// Raw JSON (Xray /debug/vars subset: `stats` + `observatory`) or null when not running
+#[command]
+pub(crate) async fn metrics<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>> {
+    app.vpn().metrics().await
+}
+
+#[command]
+pub(crate) async fn measure_delay<R: Runtime>(app: AppHandle<R>, options: UrlOptions) -> Result<DelayResult> {
+    app.vpn().measure_delay(options).await
+}
+
+#[command]
+pub(crate) async fn http_get<R: Runtime>(app: AppHandle<R>, options: UrlOptions) -> Result<HttpResult> {
+    app.vpn().http_get(options).await
+}
+
+#[command]
+pub(crate) async fn tcp_ping<R: Runtime>(app: AppHandle<R>, options: TcpPingOptions) -> Result<DelayResult> {
+    app.vpn().tcp_ping(options).await
+}
+
+#[command]
+pub(crate) async fn logs<R: Runtime>(app: AppHandle<R>) -> Result<LogsResult> {
+    app.vpn().logs().await
+}

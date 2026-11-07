@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "cnvpn",
+  "version": "0.1.0",
+  "identifier": "com.cnvpn.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "cnvpn",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 380,
+        "minHeight": 640,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#060912"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Beautiful VPN client for your own Xray server",
+    "longDescription": "cnvpn connects to your own Xray (VLESS / REALITY / Hysteria2) server with automatic failover, live traffic stats and smart routing for use in China.",
+    "copyright": "Copyright (c) 2026 SwiftAkira – PolyForm Noncommercial 1.0.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/xray"],
+    "resources": {
+      "resources/core/": "core/"
+    },
+    "windows": {
+      "nsis": { "installMode": "perMachine" }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

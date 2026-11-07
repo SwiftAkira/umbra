@@ -1,0 +1,15 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Everything the cnvpn UI needs: start/stop the tunnel, read its status and stats, run latency tests."
+permissions = [
+  "allow-capabilities",
+  "allow-connect",
+  "allow-disconnect",
+  "allow-status",
+  "allow-metrics",
+  "allow-measure-delay",
+  "allow-http-get",
+  "allow-tcp-ping",
+  "allow-logs",
+]

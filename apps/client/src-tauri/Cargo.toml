@@ -1,0 +1,31 @@
+[package]
+name = "cnvpn"
+version = "0.1.0"
+description = "cnvpn – a beautiful VLESS / Xray VPN client"
+edition = "2021"
+license-file = "../../../LICENSE"
+publish = false
+default-run = "cnvpn"
+
+[lib]
+# The suffix avoids a name clash with the binary on Windows (rust-lang/cargo#8519)
+name = "cnvpn_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = [] }
+tauri-plugin-vpn = { path = "../tauri-plugin-vpn" }
+tauri-plugin-clipboard-manager = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
