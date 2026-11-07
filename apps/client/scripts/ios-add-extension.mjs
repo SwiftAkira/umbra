@@ -45,6 +45,17 @@ for (const dep of extras.dependencies) {
   if (!app.dependencies.some((d) => (d.target ?? d.sdk ?? d.framework) === key)) app.dependencies.push(dep);
 }
 
+// 3. Without a team (CI), build without code signing; the .ipa gets re-signed later
+if (!team) {
+  spec.settings = spec.settings ?? {};
+  spec.settings.base = {
+    ...(spec.settings.base ?? {}),
+    CODE_SIGNING_ALLOWED: "NO",
+    CODE_SIGNING_REQUIRED: "NO",
+    CODE_SIGN_IDENTITY: "",
+  };
+}
+
 writeFileSync(specPath, YAML.stringify(spec));
 console.log(`✔ PacketTunnel added to ${appName} (${conf.identifier}.PacketTunnel)`);
 execFileSync("xcodegen", ["generate", "--spec", specPath], { cwd: appleDir, stdio: "inherit" });
