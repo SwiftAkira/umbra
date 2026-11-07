@@ -116,10 +116,15 @@ const isPrivate = (ip: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/
 const isIPv4 = (ip: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split(".").every((n) => Number(n) <= 255);
 
 function fill() {
-  const values = { user: state.user || placeholders[state.path].user, ip: state.ip || placeholders[state.path].ip };
-  const filled = { user: !!state.user, ip: !!state.ip };
+  const ipValue = state.ip || placeholders[state.path].ip;
+  const values = {
+    user: state.user || placeholders[state.path].user,
+    ip: ipValue,
+    last: ipValue.split(".").pop() || ipValue, // some routers only want the last number
+  };
+  const filled = { user: !!state.user, ip: !!state.ip, last: !!state.ip };
   $$("[data-fill]").forEach((el) => {
-    const k = el.dataset.fill as "user" | "ip";
+    const k = el.dataset.fill as keyof typeof values;
     el.textContent = values[k];
     el.classList.toggle("is-filled", filled[k]);
   });

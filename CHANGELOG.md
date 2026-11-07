@@ -10,7 +10,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Website
 
-- **A step-by-step server setup page** at [swiftakira.github.io/umbra/setup](https://swiftakira.github.io/umbra/setup/): pick a laptop, a Raspberry Pi or a cloud server, type your username and server address once, and every command on the page is filled in for you. The router step shows the exact menus for FRITZ!Box, TP-Link, ASUS and NETGEAR. Tick off steps as you go (it remembers where you were), with a fix-it list for when something doesn't work
+- **A step-by-step server setup page** at [swiftakira.github.io/umbra/setup](https://swiftakira.github.io/umbra/setup/): pick a laptop, a Raspberry Pi or a cloud server, type your username and server address once, and every command on the page is filled in for you. The router step shows the exact menus and field names for FRITZ!Box, TP-Link, ASUS, NETGEAR, Ziggo and KPN (the written guide has them too). Tick off steps as you go (it remembers where you were), with a fix-it list for when something doesn't work
 
 ### Server
 
