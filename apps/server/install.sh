@@ -1,0 +1,764 @@
+#!/usr/bin/env bash
+#
+#   Umbra server: your own private VPN server in one command.
+#
+#   Install on Ubuntu, Debian or Raspberry Pi OS:
+#
+#     curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+#
+#   Afterwards, manage it with the `umbra` command (run `sudo umbra help`).
+#
+#   What it sets up (all inside Xray-core, one process):
+#     Stealth   VLESS + REALITY + Vision on TCP 443: looks like a visit to a big website
+#     Stealth+  VLESS + XHTTP + REALITY on the same port: real HTTP/2 traffic, a good backup
+#     Turbo     Hysteria2 + Salamander on UDP 443: fast on slow/lossy networks, and keeps
+#               working if TCP port 443 is ever disturbed
+#   The Umbra app gets all three in one link and fails over between them automatically.
+#
+#   Copyright (c) 2026 SwiftAkira. PolyForm Noncommercial 1.0.0.
+#
+set -Eeuo pipefail
+
+UMBRA_VERSION="0.1.0"
+XRAY_VERSION="v26.10.31"
+REPO_RAW="${UMBRA_RAW:-https://raw.githubusercontent.com/SwiftAkira/umbra/main}"
+
+# Everything below can be overridden from the environment (mostly for testing)
+PREFIX="${UMBRA_PREFIX:-}"
+ETC="$PREFIX/usr/local/etc/umbra"
+LIB="$PREFIX/usr/local/lib/umbra"
+BIN="$PREFIX/usr/local/bin/umbra"
+XRAY="$LIB/xray"
+STATE="$ETC/server.env"
+USERS="$ETC/users"
+CONFIG="$ETC/config.json"
+UNIT="$PREFIX/etc/systemd/system/umbra.service"
+SYSCTL="$PREFIX/etc/sysctl.d/99-umbra.conf"
+PORT="${UMBRA_PORT:-443}"
+LISTEN="${UMBRA_LISTEN:-0.0.0.0}"
+NO_SYSTEM="${UMBRA_NO_SYSTEM:-0}"        # 1 = don't touch apt/systemd/firewall (tests)
+XHTTP_SOCKET="${UMBRA_XHTTP_SOCKET:-@umbra-xhttp}"
+
+# REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
+# The installer tries them in random order so not every Umbra server looks the same.
+TARGETS=(
+  www.microsoft.com learn.microsoft.com www.samsung.com www.nvidia.com
+  www.amd.com www.cisco.com www.oracle.com www.ibm.com
+)
+
+# ------------------------------------------------------------------ #
+# output helpers                                                     #
+# ------------------------------------------------------------------ #
+
+if [[ -t 1 ]]; then
+  B=$'\e[1m'; D=$'\e[2m'; R=$'\e[0m'; CLAY=$'\e[38;5;173m'; OK=$'\e[38;5;114m'; WARN=$'\e[38;5;179m'; ERR=$'\e[38;5;167m'
+else
+  B=""; D=""; R=""; CLAY=""; OK=""; WARN=""; ERR=""
+fi
+
+say()   { printf '%s\n' "$*"; }
+step()  { printf '\n%s%s●%s %s%s%s\n' "$CLAY" "$B" "$R" "$B" "$*" "$R"; }
+ok()    { printf '  %s✓%s %s\n' "$OK" "$R" "$*"; }
+info()  { printf '  %s%s%s\n' "$D" "$*" "$R"; }
+warn()  { printf '  %s!%s %s\n' "$WARN" "$R" "$*"; }
+die()   { printf '\n%s✗ %s%s\n\n' "$ERR" "$*" "$R" >&2; exit 1; }
+
+trap 'die "Something went wrong on line $LINENO. Run it again; it is safe to repeat. If it keeps failing, open an issue with the output above."' ERR
+
+# Read an answer from the keyboard even when the script itself arrives through a pipe
+ask() {
+  local prompt="$1" default="${2:-}" reply=""
+  if [[ "${UMBRA_NONINTERACTIVE:-0}" != "1" && -r /dev/tty ]]; then
+    printf '  %s%s%s %s[%s]%s ' "$B" "$prompt" "$R" "$D" "$default" "$R" > /dev/tty
+    IFS= read -r reply < /dev/tty || true
+  fi
+  printf '%s' "${reply:-$default}"
+}
+
+confirm() {
+  local a
+  a="$(ask "$1 (y/n)" "${2:-n}")"
+  [[ "$a" =~ ^[Yy] ]]
+}
+
+need_root() {
+  [[ "$NO_SYSTEM" == "1" || "$EUID" -eq 0 ]] || die "Please run this with sudo, for example:  sudo umbra $*"
+}
+
+urlencode() {
+  # Byte-wise, so names with accents, emoji or Chinese characters encode correctly
+  local LC_ALL=C s="$1" out="" c hex i
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-zA-Z0-9.~_-]) out+="$c" ;;
+      *) printf -v hex '%02X' "'$c"; out+="%${hex: -2}" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# ------------------------------------------------------------------ #
+# system                                                             #
+# ------------------------------------------------------------------ #
+
+detect_system() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  [[ -r /etc/os-release ]] || die "Couldn't detect your Linux version. Umbra supports Ubuntu, Debian and Raspberry Pi OS."
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case " ${ID:-} ${ID_LIKE:-} " in
+    *" debian "* | *" ubuntu "*) ;;
+    *) die "This installer supports Ubuntu, Debian and Raspberry Pi OS (found: ${PRETTY_NAME:-unknown})." ;;
+  esac
+  command -v systemctl >/dev/null || die "systemd is required."
+  ok "${PRETTY_NAME:-Linux} on $(uname -m)"
+}
+
+xray_asset() {
+  case "$(uname -m)" in
+    x86_64 | amd64) echo "Xray-linux-64.zip" ;;
+    aarch64 | arm64) echo "Xray-linux-arm64-v8a.zip" ;;
+    armv7l | armv7*) echo "Xray-linux-arm32-v7a.zip" ;;
+    *) die "Unsupported processor: $(uname -m)" ;;
+  esac
+}
+
+install_packages() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  info "Installing a few helpers (curl, unzip, openssl, qrencode)…"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq >/dev/null
+  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 >/dev/null
+  ok "System packages ready"
+}
+
+install_xray() {
+  local asset tmp sum expected
+  asset="$(xray_asset)"
+  tmp="$(mktemp -d)"
+  info "Downloading Xray $XRAY_VERSION ($asset)…"
+  curl -fsSL --retry 3 -o "$tmp/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset"
+  curl -fsSL --retry 3 -o "$tmp/xray.dgst" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset.dgst"
+  expected="$(grep -iE '^SHA2?-?256' "$tmp/xray.dgst" | head -1 | sed -E 's/.*= *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+  sum="$(sha256sum "$tmp/xray.zip" | cut -d' ' -f1)"
+  [[ -n "$expected" && "$sum" == "$expected" ]] || die "The Xray download failed its checksum. Try again later."
+  mkdir -p "$LIB"
+  unzip -o -q "$tmp/xray.zip" xray geoip.dat geosite.dat -d "$LIB"
+  chmod 755 "$XRAY"
+  rm -rf "$tmp"
+  ok "Xray $("$XRAY" version | head -1 | awk '{print $2}') installed (checksum verified)"
+}
+
+install_self() {
+  mkdir -p "$(dirname "$BIN")"
+  if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+    cp "${BASH_SOURCE[0]}" "$BIN"
+  elif [[ ! -f "$BIN" ]]; then
+    curl -fsSL --retry 3 -o "$BIN" "$REPO_RAW/apps/server/install.sh"
+  fi
+  chmod 755 "$BIN"
+}
+
+ensure_user() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  id umbra >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin umbra
+}
+
+tune_network() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  cat > "$SYSCTL" <<'EOF'
+# Umbra: faster TCP (BBR) and bigger UDP buffers for Hysteria2/QUIC
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+EOF
+  sysctl --system >/dev/null 2>&1 || true
+  ok "Network tuned (BBR, larger UDP buffers)"
+}
+
+open_firewall() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "$PORT/tcp" >/dev/null && ufw allow "$PORT/udp" >/dev/null
+    ok "Firewall (ufw): opened port $PORT for TCP and UDP"
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="$PORT/tcp" >/dev/null && firewall-cmd --permanent --add-port="$PORT/udp" >/dev/null
+    firewall-cmd --reload >/dev/null
+    ok "Firewall (firewalld): opened port $PORT for TCP and UDP"
+  else
+    info "No local firewall active, nothing to open"
+  fi
+}
+
+check_port_free() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  local who
+  who="$(ss -H -ltnp "sport = :$PORT" 2>/dev/null | grep -v '"xray"' || true)"
+  if [[ -n "$who" ]]; then
+    die "Port $PORT is already used by another program:
+    $who
+  Stop that program (often a web server like nginx or apache) or run the installer with UMBRA_PORT=8443."
+  fi
+}
+
+write_service() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  cat > "$UNIT" <<EOF
+[Unit]
+Description=Umbra VPN server (Xray-core)
+Documentation=https://github.com/SwiftAkira/umbra
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=umbra
+Group=umbra
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+Environment=XRAY_LOCATION_ASSET=$LIB
+ExecStart=$XRAY run -c $CONFIG
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable umbra >/dev/null 2>&1
+}
+
+restart_service() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  systemctl restart umbra
+  sleep 1.5
+  systemctl is-active --quiet umbra || {
+    journalctl -u umbra -n 20 --no-pager || true
+    die "The Umbra service didn't start. The log above usually says why."
+  }
+}
+
+fix_permissions() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  chown -R root:umbra "$ETC"
+  chmod 750 "$ETC"
+  chmod 640 "$CONFIG" "$ETC/hy2.key" "$ETC/hy2.crt"
+  chmod 600 "$STATE" "$USERS"
+}
+
+# ------------------------------------------------------------------ #
+# secrets & state                                                    #
+# ------------------------------------------------------------------ #
+
+load_state() {
+  [[ -f "$STATE" ]] || die "Umbra isn't installed yet. Install it with:
+  curl -fsSL $REPO_RAW/apps/server/install.sh | sudo bash"
+  # shellcheck disable=SC1090
+  . "$STATE"
+}
+
+save_state() {
+  mkdir -p "$ETC"
+  umask 077
+  cat > "$STATE" <<EOF
+# Umbra server state, keep this file private.
+SERVER_NAME='$SERVER_NAME'
+ADDRESS='$ADDRESS'
+PORT='$PORT'
+TARGET='$TARGET'
+PRIVATE_KEY='$PRIVATE_KEY'
+PUBLIC_KEY='$PUBLIC_KEY'
+XHTTP_PATH='$XHTTP_PATH'
+HY2_OBFS='$HY2_OBFS'
+HY2_PIN='$HY2_PIN'
+EOF
+  umask 022
+}
+
+public_ip() {
+  local ip=""
+  for u in https://api.ipify.org https://ipv4.icanhazip.com https://ifconfig.me/ip; do
+    ip="$(curl -4 -fsS -m 6 "$u" 2>/dev/null | tr -d '[:space:]')" || true
+    [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { printf '%s' "$ip"; return 0; }
+  done
+  return 1
+}
+
+lan_ip() {
+  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") print $(i+1)}' | head -1
+}
+
+pick_target() {
+  if [[ -n "${UMBRA_TARGET:-}" ]]; then printf '%s' "$UMBRA_TARGET"; return; fi
+  local d out
+  while read -r d; do
+    out="$(timeout 10 "$XRAY" tls ping "$d" 2>/dev/null || true)"
+    # Needs: handshake with SNI succeeds, TLS 1.3, and the site speaks HTTP/2
+    if sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "Handshake succeeded" &&
+      sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "TLS 1.3" &&
+      [[ "$(curl -sI --http2 -m 8 -o /dev/null -w '%{http_version}' "https://$d" 2>/dev/null || true)" == "2" ]]; then
+      printf '%s' "$d"
+      return
+    fi
+  done < <(printf '%s\n' "${TARGETS[@]}" | shuf)
+  printf '%s' "www.microsoft.com"
+}
+
+make_hy2_cert() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 -nodes \
+    -subj "/CN=$TARGET" -addext "subjectAltName=DNS:$TARGET" \
+    -keyout "$ETC/hy2.key" -out "$ETC/hy2.crt" >/dev/null 2>&1
+  HY2_PIN="$(openssl x509 -in "$ETC/hy2.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
+}
+
+generate_state() {
+  local keys
+  keys="$("$XRAY" x25519)"
+  PRIVATE_KEY="$(awk -F': ' '/PrivateKey/ {print $2}' <<<"$keys")"
+  PUBLIC_KEY="$(awk -F': ' '/Password|PublicKey/ {print $2; exit}' <<<"$keys")"
+  [[ -n "$PRIVATE_KEY" && -n "$PUBLIC_KEY" ]] || die "Couldn't create the encryption keys."
+  XHTTP_PATH="/$(openssl rand -hex 4)"
+  HY2_OBFS="$(openssl rand -hex 16)"
+  info "Choosing a cover website (this takes a few seconds)…"
+  TARGET="$(pick_target)"
+  ok "Your traffic will look like a visit to ${B}$TARGET${R}"
+  make_hy2_cert
+}
+
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]]; }
+
+user_exists() { [[ -f "$USERS" ]] && awk -v n="$1" '$1 == n {f=1} END {exit !f}' "$USERS"; }
+
+add_user_record() {
+  local name="$1"
+  valid_name "$name" || die "Names can use letters, numbers, - and _ (max 32), e.g. phone or alice-laptop"
+  user_exists "$name" && die "There's already a device called \"$name\". Pick another name."
+  umask 077
+  printf '%s %s %s %s\n' "$name" "$("$XRAY" uuid)" "$(openssl rand -hex 8)" "$(openssl rand -hex 16)" >> "$USERS"
+  umask 022
+}
+
+# ------------------------------------------------------------------ #
+# config                                                             #
+# ------------------------------------------------------------------ #
+
+render_config() {
+  local vless="" xhttp="" hy2="" sids="" name uuid sid pass sep=""
+  while read -r name uuid sid pass; do
+    [[ -z "${name:-}" || "$name" == \#* ]] && continue
+    vless+="$sep{\"id\": \"$uuid\", \"flow\": \"xtls-rprx-vision\", \"email\": \"$name\"}"
+    xhttp+="$sep{\"id\": \"$uuid\", \"email\": \"$name\"}"
+    hy2+="$sep{\"auth\": \"$pass\", \"email\": \"$name\"}"
+    sids+="$sep\"$sid\""
+    sep=", "
+  done < "$USERS"
+
+  cat > "$ETC/config.next.json" <<EOF
+{
+  "log": { "loglevel": "warning", "access": "none" },
+  "inbounds": [
+    {
+      "tag": "stealth",
+      "listen": "$LISTEN",
+      "port": $PORT,
+      "protocol": "vless",
+      "settings": {
+        "clients": [$vless],
+        "decryption": "none",
+        "fallbacks": [{ "dest": "$XHTTP_SOCKET" }]
+      },
+      "streamSettings": {
+        "network": "raw",
+        "security": "reality",
+        "realitySettings": {
+          "target": "${UMBRA_TARGET_ADDR:-$TARGET:443}",
+          "serverNames": ["$TARGET"],
+          "privateKey": "$PRIVATE_KEY",
+          "shortIds": [$sids]
+        }
+      },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+    },
+    {
+      "tag": "stealth-http",
+      "listen": "$XHTTP_SOCKET",
+      "protocol": "vless",
+      "settings": { "clients": [$xhttp], "decryption": "none" },
+      "streamSettings": { "network": "xhttp", "xhttpSettings": { "path": "$XHTTP_PATH", "mode": "auto" } },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+    },
+    {
+      "tag": "turbo",
+      "listen": "$LISTEN",
+      "port": $PORT,
+      "protocol": "hysteria",
+      "settings": { "version": 2, "clients": [$hy2] },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": ["h3"],
+          "certificates": [{ "certificateFile": "$ETC/hy2.crt", "keyFile": "$ETC/hy2.key" }]
+        },
+        "hysteriaSettings": { "version": 2 },
+        "finalmask": { "udp": [{ "type": "salamander", "settings": { "password": "$HY2_OBFS" } }] }
+      },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+    }
+  ],
+  "outbounds": [
+    { "tag": "direct", "protocol": "freedom", "settings": {}, "streamSettings": { "sockopt": { "domainStrategy": "UseIPv4v6" } } },
+    { "tag": "block", "protocol": "blackhole", "settings": {} }
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      { "ip": ["geoip:private"], "outboundTag": "block" },
+      { "ip": ["geoip:cn"], "outboundTag": "block" },
+      { "protocol": ["bittorrent"], "outboundTag": "block" }
+    ]
+  },
+  "policy": {
+    "levels": { "0": { "handshake": 4, "connIdle": 300 } }
+  }
+}
+EOF
+  if ! XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$ETC/config.next.json" >/dev/null 2>&1; then
+    XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$ETC/config.next.json" || true
+    die "The generated server config was rejected by Xray (see above)."
+  fi
+  mv "$ETC/config.next.json" "$CONFIG"
+}
+
+# ------------------------------------------------------------------ #
+# sharing                                                            #
+# ------------------------------------------------------------------ #
+
+links_for() {
+  local want="$1" name uuid sid pass host label
+  host="$ADDRESS"
+  [[ "$host" == *:* ]] && host="[$host]"
+  while read -r name uuid sid pass; do
+    [[ "$name" == "$want" ]] || continue
+    label="$SERVER_NAME"
+    [[ "$name" != "me" ]] && label="$SERVER_NAME ($name)"
+    printf 'vless://%s@%s:%s?type=tcp&security=reality&encryption=none&flow=xtls-rprx-vision&sni=%s&fp=chrome&pbk=%s&sid=%s&spx=%%2F#%s\n' \
+      "$uuid" "$host" "$PORT" "$TARGET" "$PUBLIC_KEY" "$sid" "$(urlencode "$label · Stealth")"
+    printf 'vless://%s@%s:%s?type=xhttp&security=reality&encryption=none&path=%s&mode=auto&sni=%s&fp=chrome&pbk=%s&sid=%s#%s\n' \
+      "$uuid" "$host" "$PORT" "$(urlencode "$XHTTP_PATH")" "$TARGET" "$PUBLIC_KEY" "$sid" "$(urlencode "$label · Stealth+")"
+    printf 'hysteria2://%s@%s:%s/?sni=%s&obfs=salamander&obfs-password=%s&insecure=1&pinSHA256=%s#%s\n' \
+      "$pass" "$host" "$PORT" "$TARGET" "$HY2_OBFS" "$HY2_PIN" "$(urlencode "$label · Turbo")"
+    return 0
+  done < "$USERS"
+  return 1
+}
+
+cmd_share() {
+  need_root share
+  load_state
+  local name="${1:-me}" links
+  links="$(links_for "$name")" || die "No device called \"$name\". See them all with: sudo umbra list"
+  mkdir -p "$ETC/links"
+  ( umask 077; printf '%s\n' "$links" > "$ETC/links/$name.txt" )
+
+  say ""
+  say "  ${B}Connection for \"$name\"${R}"
+  say "  ${D}Open the Umbra app → Add a server → Paste. Copy ALL three lines below (one paste);${R}"
+  say "  ${D}the app uses whichever works best and switches automatically if one gets blocked.${R}"
+  say ""
+  printf '%s\n' "$links" | sed 's/^/    /'
+  say ""
+  if command -v qrencode >/dev/null; then
+    say "  ${D}…or scan this with your phone's camera, then share the text to Umbra:${R}"
+    printf '%s' "$links" | qrencode -t ansiutf8 -m 2 | sed 's/^/  /'
+  fi
+  say "  ${D}Saved to $ETC/links/$name.txt. Treat these links like a password.${R}"
+  say ""
+}
+
+# ------------------------------------------------------------------ #
+# commands                                                           #
+# ------------------------------------------------------------------ #
+
+banner() {
+  say ""
+  say "  ${CLAY}${B}◐ umbra${R}  ${D}server installer $UMBRA_VERSION${R}"
+  say "  ${D}Your own private VPN server. Takes about two minutes.${R}"
+}
+
+cmd_install() {
+  need_root install
+  banner
+
+  step "1/6  Checking this computer"
+  detect_system
+  check_port_free
+
+  step "2/6  Installing"
+  install_packages
+  install_xray
+  install_self
+  ensure_user
+
+  step "3/6  Creating your keys"
+  mkdir -p "$ETC"
+  if [[ -f "$STATE" ]]; then
+    # shellcheck disable=SC1090
+    . "$STATE"
+    ok "Keeping your existing keys and devices"
+  else
+    SERVER_NAME="$(ask "Give this server a name (shown in the app)" "${UMBRA_NAME:-Home}")"
+    SERVER_NAME="${SERVER_NAME//\'/}"
+    generate_state
+    add_user_record "me"
+    ok "Keys created"
+  fi
+
+  step "4/6  Finding your address"
+  if [[ -z "${ADDRESS:-}" ]]; then
+    local ip=""
+    ip="${UMBRA_ADDRESS:-$(public_ip || true)}"
+    [[ -n "$ip" ]] && info "Your public IP address is $ip"
+    say "  ${D}If you have a domain name for this server (e.g. home.example.com), enter it."
+    say "  Otherwise just press Enter to use the IP address.${R}"
+    ADDRESS="$(ask "Address" "$ip")"
+    [[ -n "$ADDRESS" ]] || die "Couldn't detect your public IP. Run again with UMBRA_ADDRESS=your.ip.or.domain"
+  fi
+  ok "Apps will connect to $ADDRESS:$PORT"
+  save_state
+
+  step "5/6  Starting the VPN service"
+  render_config
+  fix_permissions
+  write_service
+  tune_network
+  open_firewall
+  restart_service
+  ok "Umbra is running and starts automatically after a reboot"
+
+  step "6/6  Done"
+  home_network_hint
+  cmd_share me
+  say "  ${B}Useful commands${R}"
+  say "    sudo umbra share         show this link and QR code again"
+  say "    sudo umbra add phone2    make a link for another device or a friend"
+  say "    sudo umbra doctor        check that everything is reachable"
+  say "    sudo umbra help          everything else"
+  say ""
+}
+
+home_network_hint() {
+  local lan pub
+  lan="$(lan_ip || true)"
+  pub="$(public_ip || true)"
+  if [[ -n "$lan" && "$lan" != "$pub" ]]; then
+    say ""
+    warn "${B}This computer is behind a router.${R} One more step on your router:"
+    say "      forward ${B}TCP $PORT${R} and ${B}UDP $PORT${R} to ${B}$lan${R}"
+    say "      ${D}(Router settings → \"Port forwarding\" / \"Virtual server\". The guide has pictures:"
+    say "      https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md#4-open-the-door-on-your-router)${R}"
+  fi
+}
+
+cmd_add() {
+  need_root add
+  load_state
+  [[ -n "${1:-}" ]] || die "Give the new device a name, e.g.:  sudo umbra add phone"
+  add_user_record "$1"
+  render_config
+  fix_permissions
+  restart_service
+  ok "Added \"$1\""
+  cmd_share "$1"
+}
+
+cmd_remove() {
+  need_root remove
+  load_state
+  local name="${1:-}"
+  [[ -n "$name" ]] || die "Which device? e.g.:  sudo umbra remove phone"
+  user_exists "$name" || die "No device called \"$name\"."
+  [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]] || die "That's the last device. Add another one first."
+  awk -v n="$name" '$1 != n' "$USERS" > "$USERS.tmp" && mv "$USERS.tmp" "$USERS"
+  rm -f "$ETC/links/$name.txt"
+  render_config
+  fix_permissions
+  restart_service
+  ok "Removed \"$name\". Its links stop working right away."
+}
+
+cmd_list() {
+  need_root list
+  load_state
+  say ""
+  say "  ${B}Devices on $SERVER_NAME${R}"
+  awk '{print "    • " $1}' "$USERS"
+  say ""
+}
+
+cmd_status() {
+  need_root status
+  load_state
+  say ""
+  if [[ "$NO_SYSTEM" != "1" ]] && systemctl is-active --quiet umbra; then
+    say "  ${OK}●${R} ${B}Umbra is running${R}  ${D}since $(systemctl show umbra -p ActiveEnterTimestamp --value)${R}"
+  else
+    say "  ${ERR}●${R} ${B}Umbra is not running${R}  ${D}(sudo umbra restart, or sudo umbra logs)${R}"
+  fi
+  say "    Address   $ADDRESS:$PORT"
+  say "    Cover     $TARGET"
+  say "    Devices   $(grep -cv '^\s*$' "$USERS")"
+  say "    Core      Xray $("$XRAY" version 2>/dev/null | head -1 | awk '{print $2}')"
+  say ""
+}
+
+cmd_doctor() {
+  need_root doctor
+  load_state
+  local pub lan problems=0
+  step "Checking your Umbra server"
+  if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra; then ok "Service is running"; else warn "Service is NOT running → sudo umbra restart"; problems=1; fi
+  if ss -H -ltn "sport = :$PORT" 2>/dev/null | grep -q .; then ok "Listening on TCP $PORT"; else warn "Nothing listening on TCP $PORT"; problems=1; fi
+  if ss -H -lun "sport = :$PORT" 2>/dev/null | grep -q .; then ok "Listening on UDP $PORT"; else warn "Nothing listening on UDP $PORT"; problems=1; fi
+  if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  pub="$(public_ip || true)"
+  if [[ -z "$pub" ]]; then
+    warn "Couldn't reach the internet to check your public IP"
+    problems=1
+  elif [[ "$ADDRESS" =~ ^[0-9.]+$ && "$ADDRESS" != "$pub" ]]; then
+    warn "Your public IP changed: links use $ADDRESS but it is now $pub"
+    info "Fix: sudo umbra address $pub   (then re-import the link in the app)"
+    info "To stop this from happening, give the server a domain name (see the guide: 'Dynamic IP')"
+    problems=1
+  else
+    ok "Public address matches ($pub)"
+  fi
+  lan="$(lan_ip || true)"
+  if [[ -n "$lan" && "$lan" != "$pub" ]]; then
+    info "Behind a router: make sure TCP+UDP $PORT are forwarded to $lan"
+    case "$pub" in
+      100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*)
+        warn "Your ISP uses CGNAT (shared IP). Port forwarding can't work. Ask your ISP for a public IPv4."
+        problems=1 ;;
+    esac
+  fi
+  say ""
+  if [[ "$problems" == "0" ]]; then
+    say "  ${OK}${B}All good.${R} If the app still can't connect, check the port forwarding on your router."
+  else
+    say "  ${WARN}${B}Some things need attention (see above).${R}"
+  fi
+  say ""
+}
+
+cmd_address() {
+  need_root address
+  load_state
+  local new="${1:-}"
+  [[ -n "$new" ]] || die "Usage: sudo umbra address <ip-or-domain>   (or: sudo umbra address auto)"
+  [[ "$new" == "auto" ]] && new="$(public_ip)"
+  ADDRESS="$new"
+  save_state
+  ok "Links now use $ADDRESS. Re-import them in the app:"
+  cmd_share me
+}
+
+cmd_update() {
+  need_root update
+  load_state
+  step "Updating Umbra"
+  install_xray
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    curl -fsSL --retry 3 -o "$BIN.new" "$REPO_RAW/apps/server/install.sh" && chmod 755 "$BIN.new" && mv "$BIN.new" "$BIN"
+  fi
+  render_config
+  fix_permissions
+  restart_service
+  ok "Up to date"
+}
+
+cmd_repair() {
+  need_root repair
+  load_state
+  render_config
+  fix_permissions
+  write_service
+  restart_service
+  ok "Config rebuilt and service restarted"
+}
+
+cmd_uninstall() {
+  need_root uninstall
+  confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    systemctl disable --now umbra >/dev/null 2>&1 || true
+    rm -f "$UNIT" "$SYSCTL"
+    systemctl daemon-reload
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+      ufw delete allow "$PORT/tcp" >/dev/null 2>&1 || true
+      ufw delete allow "$PORT/udp" >/dev/null 2>&1 || true
+    fi
+    userdel umbra >/dev/null 2>&1 || true
+  fi
+  rm -rf "$ETC" "$LIB" "$BIN"
+  ok "Umbra removed"
+}
+
+cmd_help() {
+  banner
+  cat <<EOF
+
+  ${B}Usage:${R} sudo umbra <command>
+
+    share [device]     show the connection link + QR code (default device: me)
+    add <device>       create a link for a new device or person
+    remove <device>    revoke a device's access
+    list               list devices
+    status             is it running? which address?
+    doctor             check everything and explain any problems
+    address <host>     change the address used in links (IP or domain, or "auto")
+    logs               live server log (Ctrl+C to stop)
+    restart            restart the VPN service
+    update             update Xray and this tool
+    repair             rebuild the config and restart
+    uninstall          remove Umbra from this computer
+
+  Guide: https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md
+
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+  # Running the downloaded installer with no arguments = install
+  if [[ -z "$cmd" ]]; then
+    if [[ "$(basename "${BASH_SOURCE[0]:-install.sh}")" == "umbra" ]]; then cmd="help"; else cmd="install"; fi
+  fi
+  shift || true
+  case "$cmd" in
+    install) cmd_install "$@" ;;
+    share | link | links | qr) cmd_share "$@" ;;
+    add) cmd_add "$@" ;;
+    remove | rm | revoke) cmd_remove "$@" ;;
+    list | ls) cmd_list ;;
+    status) cmd_status ;;
+    doctor | check) cmd_doctor ;;
+    address) cmd_address "$@" ;;
+    logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
+    restart) need_root restart; restart_service; ok "Restarted" ;;
+    update | upgrade) cmd_update ;;
+    repair) cmd_repair ;;
+    uninstall) cmd_uninstall ;;
+    version | --version | -v) say "umbra $UMBRA_VERSION (Xray $XRAY_VERSION)" ;;
+    help | --help | -h) cmd_help ;;
+    *) die "Unknown command \"$cmd\". Try: sudo umbra help" ;;
+  esac
+}
+
+main "$@"
