@@ -1,0 +1,21 @@
+{
+  "name": "@cnvpn/xray-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Share-link parsing (vless/vmess/trojan/ss/hysteria2) and Xray-core client config generation.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "validate": "node scripts/validate-with-xray.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0",
+    "@types/node": "^22"
+  }
+}
