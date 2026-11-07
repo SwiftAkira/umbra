@@ -30,6 +30,12 @@ export function toMbps(bytesPerSec: number): number {
   return (bytesPerSec * 8) / 1_000_000;
 }
 
+/** 52.7 Mbps · 612 Mbps · 4.81 Gbps */
+export function formatMbps(mbps: number): string {
+  if (mbps >= 1000) return `${(mbps / 1000).toFixed(2)} Gbps`;
+  return `${mbps.toFixed(mbps >= 100 ? 0 : 1)} Mbps`;
+}
+
 export function formatDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
