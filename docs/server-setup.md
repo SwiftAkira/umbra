@@ -39,19 +39,25 @@ A **home (residential) internet connection** looks like an ordinary household. I
 "server" addresses, so it is **much less likely to get blocked**. Bonus: Instagram, banks and
 streaming apps see a normal home connection from your country, not a data center.
 
-**Be honest about speed, though.** When you're in China, everything you download comes *up*
-from your home connection. So **your speed in China ≈ your home *upload* speed**, not the download
-speed your internet plan advertises.
+**What about speed?** When you're in China, everything you download comes *up* from your home
+connection, so your home **upload** speed is what counts, not the advertised download speed.
+
+- **Fiber** (common across much of Europe and East Asia) is usually **symmetric**: a 1 Gbit/s plan
+  uploads at 1 Gbit/s too. Your home line won't be the limit.
+- **Cable and DSL** are usually **asymmetric**: upload is often only a tenth of download. That can
+  be the bottleneck, so check yours at [speedtest.net](https://www.speedtest.net) and look at **Upload**.
 
 | Home connection | Typical upload | What it feels like in China |
 | --- | --- | --- |
-| Fiber (symmetric, e.g. 500/500) | 100–1000 Mbit/s | Great: HD video, video calls |
-| Cable (e.g. 500/40) | 20–50 Mbit/s | Fine for social media, OK for video |
-| DSL / older plans (e.g. 50/10) | 5–10 Mbit/s | Messaging and browsing; video will buffer |
+| Fiber, symmetric (e.g. 1000/1000) | 300–1000 Mbit/s | Limited only by the route into China (see below) |
+| Cable (e.g. 1000/100 or 500/40) | 40–100 Mbit/s | Great for social media and HD video |
+| DSL / older plans (e.g. 50/10) | 5–10 Mbit/s | Messaging and browsing; video may buffer |
 
-Check yours at [speedtest.net](https://www.speedtest.net) and look at **Upload**. Distance matters
-too: a server in Europe adds more delay than one in Japan or Hong Kong, but for Instagram and
-messaging it's perfectly usable.
+With a fast home line, the real limit is the **international link into China**. It gets congested
+in the evenings (China time), so expect tens of Mbit/s at peak hours and much more off-peak, whatever
+your plan. **Turbo** (Hysteria2) copes best with those congested links. Distance adds a little delay
+(Europe → China is ~200–300 ms vs. ~50–100 ms from Japan), which you'll hardly notice on Instagram
+or messaging.
 
 **Home server checklist**
 
@@ -275,7 +281,7 @@ The server restarts Umbra automatically after a reboot or power cut.
 | Works on mobile data but not on home Wi-Fi | Normal: many routers can't loop back. It will work everywhere else. |
 | Stealth stopped working in China, Turbo still works | Normal during blocking waves. Automatic mode already switched for you. |
 | Nothing works in China at all | Your IP may be blocked. Ask your provider for a new IP (or restart the router if your IP is dynamic), then `sudo umbra address auto` and re-import. A second server is the best insurance. |
-| Slow in China | Check your home **upload** speed (section 1). Try the *Turbo* server in the app. |
+| Slow in China | Evenings in China are congested on every route; try the *Turbo* server in the app. On cable/DSL, check your home **upload** speed (section 1). |
 | `Port 443 is already used by another program` | Something else (usually a web server) uses 443. Stop it, or install with `UMBRA_PORT=8443` (non-443 ports are a bit easier to spot). |
 | `sudo: umbra: command not found` | Run the install command again; it's safe to repeat. |
 
