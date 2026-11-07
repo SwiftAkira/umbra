@@ -13,10 +13,12 @@ gomobile init
 
 OUT=../../tauri-plugin-vpn/android/libs
 mkdir -p "$OUT"
+# -checklinkname=0: Xray's Android interface helper (wlynxg/anet) links against Go
+# internals; newer Go versions refuse that unless the check is turned off.
 gomobile bind \
   -target=android \
   -androidapi 24 \
-  -ldflags "-s -w -buildid=" \
+  -ldflags "-s -w -buildid= -checklinkname=0" \
   -trimpath \
   -o "$OUT/xraybridge.aar" \
   .
