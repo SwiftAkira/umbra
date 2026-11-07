@@ -2,6 +2,20 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## [0.1.1] - 2026-11-07
+
+### Apps
+
+- **Snappier screens:** switching between Home, Servers, Usage and Settings is now near-instant, and each screen develops in through Umbra's dither pattern instead of fading and blurring
+- **Haptics on iPhone and Android:** a light tick for tabs, toggles and choices, a firmer tap on the connect button, and a buzz when you connect or something fails (switch it off in Settings)
+- **Proper app icons everywhere:** Android no longer shows a placeholder icon and supports themed icons (Android 13+); iPhone gets light, dark and tinted icons; macOS 26 gets a Liquid Glass icon
+- **A real Mac installer:** the DMG opens to a dithered Umbra window with an arrow into Applications and a tip for the first launch
+- **No scrollbar on phones:** it took up space and pushed the layout off-centre
+
+### Under the hood
+
+- Builds that are already outdated get cancelled when a branch gets a newer push, so the latest code is built first
+
 ## [0.1.0] - 2026-11-07
 
 The first release: your own private VPN, built to get through the Great Firewall.
@@ -27,4 +41,5 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.1]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.0
