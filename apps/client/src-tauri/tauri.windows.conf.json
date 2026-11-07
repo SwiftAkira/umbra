@@ -4,6 +4,9 @@
     "resources": {
       "resources/core/": "core/",
       "resources/windows/wintun.dll": "wintun.dll"
-    }
+    },
+    "externalBin": [
+      "binaries/xray"
+    ]
   }
 }
