@@ -45,3 +45,4 @@ Thumbs.db
 !.vscode/extensions.json
 *.log
 apps/client/tauri-plugin-vpn/.tauri/
+keystore.properties

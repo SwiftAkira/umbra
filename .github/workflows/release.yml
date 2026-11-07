@@ -1,0 +1,136 @@
+name: Release
+
+# Push a tag like v0.1.0 to build installers for every desktop platform (and an
+# Android APK) into a draft GitHub release. Review the draft, then publish it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS (Apple silicon), os: macos-14, target: aarch64-apple-darwin }
+          - { name: macOS (Intel), os: macos-14, target: x86_64-apple-darwin }
+          - { name: Windows, os: windows-2022, target: x86_64-pc-windows-msvc }
+          - { name: Linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/client/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @umbra/client fetch-core --target ${{ matrix.target }}
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: apps/client
+          tauriScript: pnpm tauri
+          args: --target ${{ matrix.target }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Umbra ${{ github.ref_name }}
+          releaseDraft: true
+          releaseBody: |
+            **Setting up a server?** Start with the [server guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md).
+
+            - macOS: open the `.dmg`. On first launch, right-click the app → Open (it isn't notarized).
+            - Windows: run the `-setup.exe`. SmartScreen may warn: "More info" → "Run anyway".
+            - Android: install the `.apk` (allow "Install unknown apps").
+            - iOS: build it yourself, see docs/mobile.md.
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    # Signed with your own key when these repository secrets exist (recommended, because
+    # updates must be signed with the same key):
+    #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+    # Without them you get a debug-signed APK, which is fine for trying it out.
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/client/native/xraybridge/go.mod
+          cache-dependency-path: apps/client/native/xraybridge/go.sum
+      - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @umbra/client fetch-core --geo-only
+      - name: Build the Xray bridge (gomobile)
+        working-directory: apps/client/native/xraybridge
+        run: ./build-android.sh
+      - name: Generate the Android project
+        working-directory: apps/client
+        run: pnpm tauri android init --ci
+      - name: Build APK (release, signed with your key)
+        if: env.KEYSTORE != ''
+        working-directory: apps/client
+        run: |
+          pnpm tauri android build --apk --target aarch64 armv7
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          mkdir -p "$RUNNER_TEMP/out"
+          for apk in $(find src-tauri/gen/android/app/build/outputs/apk -name '*release-unsigned.apk'); do
+            "$BT/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" \
+              --ks-pass env:KS_PASS --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS }}" --key-pass env:KEY_PASS \
+              --out "$RUNNER_TEMP/out/umbra-${{ github.ref_name }}-android.apk" "$RUNNER_TEMP/aligned.apk"
+          done
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Build APK (debug-signed, for testing)
+        if: env.KEYSTORE == ''
+        working-directory: apps/client
+        run: |
+          pnpm tauri android build --apk --debug --target aarch64 armv7
+          mkdir -p "$RUNNER_TEMP/out"
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec cp {} "$RUNNER_TEMP/out/umbra-${{ github.ref_name }}-android-debug.apk" \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: umbra-android
+          path: ${{ runner.temp }}/out/*.apk
+      - name: Attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: ${{ runner.temp }}/out/*.apk

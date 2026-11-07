@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: UI · typecheck, tests, build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Fetch Xray (generated configs are validated by the real core)
+        run: pnpm --filter @umbra/client fetch-core
+      - name: Unit tests
+        run: pnpm test
+        env:
+          XRAY_BIN: ${{ github.workspace }}/apps/client/src-tauri/binaries/xray-x86_64-unknown-linux-gnu
+          XRAY_LOCATION_ASSET: ${{ github.workspace }}/apps/client/src-tauri/resources/core
+      - run: pnpm --filter @umbra/client build
+
+  server:
+    name: Server · shellcheck + end-to-end tunnel test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: shellcheck -S warning apps/server/install.sh apps/server/test/e2e.sh
+      - run: apps/server/test/e2e.sh
+
+  rust:
+    name: Desktop engine · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/client/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @umbra/client fetch-core
+      - run: pnpm --filter @umbra/client build
+      - run: cargo check --locked --manifest-path apps/client/src-tauri/Cargo.toml
+
+  go:
+    name: Mobile bridge · Go
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/client/native/xraybridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/client/native/xraybridge/go.mod
+          cache-dependency-path: apps/client/native/xraybridge/go.sum
+      - run: go vet ./...
+      - run: go test ./...
