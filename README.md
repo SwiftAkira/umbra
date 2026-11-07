@@ -15,7 +15,7 @@
 **Your own private VPN, built to get through.**<br/>
 Run the server at home in one command. Connect from your phone or laptop, even from inside China.
 
-[**Set up a server**](docs/server-setup.md) &nbsp;·&nbsp; [**Get the app**](#get-the-app) &nbsp;·&nbsp; [**How it gets through**](docs/anti-censorship.md) &nbsp;·&nbsp; [**FAQ**](#faq)
+[**Website**](https://swiftakira.github.io/umbra/) &nbsp;·&nbsp; [**Set up a server**](docs/server-setup.md) &nbsp;·&nbsp; [**Get the app**](#get-the-app) &nbsp;·&nbsp; [**How it gets through**](docs/anti-censorship.md) &nbsp;·&nbsp; [**FAQ**](#faq)
 
 <br/>
 
@@ -223,6 +223,7 @@ apps/
   server/
     install.sh            the one-command installer, which then becomes the `umbra` tool
     test/e2e.sh           installs a server in a sandbox and tunnels through every protocol
+  web/                    the website (GSAP + Lenis), deployed to GitHub Pages
 packages/
   xray-config/            share-link parser + Xray config builder, validated against real Xray
 docs/                     server guide · anti-censorship research · mobile builds
@@ -231,6 +232,7 @@ docs/                     server guide · anti-censorship research · mobile bui
 ```bash
 pnpm install
 pnpm dev                    # the UI in your browser with a simulated VPN (try /?demo&connect)
+pnpm web                    # the website at http://localhost:5180
 pnpm tauri dev              # the real desktop app (run `pnpm fetch-core` once first)
 pnpm test                   # unit tests; set XRAY_BIN to validate configs with real Xray
 apps/server/test/e2e.sh     # full server ⇄ app tunnel test
