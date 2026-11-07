@@ -72,8 +72,8 @@ cd apps/client/native/xraybridge
 ```
 
 This produces `tauri-plugin-vpn/android/libs/xraybridge.aar`. The script also unpacks it
-into `xraybridge.jar` and `jni/<abi>/libgojni.so`, because an Android library module can't
-depend on a local `.aar` directly.
+into `libs/xraybridge.jar` and `src/main/jniLibs/<abi>/libgojni.so`, because an Android library
+module can't depend on a local `.aar` directly.
 
 ### 1.2 Generate the Android project (first time only)
 

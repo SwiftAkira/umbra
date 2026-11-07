@@ -27,13 +27,8 @@ android {
         jvmTarget = "17"
     }
 
-    // libgojni.so for every ABI, unpacked from xraybridge.aar by native/xraybridge/build-android.sh
-    sourceSets["main"].jniLibs.srcDirs("libs/jni")
-
-    // geoip.dat / geosite.dat are already compressed protobuf; don't waste time recompressing
-    androidResources {
-        noCompress += listOf("dat")
-    }
+    // libgojni.so for every ABI lands in src/main/jniLibs (the default folder, so no
+    // sourceSets config is needed); native/xraybridge/build-android.sh puts it there.
 }
 
 val bridgeJar = file("libs/xraybridge.jar")
@@ -46,7 +41,7 @@ if (!bridgeJar.exists()) {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // Java side of the gomobile bridge (the .so files come from libs/jni)
+    // Java side of the gomobile bridge (the .so files are in src/main/jniLibs)
     implementation(files("libs/xraybridge.jar"))
     implementation(project(":tauri-android"))
 }
