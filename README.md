@@ -55,6 +55,8 @@ Run the server at home in one command. Connect from your phone or laptop with an
 
 ## Get started
 
+<a id="set-up-a-server"></a>
+
 ### 1 · Set up your server (≈ 30 minutes, no coding)
 
 On a computer running Ubuntu, Debian or Raspberry Pi OS:
@@ -66,15 +68,21 @@ curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/i
 It prints three links and a QR code. If the server is at home, forward **TCP + UDP port 443** on your
 router. **[Step-by-step guide →](docs/server-setup.md)**
 
+<a id="get-the-app"></a>
+
 ### 2 · Get the app
 
 | Platform | How |
 | --- | --- |
 | **macOS** | Download the `.dmg` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
 | **Windows** | Download the `.exe` installer from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **Android** | Sideload the `.apk` from [Releases](https://github.com/SwiftAkira/umbra/releases) ([how](docs/mobile.md#14-build-an-apk-to-sideload)) |
+| **Android** | Sideload the `.apk` from [Releases](https://github.com/SwiftAkira/umbra/releases) ([how](docs/mobile.md#installing-the-apk)) |
 | **iOS** | Build and sideload yourself, needs a paid Apple developer account ([why and how](docs/mobile.md#sideloading-on-ios-read-this-first)) |
 | **Linux** | `.AppImage` / `.deb` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
+
+> **No release yet, or want the newest build?** Every push builds all the apps. Sign in to GitHub,
+> open the latest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml),
+> and download from **Artifacts** at the bottom of the page.
 
 ### 3 · Connect
 
