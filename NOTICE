@@ -1,9 +1,10 @@
 Required Notice: Copyright (c) 2026 SwiftAkira (https://github.com/SwiftAkira/umbra)
 
 This project is licensed under the PolyForm Noncommercial License 1.0.0
-(see LICENSE). You may use, copy, modify and share it for any
-noncommercial purpose. Selling it, or using it to run a paid service,
-is not permitted.
+(see LICENSE.md). You may use, copy, modify and share it for any
+noncommercial purpose. Selling it, using it to run a paid service, or
+using it in a business requires a commercial license from the copyright
+holder, SwiftAkira.
 
 Third-party components bundled in release builds keep their own licenses:
 

@@ -6,7 +6,7 @@ Thanks for helping! Bug reports, docs fixes, translations and code are all welco
 
 - **Never paste share links, keys or your server's IP** in issues, PRs or logs. Anyone with a link can use that server.
 - Be kind. Many people here use Umbra because their internet isn't free.
-- Umbra is licensed under [PolyForm Noncommercial 1.0.0](LICENSE). By contributing you agree your contribution is licensed the same way.
+- By opening a pull request you agree to the [contributor terms](#contributor-terms) below.
 
 ## Set up
 
@@ -50,3 +50,18 @@ you'll see quickly if something breaks on a platform you don't have.
 - Keep the UI friendly and plain-spoken: no jargon on screen unless it's in a "technical details" spot.
 - Keep it discreet: no loud colours, no "VPN!" banners.
 - Small focused PRs with a clear "why" beat big ones.
+
+## Contributor terms
+
+Umbra is free for noncommercial use under [PolyForm Noncommercial 1.0.0](LICENSE.md), and its
+author also offers commercial licenses. For both to keep working, every contribution comes with
+these terms. By opening a pull request you agree that:
+
+1. **It's yours to give.** You wrote the contribution, or have the right to submit it, and it
+   contains nothing under a license that conflicts with these terms.
+2. **You keep your copyright.** You grant SwiftAkira a perpetual, worldwide, non-exclusive,
+   royalty-free, irrevocable license, under your copyright and any patents your contribution
+   would infringe, to use, copy, modify, distribute and sublicense it, and to license it under any
+   terms, including commercial ones.
+3. **Everyone else** receives your contribution under the PolyForm Noncommercial License 1.0.0,
+   like the rest of Umbra.

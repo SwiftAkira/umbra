@@ -1,3 +1,77 @@
+<div align="center">
+
+<img src="apps/client/public/icon.svg" width="76" alt="Umbra" />
+
+# The Umbra license
+
+**Free for personal use. Selling it or running it as a paid service takes a license from the author.**
+
+[PolyForm Noncommercial 1.0.0](#polyform-noncommercial-license-100) &nbsp;·&nbsp; [Commercial licenses](#commercial-licenses) &nbsp;·&nbsp; [Contributions](#contributions)
+
+</div>
+
+<br/>
+
+> [!NOTE]
+> This first part explains the license in plain words. It isn't legal advice and isn't part of the
+> license. If it ever disagrees with the [license text](#polyform-noncommercial-license-100) below,
+> the license text wins.
+
+## In plain words
+
+<table>
+<tr>
+<th width="50%" align="left">✅&nbsp; Free, no need to ask</th>
+<th width="50%" align="left">💼&nbsp; Needs a commercial license</th>
+</tr>
+<tr>
+<td valign="top">
+
+- Run your own Umbra server and use the apps, for yourself, your family and friends
+- Read, change and build the code, and share your version for free, with this license and the copyright notice attached
+- Personal study, research, testing and hobby projects
+- Use by charities, schools, public research and government organizations
+
+</td>
+<td valign="top">
+
+- Selling Umbra, or anything built from it
+- Running Umbra servers that people pay to use, like a paid VPN service
+- Using it in or for a business
+- Building it into a commercial product or service
+
+</td>
+</tr>
+</table>
+
+### What about the author?
+
+SwiftAkira owns the copyright to Umbra, and a license only sets rules for the people who receive it.
+So the author can sell Umbra, run a paid Umbra service and grant commercial licenses to others. The
+license text below says so as well: it doesn't "prevent the licensor from granting licenses to
+anyone else" ([No Other Rights](#no-other-rights)).
+
+## Commercial licenses
+
+Want to sell Umbra, host it for paying users or use it in a company?
+[Contact SwiftAkira](https://github.com/SwiftAkira) for a commercial license.
+
+## Contributions
+
+Contributions are welcome under the [contributor terms](CONTRIBUTING.md#contributor-terms). You keep
+the copyright to your work and give SwiftAkira the right to include it in commercial licenses too.
+Everyone else receives it under this license.
+
+## Third-party components
+
+Xray-core, Tauri and the other components Umbra builds on keep their own licenses. See [NOTICE](NOTICE).
+
+<br/>
+
+---
+
+<!-- Everything below is the unmodified PolyForm Noncommercial License 1.0.0 -->
+
 # PolyForm Noncommercial License 1.0.0
 
 <https://polyformproject.org/licenses/noncommercial/1.0.0>
@@ -129,3 +203,7 @@ software under these terms.
 
 **Use** means anything you do with the software requiring one
 of your licenses.
+
+---
+
+<sub>Required Notice: Copyright (c) 2026 SwiftAkira (https://github.com/SwiftAkira/umbra)</sub>

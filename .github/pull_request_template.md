@@ -12,3 +12,4 @@
 
 - [ ] No share links, keys or IPs in code, tests, screenshots or logs
 - [ ] UI text stays friendly and jargon-free
+- [ ] I agree to the [contributor terms](https://github.com/SwiftAkira/umbra/blob/main/CONTRIBUTING.md#contributor-terms)
