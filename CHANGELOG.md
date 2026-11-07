@@ -2,6 +2,16 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## [0.1.2] - 2026-11-07
+
+### Apps
+
+- **Tells you when your server isn't answering:** instead of showing "Protected" while nothing gets through (the server is off, or the Wi-Fi won't let your device reach it), Umbra now says "Server not answering", tells you what to check, and switches back by itself once the server answers
+
+### Server
+
+- The installer no longer shows a false "Something went wrong" message right after downloading Xray
+
 ## [0.1.1] - 2026-11-07
 
 ### Apps
@@ -41,5 +51,6 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.2]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.0
