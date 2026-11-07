@@ -122,6 +122,39 @@ pnpm tauri android dev
 4. Send the APK to the phone (AirDrop, Telegram, a USB cable…), open it, and allow
    "Install unknown apps" for whichever app you opened it from.
 
+### Installing the APK
+
+1. Download `umbra-android.apk` on your phone (from Releases, or from the **umbra-android**
+   artifact of the latest *Build apps* run; artifacts arrive as a `.zip`, so extract it first).
+2. Tap the `.apk`. Allow **Install unknown apps** for your browser or Files app, then **Install**.
+   If Play Protect warns about an unknown developer, tap **Install anyway**.
+3. Open Umbra, add your server, connect, and tap **OK** on Android's VPN permission prompt.
+
+### Android signing
+
+CI builds an optimised release APK and signs it. Android only installs an update over an
+existing app if both are signed with the **same key**, so give CI a permanent key once:
+
+1. Create a key (keep the `.jks` file and passwords somewhere safe, like a password manager):
+
+   ```bash
+   keytool -genkeypair -keystore umbra-release.jks -alias umbra -keyalg RSA -keysize 4096 \
+           -validity 10000 -dname "CN=Umbra"
+   base64 -i umbra-release.jks | tr -d '\n'   # macOS (on Linux: base64 -w0 umbra-release.jks)
+   ```
+
+2. In GitHub: **Settings → Secrets and variables → Actions → New repository secret**, add:
+
+   | Name | Value |
+   | --- | --- |
+   | `ANDROID_KEYSTORE_BASE64` | the base64 output from step 1 |
+   | `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+   | `ANDROID_KEY_ALIAS` | `umbra` |
+   | `ANDROID_KEY_PASSWORD` | the key password (same as the keystore password for modern keystores) |
+
+Without these secrets CI still produces a working APK, signed with a throwaway key, but each
+build would need the old one uninstalled first.
+
 ### 1.5 Android notes
 
 - The first connect shows Android's **"Connection request"** dialog. That's the system VPN
