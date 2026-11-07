@@ -52,6 +52,7 @@ export function Nav() {
   const screen = useUi((s) => s.screen);
   const go = useUi((s) => s.go);
   const state = useConnection((s) => s.state);
+  const unreachable = useConnection((s) => s.state === "connected" && s.reachable === false);
 
   return (
     <nav className="nav" aria-label="Main">
@@ -78,9 +79,11 @@ export function Nav() {
         })}
       </ul>
       <div className="nav__foot">
-        <span className={`nav__status nav__status--${state}`} />
+        <span className={`nav__status nav__status--${unreachable ? "error" : state}`} />
         <span>
-          {state === "connected"
+          {unreachable
+            ? "Server not answering"
+            : state === "connected"
             ? "Protected"
             : state === "connecting"
               ? "Connecting…"

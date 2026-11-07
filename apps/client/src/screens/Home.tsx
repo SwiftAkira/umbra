@@ -31,6 +31,7 @@ const STATUS: Record<string, { title: string; sub: string }> = {
   connected: { title: "Protected", sub: "" },
   disconnecting: { title: "Disconnecting…", sub: "" },
   error: { title: "Couldn't connect", sub: "" },
+  unreachable: { title: "Server not answering", sub: "" },
 };
 
 function useNow(active: boolean) {
@@ -47,8 +48,11 @@ function Hero() {
   const state = useConnection((s) => s.state);
   const since = useConnection((s) => s.since);
   const error = useConnection((s) => s.error);
+  const reachable = useConnection((s) => s.reachable);
   const now = useNow(state === "connected");
-  const status = STATUS[state]!;
+  // Connected on this device, but nothing gets through to the server
+  const view = state === "connected" && reachable === false ? "unreachable" : state;
+  const status = STATUS[view]!;
   const [size, setSize] = useState(() => (window.innerWidth < 380 ? 220 : 260));
   useEffect(() => {
     const on = () => setSize(window.innerWidth < 380 ? 220 : window.innerWidth >= 1280 ? 290 : 260);
@@ -63,8 +67,8 @@ function Hero() {
       <div className="hero__status">
         <AnimatePresence mode="wait" initial={false}>
           <motion.h1
-            key={state}
-            className={`hero__title hero__title--${state}`}
+            key={view}
+            className={`hero__title hero__title--${view}`}
             initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -10, filter: "blur(6px)" }}
@@ -74,7 +78,9 @@ function Hero() {
           </motion.h1>
         </AnimatePresence>
         <div className="hero__sub">
-          {state === "connected" && since ? (
+          {view === "unreachable" ? (
+            <span className="hero__error">Nothing gets through. Is the server on, and can this network reach it?</span>
+          ) : state === "connected" && since ? (
             <span className="hero__timer">{formatDuration(now - since)}</span>
           ) : state === "error" && error ? (
             <span className="hero__error">{error}</span>
