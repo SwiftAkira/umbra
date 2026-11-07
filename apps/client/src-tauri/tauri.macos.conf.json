@@ -6,6 +6,9 @@
     ],
     "resources": {
       "resources/core/": "core/"
+    },
+    "macOS": {
+      "signingIdentity": "-"
     }
   }
 }

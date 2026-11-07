@@ -124,8 +124,9 @@ pnpm tauri android dev
 
 ### Installing the APK
 
-1. Download `umbra-android.apk` on your phone (from Releases, or from the **umbra-android**
-   artifact of the latest *Build apps* run; artifacts arrive as a `.zip`, so extract it first).
+1. On your phone, download [`Umbra-Android.apk`](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Android.apk)
+   from the latest release. (For the newest build, use the **umbra-android** artifact of the latest
+   *Build apps* run instead; artifacts arrive as a `.zip`, so extract it first.)
 2. Tap the `.apk`. Allow **Install unknown apps** for your browser or Files app, then **Install**.
    If Play Protect warns about an unknown developer, tap **Install anyway**.
 3. Open Umbra, add your server, connect, and tap **OK** on Android's VPN permission prompt.

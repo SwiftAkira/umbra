@@ -6,6 +6,7 @@
 
 [![Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml)
 [![CI](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml/badge.svg)](https://github.com/SwiftAkira/umbra/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SwiftAkira/umbra?color=de8a6a&label=release)](https://github.com/SwiftAkira/umbra/releases/latest)
 [![License](https://img.shields.io/badge/license-free%20for%20personal%20use-de8a6a)](LICENSE.md)
 [![Core](https://img.shields.io/badge/core-Xray%2026.10.31-3b3935)](https://github.com/XTLS/Xray-core)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20iOS-3b3935)](#get-the-app)
@@ -96,14 +97,20 @@ Two minutes later it prints your connection links and a QR code. Running it at h
 
 | Platform | Download |
 | --- | --- |
-| **Android** | `umbra-android.apk` from [Releases](https://github.com/SwiftAkira/umbra/releases) · [how to install](docs/mobile.md#installing-the-apk) |
-| **macOS** | `.dmg` for Apple silicon or Intel from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **Windows** | `-setup.exe` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **Linux** | `.AppImage` or `.deb` from [Releases](https://github.com/SwiftAkira/umbra/releases) |
-| **iOS** | Sign the unsigned build with your own Apple developer account ([why](docs/mobile.md#sideloading-on-ios-read-this-first)) |
+| **Android** | [**Umbra-Android.apk**](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Android.apk) · [how to install](docs/mobile.md#installing-the-apk) |
+| **macOS** | [**Apple silicon**](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-macOS-AppleSilicon.dmg) (M1 and later) · [Intel](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-macOS-Intel.dmg) |
+| **Windows** | [**Installer**](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows-Setup.exe) · [.msi](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows.msi) |
+| **Linux** | [**AppImage**](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.AppImage) · [.deb](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.deb) |
+| **iOS** | [Unsigned build](https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-iOS-unsigned.ipa) to sign with your own Apple developer account ([why](docs/mobile.md#sideloading-on-ios-read-this-first)) |
+
+All files, checksums and release notes: [latest release](https://github.com/SwiftAkira/umbra/releases/latest).
+
+> [!TIP]
+> The apps aren't signed with paid Apple or Microsoft certificates, so the first launch shows a warning.
+> **macOS:** System Settings → Privacy & Security → **Open Anyway**. **Windows:** **More info** → **Run anyway**.
 
 > [!NOTE]
-> **No release yet, or want the very latest?** Every push builds every app. Sign in to GitHub, open the newest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml) and download from **Artifacts** at the bottom.
+> **Want the very latest?** Every push builds every app. Sign in to GitHub, open the newest green run under [Actions → Build apps](https://github.com/SwiftAkira/umbra/actions/workflows/build.yml) and download from **Artifacts** at the bottom.
 
 ### 3 · Connect
 
@@ -157,7 +164,7 @@ Everything runs inside one engine, [Xray-core](https://github.com/XTLS/Xray-core
 - [x] One-command server with Stealth, Stealth+ and Turbo
 - [x] Automatic failover, smart routing for China
 - [x] Every app built and tested on every push
-- [ ] First tagged release
+- [x] First release
 - [ ] CDN fallback (XHTTP through Cloudflare) for when a server IP gets blocked
 - [ ] Scan a QR code in the app
 - [ ] Per-app routing on Android
