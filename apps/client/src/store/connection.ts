@@ -32,6 +32,8 @@ interface ConnectionState {
   session: { up: number; down: number; direct: number };
   latency: number | null;
   latencyHistory: number[];
+  /** Does anything actually get through? null = still checking */
+  reachable: boolean | null;
   exit: ExitInfo | null;
   exitLoading: boolean;
   /** In automatic mode: which server Xray is currently using */
@@ -49,6 +51,7 @@ const initialLive = {
   session: { up: 0, down: 0, direct: 0 },
   latency: null,
   latencyHistory: [] as number[],
+  reachable: null as boolean | null,
   exit: null,
   exitLoading: false,
   activeTag: null,
@@ -74,6 +77,9 @@ let statsTimer: ReturnType<typeof setInterval> | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
 let last: { t: number; up: number; down: number; direct: number } | null = null;
 let tickCount = 0;
+let pingFails = 0;
+let pinging = false;
+let pingRetry: ReturnType<typeof setTimeout> | null = null;
 
 function sumProxy(m: XrayMetrics | null) {
   const out = m?.stats?.outbound ?? {};
@@ -154,17 +160,51 @@ async function statsTick() {
   }
 }
 
+/**
+ * Measures latency through the tunnel, which doubles as a health check: the
+ * tunnel can be "up" on the device while the server is unreachable (switched
+ * off, blocked, or a Wi-Fi that won't let devices talk to each other). Two
+ * misses in a row means nothing gets through, so say so instead of "Protected".
+ */
 async function pingTick() {
+  if (pinging) return;
+  pinging = true;
+  let ms: number;
   try {
-    const ms = await engine.measureDelay(PROBE_URL, 6000);
-    const s = get();
-    if (s.state !== "connected") return;
-    set({
-      latency: ms >= 0 ? ms : null,
-      latencyHistory: [...s.latencyHistory, ms].slice(-30),
-    });
+    ms = await engine.measureDelay(PROBE_URL, 6000);
   } catch {
-    /* ignore */
+    return; // the probe itself failed to run; that says nothing about the server
+  } finally {
+    pinging = false;
+  }
+  const s = get();
+  if (s.state !== "connected") return;
+  const latencyHistory = [...s.latencyHistory, ms].slice(-30);
+  if (ms >= 0) {
+    pingFails = 0;
+    if (s.reachable === false) toast({ kind: "success", title: "Your server is answering again" });
+    set({ latency: ms, latencyHistory, reachable: true });
+    return;
+  }
+  pingFails++;
+  set({ latency: null, latencyHistory });
+  if (pingFails >= 2 && s.reachable !== false) {
+    set({ reachable: false });
+    toast(
+      {
+        kind: "error",
+        title: "Your server isn't answering",
+        body: "Umbra is connected, but nothing gets through. Check that the server is on and that this network can reach it. Some Wi-Fi networks block it.",
+      },
+      9000,
+    );
+  }
+  // Keep checking more often until it answers
+  if (!pingRetry) {
+    pingRetry = setTimeout(() => {
+      pingRetry = null;
+      void pingTick();
+    }, 4000);
   }
 }
 
@@ -184,6 +224,7 @@ function startLoops() {
   stopLoops();
   last = null;
   tickCount = 0;
+  pingFails = 0;
   statsTimer = setInterval(statsTick, 1000);
   pingTimer = setInterval(pingTick, 15000);
   setTimeout(pingTick, 1200);
@@ -193,7 +234,8 @@ function startLoops() {
 function stopLoops() {
   if (statsTimer) clearInterval(statsTimer);
   if (pingTimer) clearInterval(pingTimer);
-  statsTimer = pingTimer = null;
+  if (pingRetry) clearTimeout(pingRetry);
+  statsTimer = pingTimer = pingRetry = null;
 }
 
 function recordSession() {

@@ -107,6 +107,8 @@ export class MockEngine implements VpnEngine {
   async measureDelay() {
     await sleep(rand(80, 200));
     if (this.state.state !== "connected") return -1;
+    // ?unreachable previews a server that's switched off or blocked
+    if (new URLSearchParams(location.search).has("unreachable")) return -1;
     return Math.round(rand(68, 165));
   }
 

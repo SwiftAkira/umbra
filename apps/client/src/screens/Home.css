@@ -51,6 +51,12 @@
   color: var(--danger);
 }
 
+.hero__title--unreachable {
+  color: var(--warn);
+  font-size: 28px;
+  white-space: nowrap;
+}
+
 .hero__sub {
   margin-top: 4px;
   font-size: 14px;
