@@ -13,11 +13,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# One queue per branch or tag: a new push never cancels a build that is already
-# running, and a release tag never waits behind (or cancels) branch builds
+# One build per branch at a time: a newer push cancels the branch's older,
+# outdated build. Tag builds are never cancelled.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 permissions:
   contents: write
