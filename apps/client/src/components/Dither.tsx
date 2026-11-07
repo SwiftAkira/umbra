@@ -1,6 +1,5 @@
 import { useEffect, useRef, type CSSProperties } from "react";
-import { clamp01, flow, register, type DitherTarget, type Field } from "../lib/dither";
-import type { EngineState } from "../lib/engine";
+import { register, type DitherTarget, type Field } from "../lib/dither";
 import "./Dither.css";
 
 interface CanvasProps {
@@ -92,37 +91,4 @@ export function DitherSkeleton({
       <DitherCanvas field={skeletonField} cell={2} alpha={0.32} fps={24} />
     </span>
   );
-}
-
-/* ------------------------------------------------------------------ */
-
-/**
- * The halo behind the connect button.
- *  - idle: a faint, slowly drifting dust cloud
- *  - connecting: the cloud pulses
- *  - connected: rings of light flow outwards from the button
- */
-export function makeHaloField(state: EngineState, startedAt: number): Field {
-  const on = state === "connected";
-  const busy = state === "connecting" || state === "disconnecting";
-  return (x, y, t) => {
-    const dx = x - 0.5;
-    const dy = y - 0.5;
-    const r = Math.sqrt(dx * dx + dy * dy) * 2; // 0 at centre, 1 at edge
-    const fall = clamp01(1 - r);
-    const fall2 = fall * fall;
-    const n = flow(x * 1.6, y * 1.6, t);
-    if (on) {
-      const since = t - startedAt;
-      const intro = clamp01(since / 1.6);
-      const rings = 0.5 + 0.5 * Math.sin(r * 22 - t * 2.1);
-      return fall2 * (0.18 + 0.62 * rings * intro) * (0.7 + 0.5 * n);
-    }
-    if (busy) {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 5);
-      const sweep = 0.5 + 0.5 * Math.sin(Math.atan2(dy, dx) * 2 - t * 3.2);
-      return fall2 * (0.2 + 0.3 * pulse + 0.25 * sweep) * (0.6 + 0.6 * n);
-    }
-    return fall2 * 0.42 * n;
-  };
 }

@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { ChartColumn, House, Server, SlidersHorizontal } from "lucide-react";
+import { ChartColumn, Server, SlidersHorizontal } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { useConnection } from "../store/connection";
 import { useUi, type Screen } from "../store/ui";
@@ -7,11 +7,44 @@ import { SPRING } from "./ui";
 import "./Nav.css";
 
 const ITEMS: { id: Screen; label: string; icon: ReactNode }[] = [
-  { id: "home", label: "Home", icon: <House size={20} /> },
+  { id: "home", label: "Home", icon: <EclipseMark /> },
   { id: "servers", label: "Servers", icon: <Server size={20} /> },
   { id: "usage", label: "Usage", icon: <ChartColumn size={20} /> },
   { id: "settings", label: "Settings", icon: <SlidersHorizontal size={20} /> },
 ];
+
+/** The Home tab's icon: a tiny eclipse that follows the connection, like the big one */
+function EclipseMark() {
+  const state = useConnection((s) => s.state);
+  const bad = useConnection((s) => s.state === "connected" && s.reachable === false);
+  const t = state === "connected" ? 1 : state === "connecting" ? 0.7 : 0;
+  const id = `mark-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
+  return (
+    <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden>
+      <defs>
+        <mask id={id}>
+          <rect width="24" height="24" fill="#fff" />
+          <motion.circle
+            r="6.4"
+            fill="#000"
+            initial={false}
+            animate={{ cx: 12 + 6.4 * (1 - t), cy: 12 - 4.8 * (1 - t) }}
+            transition={{ type: "spring", stiffness: 160, damping: 20 }}
+          />
+        </mask>
+      </defs>
+      <motion.circle
+        cx="12"
+        cy="12"
+        r="8"
+        mask={`url(#${id})`}
+        initial={false}
+        animate={{ fill: bad ? "var(--danger)" : t === 1 ? "var(--accent)" : "currentColor" }}
+        transition={{ duration: 0.6 }}
+      />
+    </svg>
+  );
+}
 
 /** Eclipse mark: a crescent of light around the umbra (the shadow's core). */
 export function Logo({ compact = false }: { compact?: boolean }) {

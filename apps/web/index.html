@@ -88,18 +88,22 @@
                 <span class="demo__state"><i></i><span class="demo__state-text">Not protected</span></span>
               </div>
 
-              <div class="orb">
-                <canvas class="orb__halo" aria-hidden="true"></canvas>
-                <svg class="orb__ring" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="96" /></svg>
-                <button class="orb__btn" type="button" aria-pressed="false" aria-label="Connect">
-                  <svg class="orb__icon orb__icon--power" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7.1 6.6a7 7 0 1 0 9.8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-                  <svg class="orb__icon orb__icon--shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.2 3 7.8 7 9.5 4-1.7 7-5.3 7-9.5V6l-7-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m9 12 2.2 2.2L15.5 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </button>
-              </div>
+              <button class="eclipse" type="button" aria-pressed="false" aria-label="Connect">
+                <canvas class="eclipse__light" aria-hidden="true"></canvas>
+                <svg class="eclipse__svg" viewBox="0 0 300 300" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="eclipse-moon" cx="40%" cy="38%" r="72%">
+                      <stop offset="0%" stop-color="#1f1e1b" />
+                      <stop offset="100%" stop-color="#0f0e0d" />
+                    </radialGradient>
+                  </defs>
+                  <circle class="eclipse__moon" cx="230.4" cy="89.7" r="64.2" fill="url(#eclipse-moon)" />
+                </svg>
+              </button>
 
               <div class="demo__status">
-                <b class="demo__title">Not connected</b>
-                <span class="demo__sub">Tap to connect</span>
+                <b class="demo__title">Not protected</b>
+                <span class="demo__sub">Tap the sun, or slide the moon across</span>
               </div>
 
               <div class="demo__server">
@@ -127,7 +131,7 @@
                 </div>
               </div>
             </div>
-            <span class="demo__hint">↑ Tap the button to try it</span>
+            <span class="demo__hint">↑ Slide the moon across the sun, or tap it</span>
           </div>
         </div>
 

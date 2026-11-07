@@ -118,6 +118,20 @@ export class MockEngine implements VpnEngine {
       // Pretend the subscription URL returned two servers
       return { status: 200, body: btoa(DEMO_LINKS.join("\n")) };
     }
+    if (url.includes("ipwho") && direct) {
+      // Without the tunnel: where the demo "really" is
+      return {
+        status: 200,
+        body: JSON.stringify({
+          success: true,
+          ip: "198.51.100.23",
+          country: "China",
+          country_code: "CN",
+          city: "Shanghai",
+          connection: { isp: "Example Telecom" },
+        }),
+      };
+    }
     if (url.includes("ipwho")) {
       return {
         status: 200,

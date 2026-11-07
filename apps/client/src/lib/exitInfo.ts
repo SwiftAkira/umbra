@@ -9,10 +9,11 @@ export interface ExitInfo {
 }
 
 /**
- * Looks up the public IP the rest of the internet sees, THROUGH the tunnel.
+ * Looks up the public IP the rest of the internet sees: through the tunnel,
+ * or with `direct`, without it (where you really are).
  * Two providers so one being down (or blocked) doesn't matter.
  */
-export async function fetchExitInfo(): Promise<ExitInfo | null> {
+export async function fetchExitInfo(direct = false): Promise<ExitInfo | null> {
   const providers: { url: string; parse: (j: any) => ExitInfo | null }[] = [
     {
       url: "https://ipwho.is/",
@@ -37,7 +38,7 @@ export async function fetchExitInfo(): Promise<ExitInfo | null> {
   ];
   for (const p of providers) {
     try {
-      const res = await engine.httpGet(p.url, 8000);
+      const res = await engine.httpGet(p.url, 8000, direct);
       if (res.status >= 200 && res.status < 300 && res.body) {
         const info = p.parse(JSON.parse(res.body));
         if (info) return info;

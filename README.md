@@ -19,7 +19,7 @@ Run the server at home in one command. Connect from your phone or laptop, even f
 
 <br/>
 
-<img src="docs/images/demo.gif" alt="Umbra connecting: the dithered light field comes alive, live download and upload speeds appear, then the servers and usage screens" width="100%" />
+<img src="docs/images/demo.gif" alt="Umbra connecting: the moon slides across the sun into a total eclipse, the corona lights up, live speeds appear and websites now see Tokyo instead of Shanghai; then the servers and usage screens" width="100%" />
 
 </div>
 
@@ -71,7 +71,7 @@ A neutral name, a calm low-glow look that doesn't light up a screen in public, a
 </table>
 
 <div align="center">
-<img src="docs/images/phones.webp" alt="Umbra on three phones: the servers list with automatic failover, the connected home screen with live stats, and usage history" width="100%" />
+<img src="docs/images/phones.webp" alt="Umbra on three phones: the servers list with automatic failover, the eclipse home screen while protected, and usage history" width="100%" />
 </div>
 
 ## Get started
@@ -149,7 +149,7 @@ Everything runs inside one engine, [Xray-core](https://github.com/XTLS/Xray-core
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/desktop.webp" alt="Umbra on desktop, connected, with live speeds and a traffic graph" /></td>
+<td width="50%"><img src="docs/images/desktop.webp" alt="Umbra on desktop, protected: the eclipse with live speeds, and a traffic graph beside it" /></td>
 <td width="50%"><img src="docs/images/usage.webp" alt="Usage history with per-day halftone bars" /></td>
 </tr>
 </table>
