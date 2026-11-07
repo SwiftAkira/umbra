@@ -13,6 +13,7 @@
     "fetch-core": "pnpm --filter @umbra/client fetch-core",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "web": "pnpm --filter @umbra/web dev"
   }
 }

@@ -11,6 +11,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+    # the website has its own workflow (pages.yml)
+    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 # One build per branch at a time: a newer push cancels the branch's older,
