@@ -51,6 +51,14 @@ you'll see quickly if something breaks on a platform you don't have.
 - Keep it discreet: no loud colours, no "VPN!" banners.
 - Small focused PRs with a clear "why" beat big ones.
 
+## Releasing (maintainers)
+
+1. Bump the version in `apps/client/src-tauri/tauri.conf.json`, the `package.json`s of
+   `apps/client` and `packages/xray-config`, both `Cargo.toml`s and `UMBRA_VERSION` in
+   `apps/server/install.sh`.
+2. Add a `## [x.y.z]` section to `CHANGELOG.md`; it becomes the release notes.
+3. Push to `main`. CI builds every app, tags the commit `vx.y.z` and publishes the release.
+
 ## Contributor terms
 
 Umbra is free for noncommercial use under [PolyForm Noncommercial 1.0.0](LICENSE.md), and its
