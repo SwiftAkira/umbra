@@ -1,8 +1,9 @@
 import { motion } from "motion/react";
-import { ChartColumn, Server, SlidersHorizontal } from "lucide-react";
+import { ArrowUpCircle, ChartColumn, Server, SlidersHorizontal } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { useConnection } from "../store/connection";
 import { useUi, type Screen } from "../store/ui";
+import { installNow, useUpdates } from "../store/updates";
 import { SPRING } from "./ui";
 import "./Nav.css";
 
@@ -43,6 +44,43 @@ function EclipseMark() {
         transition={{ duration: 0.6 }}
       />
     </svg>
+  );
+}
+
+/** Desktop sidebar: a downloaded update waits here, like in Wave */
+function UpdatePill() {
+  const status = useUpdates((s) => s.status);
+  const version = useUpdates((s) => s.version);
+  const progress = useUpdates((s) => s.progress);
+  if (status === "downloading" || status === "installing") {
+    return (
+      <div className="nav__update nav__update--busy" role="status">
+        <span>{status === "installing" ? "Installing the update…" : `Downloading Umbra ${version ?? ""}`}</span>
+        {status === "downloading" && (
+          <span className="nav__update-bar">
+            <i style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (status !== "ready" && status !== "available") return null;
+  return (
+    <motion.button
+      type="button"
+      className="nav__update"
+      onClick={() => void installNow()}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileTap={{ scale: 0.97 }}
+      title={version ? `Umbra ${version}` : undefined}
+    >
+      <ArrowUpCircle size={18} />
+      <span>
+        <b>{status === "ready" ? "Update ready" : `Umbra ${version} is out`}</b>
+        <small>{status === "ready" ? "Restart to install" : "Update now"}</small>
+      </span>
+    </motion.button>
   );
 }
 
@@ -111,7 +149,9 @@ export function Nav() {
           );
         })}
       </ul>
-      <div className="nav__foot">
+      <div className="nav__bottom">
+        <UpdatePill />
+        <div className="nav__foot">
         <span className={`nav__status nav__status--${unreachable ? "error" : state}`} />
         <span>
           {unreachable
@@ -124,6 +164,7 @@ export function Nav() {
                 ? "Not connected"
                 : "Not protected"}
         </span>
+        </div>
       </div>
     </nav>
   );

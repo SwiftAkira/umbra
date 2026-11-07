@@ -208,6 +208,12 @@ Automatic mode switches to whichever method still works. If the IP itself is blo
 </details>
 
 <details>
+<summary><b>Does it update itself?</b></summary>
+
+On macOS, Windows and Linux, yes: it downloads new versions in the background and installs them when you quit, or right away with **Restart** in the sidebar. You can switch that off in Settings. On Android, install the new APK over the old one. [How updates work](docs/updates.md).
+</details>
+
+<details>
 <summary><b>Does Umbra collect any data?</b></summary>
 
 No accounts, no analytics, no telemetry. The app only talks to your own server, plus two public IP-lookup services (through your tunnel) to show which location websites see.

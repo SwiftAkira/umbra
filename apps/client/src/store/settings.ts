@@ -14,6 +14,8 @@ export interface SettingsState {
   hideIp: boolean;
   /** Phones: tap feedback */
   haptics: boolean;
+  /** Desktop: download updates in the background and install them on quit */
+  autoUpdate: boolean;
   ports: { socks: number; http: number; metrics: number };
   remoteDns: string;
   domesticDns: string;
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   allowLan: false,
   hideIp: true,
   haptics: true,
+  autoUpdate: true,
   ports: { socks: 10808, http: 10809, metrics: 10813 },
   remoteDns: "https://1.1.1.1/dns-query",
   domesticDns: "223.5.5.5",

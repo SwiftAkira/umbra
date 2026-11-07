@@ -3,11 +3,13 @@ import {
   Ban,
   ChevronDown,
   Cpu,
+  Download,
   EyeOff,
   Code2,
   Laptop,
   Network,
   Power,
+  RefreshCw,
   RotateCcw,
   Route,
   ScrollText,
@@ -18,12 +20,14 @@ import { useEffect, useRef, useState } from "react";
 import { Card, Row, Segmented, Sheet, Toggle } from "../components/ui";
 import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
+import { checkForUpdates, installNow, useUpdates } from "../store/updates";
+import { relativeTime } from "../lib/format";
 import { useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
 import "./Settings.css";
 import { haptic, hapticsAvailable } from "../lib/haptics";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = __APP_VERSION__;
 
 const ACCENTS: { id: Accent; label: string; color: string }[] = [
   { id: "clay", label: "Clay", color: "rgb(222 138 106)" },
@@ -234,6 +238,7 @@ export function Settings() {
 
       <Card title="About">
         <Row icon={<Cpu size={17} />} title="Umbra" hint={`App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}`} />
+        <UpdateRows />
         <Row
           icon={<Code2 size={17} />}
           title="Source code"
@@ -244,6 +249,53 @@ export function Settings() {
 
       <LogsSheet open={logsOpen} onClose={() => setLogsOpen(false)} />
     </div>
+  );
+}
+
+/** Desktop: where updates stand, and whether they happen by themselves */
+function UpdateRows() {
+  const u = useUpdates();
+  const auto = useSettings((s) => s.autoUpdate);
+  const set = useSettings((s) => s.set);
+  if (u.status === "off") return null;
+  const pct = Math.round((u.progress ?? 0) * 100);
+  const hint =
+    u.status === "checking"
+      ? "Checking…"
+      : u.status === "available"
+        ? `Umbra ${u.version} is available`
+        : u.status === "downloading"
+          ? `Downloading Umbra ${u.version} · ${pct}%`
+          : u.status === "ready"
+            ? `Umbra ${u.version} is ready. It installs when you quit.`
+            : u.status === "installing"
+              ? "Installing…"
+              : u.checkedAt
+                ? `Up to date · checked ${relativeTime(u.checkedAt)}`
+                : "Up to date";
+  const action =
+    u.status === "ready" ? (
+      <button type="button" className="btn btn--primary btn--sm" onClick={() => void installNow()}>
+        Restart
+      </button>
+    ) : u.status === "available" ? (
+      <button type="button" className="btn btn--primary btn--sm" onClick={() => void installNow()}>
+        Update
+      </button>
+    ) : u.status === "idle" || u.status === "error" ? (
+      <button type="button" className="btn btn--ghost btn--sm" onClick={() => void checkForUpdates(true)}>
+        Check now
+      </button>
+    ) : null;
+  return (
+    <>
+      <Row icon={<RefreshCw size={17} />} title="Updates" hint={hint}>
+        {action}
+      </Row>
+      <Row icon={<Download size={17} />} title="Update automatically" hint="Downloads new versions in the background and installs them when you quit">
+        <Toggle label="Update automatically" checked={auto} onChange={(autoUpdate) => set({ autoUpdate })} />
+      </Row>
+    </>
   );
 }
 

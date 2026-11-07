@@ -2,6 +2,13 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### Apps
+
+- **Umbra keeps itself up to date** on macOS, Windows and Linux, like Wave: it checks for new versions in the background, downloads them quietly, then shows **Update ready** in the sidebar. Click it to restart into the new version (if you were connected, Umbra reconnects by itself), or let it install when you quit. Switch it off under *Settings → About*. Updates are signed, and the app only accepts ones signed with the project's key ([how it works](docs/updates.md))
+- Settings shows the app's real version (it said 0.1.0 in every release)
+
 ## [0.1.4] - 2026-11-07
 
 ### Apps

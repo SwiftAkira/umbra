@@ -50,3 +50,5 @@ apps/client/tauri-plugin-vpn/android/src/main/jniLibs/
 
 # Compiled in CI from icons/Umbra.icon
 apps/client/src-tauri/icons/Assets.car
+# Written by CI when the update signing key is set
+apps/client/src-tauri/updater.conf.json
