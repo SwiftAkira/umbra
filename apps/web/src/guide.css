@@ -901,63 +901,208 @@ kbd {
   height: 24px;
 }
 
-/* A router's admin page, roughly */
-.router {
+/* Which router? */
+.pick-label {
+  margin: 4px 0 12px !important;
+  color: var(--ink);
+  font-weight: 620;
+}
+.pick-label span {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 450;
+}
+.routers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.rpick {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 72px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 16px;
+  background: rgba(243, 238, 228, 0.04);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.25s,
+    box-shadow 0.25s,
+    translate 0.4s var(--ease);
+}
+.rpick:hover {
+  translate: 0 -2px;
+  background: rgba(243, 238, 228, 0.07);
+}
+.rpick:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 3px;
+}
+.rpick b {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.rpick small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.rpick[aria-checked="true"] {
+  background: rgb(var(--clay-rgb) / 0.12);
+  box-shadow:
+    inset 0 0 0 1.5px var(--clay),
+    0 16px 40px -24px rgb(var(--clay-rgb) / 0.7);
+}
+.rpick[aria-checked="true"] small {
+  color: var(--clay-2);
+}
+
+.rpanel {
+  margin: 0 0 22px;
+}
+.rpanel:empty {
+  display: none;
+}
+.rpanel__part + .rpanel__part {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.rpanel h3 {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+}
+.rpanel h3 > span:first-child {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgb(var(--clay-rgb) / 0.15);
+  color: var(--clay-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.rpanel p {
+  margin: 0 0 12px;
+}
+.rpanel .sub {
+  margin-bottom: 16px;
+}
+.rpanel__notes {
+  margin-top: 22px;
+}
+.rpanel__notes .must {
+  margin-top: 8px;
+}
+.rpanel__help {
+  margin: 16px 0 0 !important;
+  color: var(--muted);
+  font-size: 14px;
+}
+.chips--inline {
+  display: inline-flex;
+  margin: 0 0 0 4px;
+  vertical-align: 1px;
+}
+.chips--inline .chip-link {
+  padding: 2px 11px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.rpanel-enter {
+  animation: rpanel-in 0.5s var(--ease);
+}
+@keyframes rpanel-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+
+/* What to fill in, labelled the way that router labels it */
+.rforms {
+  display: grid;
+  gap: 12px;
+}
+.rforms--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rform {
   overflow: hidden;
-  margin: 14px 0 6px;
   border-radius: 14px;
   background: #ece6da;
   box-shadow: 0 30px 60px -36px rgba(0, 0, 0, 0.9);
   color: #24211c;
   font-size: 13.5px;
 }
-.router__bar {
+.rform__bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 11px 16px;
+  gap: 10px;
+  padding: 10px 16px;
   background: #ddd5c6;
   font-weight: 650;
 }
-.router__bar i {
-  padding: 4px 10px;
-  border-radius: 7px;
+.rform__bar i {
+  padding: 3px 9px;
+  border-radius: 6px;
   background: #24211c;
   color: #ece6da;
-  font-size: 12px;
+  font-size: 11.5px;
   font-style: normal;
   font-weight: 600;
+  white-space: nowrap;
 }
-.router__head,
-.router__row {
+.rform dl {
+  margin: 0;
+  padding: 4px 0;
+}
+.rform dl > div {
   display: grid;
-  grid-template-columns: 1fr 0.8fr 0.9fr 1.3fr 0.9fr;
-  gap: 10px;
-  padding: 10px 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 16px;
 }
-.router__head {
-  color: #6f685c;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+.rform dl > div + div {
+  border-top: 1px solid rgba(36, 33, 28, 0.08);
 }
-.router__row {
-  border-top: 1px solid rgba(36, 33, 28, 0.1);
+.rform dt {
+  color: #5e584d;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.rform dd {
+  margin: 0;
   font-family: var(--mono);
   font-size: 13px;
-}
-.router__row em {
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: rgba(222, 138, 106, 0.25);
-  color: #8a3f22;
-  font-style: normal;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.router .fill {
+.rform .fill {
   color: #8a3f22;
   border-bottom-color: rgba(138, 63, 34, 0.5);
+}
+.rform .fill.is-filled {
+  color: #8a3f22;
 }
 
 .term--small {
@@ -1472,23 +1617,8 @@ kbd {
 }
 
 @media (max-width: 640px) {
-  .router__head {
-    display: none;
-  }
-  .router__row {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px 14px;
-    padding: 14px 16px;
-  }
-  .router__row > span::before {
-    content: attr(data-k);
-    display: block;
-    color: #6f685c;
-    font-family: var(--font);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+  .rforms--two {
+    grid-template-columns: minmax(0, 1fr);
   }
   .gstep {
     border-radius: 24px;
