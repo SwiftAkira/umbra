@@ -1,0 +1,164 @@
+package xraybridge
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// A config shaped like the one the app generates, minus the tun inbound and
+// the real server: a local SOCKS inbound and a freedom outbound tagged
+// "proxy-0" so its traffic shows up in QueryMetrics.
+func testConfig(port int) string {
+	return fmt.Sprintf(`{
+  "log": {"loglevel": "info", "access": "none"},
+  "inbounds": [{"tag": "socks-in", "protocol": "socks", "listen": "127.0.0.1", "port": %d, "settings": {"udp": true}}],
+  "outbounds": [
+    {"tag": "proxy-0", "protocol": "freedom"},
+    {"tag": "direct", "protocol": "freedom"}
+  ],
+  "routing": {"rules": [{"network": "tcp,udp", "outboundTag": "proxy-0"}]},
+  "stats": {},
+  "policy": {"system": {"statsOutboundUplink": true, "statsOutboundDownlink": true}}
+}`, port)
+}
+
+func TestStartQueryStop(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("x", 4096))
+	}))
+	defer srv.Close()
+
+	if IsRunning() {
+		t.Fatal("should not be running before Start")
+	}
+	if QueryMetrics() != "" {
+		t.Fatal("QueryMetrics should be empty when stopped")
+	}
+
+	if err := Start(testConfig(freePort(t)), t.TempDir(), -1, nil); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !IsRunning() {
+		t.Fatal("expected running after Start")
+	}
+
+	// Traffic through the instance (core.Dial) should be counted on proxy-0.
+	raw, err := HttpGet(srv.URL, 5000)
+	if err != nil {
+		t.Fatalf("HttpGet: %v", err)
+	}
+	var res struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		t.Fatalf("HttpGet json: %v (%s)", err, raw)
+	}
+	if res.Status != 200 || len(res.Body) != 4096 {
+		t.Fatalf("unexpected response: status=%d len=%d", res.Status, len(res.Body))
+	}
+
+	if d := MeasureDelay(srv.URL, 5000); d < 0 {
+		t.Fatalf("MeasureDelay failed: %d", d)
+	}
+
+	metrics := QueryMetrics()
+	var doc struct {
+		Stats struct {
+			Outbound map[string]struct {
+				Uplink   int64 `json:"uplink"`
+				Downlink int64 `json:"downlink"`
+			} `json:"outbound"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal([]byte(metrics), &doc); err != nil {
+		t.Fatalf("metrics json: %v (%s)", err, metrics)
+	}
+	p := doc.Stats.Outbound["proxy-0"]
+	if p.Downlink < 4096 || p.Uplink == 0 {
+		t.Fatalf("expected traffic on proxy-0, got %+v (raw %s)", p, metrics)
+	}
+
+	if !strings.Contains(RecentLogs(), "started") {
+		t.Fatalf("expected start line in logs, got %q", RecentLogs())
+	}
+	if Version() == "" {
+		t.Fatal("empty version")
+	}
+
+	if err := Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if IsRunning() {
+		t.Fatal("still running after Stop")
+	}
+	if MeasureDelay(srv.URL, 1000) != -1 {
+		t.Fatal("MeasureDelay should fail when stopped")
+	}
+	if err := Stop(); err != nil {
+		t.Fatalf("second Stop should be a no-op: %v", err)
+	}
+}
+
+type countingProtector struct{ n int }
+
+func (c *countingProtector) Protect(fd int) bool {
+	c.n++
+	return fd > 0
+}
+
+func TestProtectorIsCalled(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+
+	p := &countingProtector{}
+	if err := Start(testConfig(freePort(t)), t.TempDir(), -1, p); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer Stop()
+	if d := MeasureDelay(srv.URL, 5000); d < 0 {
+		t.Fatalf("MeasureDelay failed: %d", d)
+	}
+	if p.n == 0 {
+		t.Fatal("protector was never called for the outbound socket")
+	}
+	// Swapping back to nil must disable protection without breaking dials.
+	if err := Start(testConfig(freePort(t)), t.TempDir(), -1, nil); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	before := p.n
+	if d := MeasureDelay(srv.URL, 5000); d < 0 {
+		t.Fatalf("MeasureDelay after restart failed: %d", d)
+	}
+	if p.n != before {
+		t.Fatal("old protector still active after restart with nil")
+	}
+}
+
+func TestSplitCounterName(t *testing.T) {
+	k, tag, dir, ok := splitCounterName("outbound>>>proxy-1>>>traffic>>>downlink")
+	if !ok || k != "outbound" || tag != "proxy-1" || dir != "downlink" {
+		t.Fatalf("bad split: %v %v %v %v", k, tag, dir, ok)
+	}
+	if _, _, _, ok := splitCounterName("user>>>a@b>>>online"); ok {
+		t.Fatal("should reject non-traffic counters")
+	}
+}

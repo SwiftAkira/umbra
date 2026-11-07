@@ -1,0 +1,244 @@
+package com.cnvpn.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import java.io.File
+import java.util.concurrent.Executors
+import xraybridge.SocketProtector
+import xraybridge.Xraybridge
+
+/**
+ * The actual VPN. Android routes every app's traffic into the TUN interface
+ * created here; Xray (embedded through xraybridge) reads packets from the
+ * TUN file descriptor and sends them to the server.
+ *
+ * Xray's own sockets are exempted with [VpnService.protect] through the
+ * [SocketProtector] callback, so the app itself does NOT need to be excluded
+ * from the VPN (and its WebView traffic is protected too).
+ */
+class CnVpnService : VpnService() {
+
+    companion object {
+        private const val TAG = "cnvpn"
+        const val ACTION_START = "com.cnvpn.vpn.START"
+        const val ACTION_STOP = "com.cnvpn.vpn.STOP"
+        const val EXTRA_CONFIG = "config"
+        const val EXTRA_SESSION = "sessionName"
+
+        private const val CHANNEL_ID = "cnvpn_tunnel"
+        private const val NOTIFICATION_ID = 0x0c11
+
+        private const val MTU = 1500
+        private const val ADDRESS_V4 = "172.19.0.1"
+        private const val ADDRESS_V6 = "fdfe:dcba:9876::1"
+        /** A virtual DNS server inside the tunnel; Xray answers every port-53 query itself. */
+        private const val DNS_V4 = "172.19.0.2"
+
+        /** The running service, used by the plugin to protect its own probe sockets. */
+        @Volatile
+        var instance: CnVpnService? = null
+            private set
+
+        private fun lastConfigFile(ctx: Context) = File(ctx.filesDir, "cnvpn-last-config.json")
+        private fun lastSessionFile(ctx: Context) = File(ctx.filesDir, "cnvpn-last-session.txt")
+    }
+
+    /** One thread so start/stop requests are handled strictly in order. */
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "cnvpn-vpn") }
+    private var tun: ParcelFileDescriptor? = null
+
+    private val protector = object : SocketProtector {
+        override fun protect(fd: Long): Boolean = this@CnVpnService.protect(fd.toInt())
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                VpnState.set(VpnState.Phase.DISCONNECTING)
+                worker.execute { shutdown(null) }
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                val config = intent.getStringExtra(EXTRA_CONFIG)
+                val session = intent.getStringExtra(EXTRA_SESSION) ?: "cnvpn"
+                if (config.isNullOrEmpty()) {
+                    VpnState.set(VpnState.Phase.ERROR, "No configuration was provided")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                saveLast(config, session)
+                begin(config, session)
+            }
+            else -> {
+                // Started by the system: "Always-on VPN", or a restart after the process was killed.
+                val config = lastConfigFile(this).takeIf { it.exists() }?.readText()
+                if (config.isNullOrEmpty()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val session = lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "cnvpn"
+                begin(config, session)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun begin(config: String, session: String) {
+        VpnState.set(VpnState.Phase.CONNECTING)
+        goForeground(session)
+        worker.execute {
+            try {
+                startTunnel(config, session)
+                VpnState.set(VpnState.Phase.CONNECTED)
+                Log.i(TAG, "tunnel up (Xray ${Xraybridge.version()})")
+            } catch (e: Throwable) {
+                Log.e(TAG, "failed to start tunnel", e)
+                shutdown(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun startTunnel(config: String, session: String) {
+        // A previous session may still be running (reconnect with new settings)
+        stopCore()
+
+        val assets = GeoAssets.ensure(this)
+        val builder = Builder()
+            .setSession(session)
+            .setMtu(MTU)
+            .addAddress(ADDRESS_V4, 30)
+            .addAddress(ADDRESS_V6, 126)
+            .addRoute("0.0.0.0", 0)
+            .addRoute("::", 0)
+            .addDnsServer(DNS_V4)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+            builder.setConfigureIntent(
+                PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+        }
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("VPN permission denied or revoked")
+        tun = pfd
+        try {
+            // Xray dup()s the descriptor; we keep ours open until shutdown.
+            Xraybridge.start(config, assets.absolutePath, pfd.fd.toLong(), protector)
+        } catch (e: Exception) {
+            closeTun()
+            throw IllegalStateException(e.message ?: "Xray failed to start", e)
+        }
+    }
+
+    private fun stopCore() {
+        try {
+            Xraybridge.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "stop core: ${e.message}")
+        }
+        closeTun()
+    }
+
+    private fun closeTun() {
+        try {
+            tun?.close()
+        } catch (_: Exception) {
+        }
+        tun = null
+    }
+
+    /** Stops everything. [error] == null means a normal, user-requested stop. */
+    private fun shutdown(error: String?) {
+        stopCore()
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        if (error == null) VpnState.set(VpnState.Phase.DISCONNECTED)
+        else VpnState.set(VpnState.Phase.ERROR, error)
+        stopSelf()
+    }
+
+    /** The user turned the VPN off in system settings, or another VPN app took over. */
+    override fun onRevoke() {
+        worker.execute { shutdown(null) }
+    }
+
+    override fun onDestroy() {
+        instance = null
+        if (Xraybridge.isRunning() || tun != null) {
+            stopCore()
+            if (VpnState.phase != VpnState.Phase.ERROR) VpnState.set(VpnState.Phase.DISCONNECTED)
+        }
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun saveLast(config: String, session: String) {
+        try {
+            lastConfigFile(this).writeText(config)
+            lastSessionFile(this).writeText(session)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not save last config: ${e.message}")
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* notification                                                        */
+    /* ------------------------------------------------------------------ */
+
+    private fun goForeground(session: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "VPN status", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Shows while cnvpn is protecting your connection"
+                    setShowBadge(false)
+                }
+            )
+        }
+        val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(this, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        val stop = PendingIntent.getService(
+            this, 2,
+            Intent(this, CnVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_cnvpn_vpn)
+            .setContentTitle("Protected")
+            .setContentText(session)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(open)
+            .addAction(0, "Disconnect", stop)
+            .build()
+        try {
+            val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        } catch (e: Exception) {
+            // A VPN keeps running without the notification (the system shows the key icon),
+            // so a refused foreground request is not fatal.
+            Log.w(TAG, "startForeground refused: ${e.message}")
+        }
+    }
+}

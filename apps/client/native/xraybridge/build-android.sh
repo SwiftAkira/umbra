@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Builds xraybridge.aar for the Android plugin.
+# Needs: Go, the Android SDK + NDK (ANDROID_HOME / ANDROID_NDK_HOME), gomobile.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if ! command -v gomobile >/dev/null 2>&1; then
+  echo "Installing gomobile…"
+  go install golang.org/x/mobile/cmd/gomobile@latest
+  go install golang.org/x/mobile/cmd/gobind@latest
+fi
+gomobile init
+
+OUT=../../tauri-plugin-vpn/android/libs
+mkdir -p "$OUT"
+gomobile bind \
+  -target=android \
+  -androidapi 24 \
+  -ldflags "-s -w -buildid=" \
+  -trimpath \
+  -o "$OUT/xraybridge.aar" \
+  .
+rm -f "$OUT/xraybridge-sources.jar"
+
+# A library module can't depend on a local .aar (AGP refuses to bundle it),
+# so unpack it: the Java classes become a plain jar, the .so files become jniLibs.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+unzip -q -o "$OUT/xraybridge.aar" -d "$TMP"
+cp "$TMP/classes.jar" "$OUT/xraybridge.jar"
+rm -rf "$OUT/jni"
+cp -R "$TMP/jni" "$OUT/jni"
+
+echo "✔ $OUT/xraybridge.aar"
+echo "✔ $OUT/xraybridge.jar + $OUT/jni/<abi>/libgojni.so"

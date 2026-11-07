@@ -1,0 +1,58 @@
+# XcodeGen snippet that adds the PacketTunnel extension to the Tauri iOS project.
+#
+# Tauri generates src-tauri/gen/apple/project.yml on `pnpm tauri ios init`.
+# Merge the pieces below into it (see docs/mobile.md), then run `xcodegen`
+# inside src-tauri/gen/apple. Paths are relative to src-tauri/gen/apple.
+#
+# Replace:
+#   cnvpn_iOS            -> the app target name in your project.yml
+#   com.cnvpn.app        -> "identifier" from src-tauri/tauri.conf.json
+#   YOUR_TEAM_ID         -> your Apple Developer team id
+
+targets:
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: ../../../tauri-plugin-vpn/ios/PacketTunnel
+        excludes:
+          - "*.yml"
+          - "App.entitlements"
+      # Xray's routing data (downloaded by `pnpm fetch-core`)
+      - path: ../../resources/core/geoip.dat
+        buildPhase: resources
+      - path: ../../resources/core/geosite.dat
+        buildPhase: resources
+    info:
+      path: ../../../tauri-plugin-vpn/ios/PacketTunnel/Info.plist
+    entitlements:
+      path: ../../../tauri-plugin-vpn/ios/PacketTunnel/PacketTunnel.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: PacketTunnel
+        # MUST be "<app identifier>.PacketTunnel" – the plugin looks it up by that name
+        PRODUCT_BUNDLE_IDENTIFIER: com.cnvpn.app.PacketTunnel
+        DEVELOPMENT_TEAM: YOUR_TEAM_ID
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        ENABLE_BITCODE: NO
+        SKIP_INSTALL: YES
+        # Go runtime from gomobile
+        OTHER_LDFLAGS: ["-lresolv"]
+    dependencies:
+      # gomobile frameworks are static: link, don't embed
+      - framework: ../../../tauri-plugin-vpn/ios/Frameworks/XrayBridge.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+      - sdk: libresolv.tbd
+
+  # Add these to the EXISTING app target (don't replace it):
+  cnvpn_iOS:
+    entitlements:
+      path: ../../../tauri-plugin-vpn/ios/PacketTunnel/App.entitlements
+    dependencies:
+      - target: PacketTunnel
+        embed: true
+        codeSign: true
+      - sdk: NetworkExtension.framework
