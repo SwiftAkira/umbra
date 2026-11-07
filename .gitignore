@@ -1,0 +1,47 @@
+# deps
+node_modules/
+.pnpm-store/
+
+# builds
+dist/
+build/
+target/
+*.tsbuildinfo
+coverage/
+
+# tauri
+apps/client/src-tauri/binaries/*
+!apps/client/src-tauri/binaries/.gitkeep
+apps/client/src-tauri/resources/core/*
+apps/client/src-tauri/resources/windows/
+apps/client/tauri-plugin-vpn/android/src/main/assets/xray/*.dat
+!apps/client/src-tauri/resources/core/.gitkeep
+apps/client/src-tauri/gen/schemas/
+
+# mobile native build outputs
+apps/client/native/xraybridge/build/
+*.aar
+*.xcframework/
+apps/client/tauri-plugin-vpn/android/libs/*
+!apps/client/tauri-plugin-vpn/android/libs/.gitkeep
+apps/client/tauri-plugin-vpn/ios/Frameworks/*
+!apps/client/tauri-plugin-vpn/ios/Frameworks/.gitkeep
+.build/
+.gradle/
+local.properties
+*.keystore
+*.jks
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# os / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+apps/client/tauri-plugin-vpn/.tauri/
