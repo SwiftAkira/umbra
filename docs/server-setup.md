@@ -471,6 +471,28 @@ can't work then. `sudo umbra doctor` looks for it and tells you. To check by han
 - Ask your provider for a **public IPv4 address**. Often free or a few euros a month, just call.
 - Use a cloud VPS instead (see section 1).
 
+### Extra, before you travel: port hopping
+
+In blocking waves the firewall sometimes blocks a single port. **Port hopping** makes Turbo jump
+to a different port every 10 to 30 seconds, across a range of 1,000, so blocking one port doesn't
+stop it. It's optional, and takes one more router rule:
+
+1. On your router, add one more rule like the ones above, but for a **range**: protocol **UDP**,
+   external ports **20000 to 20999**, internal ports **20000 to 20999** (the same), to your
+   server's IP. Routers ask for a range as two boxes (start and end) or as `20000-20999`
+   (ASUS: `20000:20999`). On a cloud server, allow UDP 20000–20999 in the provider's firewall.
+2. On the server:
+
+   ```bash
+   sudo umbra hop on
+   ```
+
+3. It prints your links again, now with a fourth one, **Turbo Hop**. Add it to the app the same
+   way (step 5). Plain Turbo on port 443 stays as a backup.
+
+If your router can't forward a range, skip this: everything else works without it. If the rule is
+missing, the app simply doesn't use Turbo Hop. Turn it off again with `sudo umbra hop off`.
+
 ---
 
 ## 5. Add it to the app
