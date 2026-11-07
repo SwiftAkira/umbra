@@ -47,3 +47,6 @@ Thumbs.db
 apps/client/tauri-plugin-vpn/.tauri/
 keystore.properties
 apps/client/tauri-plugin-vpn/android/src/main/jniLibs/
+
+# Compiled in CI from icons/Umbra.icon
+apps/client/src-tauri/icons/Assets.car
