@@ -1,0 +1,56 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:B;src:url(../../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2) format('woff2');font-weight:200 800;font-stretch:75% 100%}
+*{box-sizing:border-box;margin:0}
+html,body{width:660px;height:400px;overflow:hidden;background:#151412}
+#bg{position:relative;width:660px;height:400px;overflow:hidden;font-family:B;-webkit-font-smoothing:antialiased;
+  background:radial-gradient(420px 260px at 180px 170px,#2c231e,transparent 70%),radial-gradient(520px 300px at 520px 420px,#1f1c19,transparent 70%),#141311}
+canvas{position:absolute;inset:0;width:660px;height:400px;image-rendering:pixelated}
+.grain{position:absolute;inset:0;opacity:.06;mix-blend-mode:overlay;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+.eyebrow{position:absolute;top:34px;left:0;right:0;text-align:center;font-size:10.5px;font-weight:600;letter-spacing:.22em;color:#de8a6a}
+.title{position:absolute;top:50px;left:0;right:0;text-align:center;font-size:21px;font-weight:640;letter-spacing:-.02em;color:#efeae0;font-variation-settings:"opsz" 48}
+.plate{position:absolute;height:24px;border-radius:12px;background:#7a7268;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.hint{position:absolute;bottom:30px;left:0;right:0;text-align:center;font-size:11.5px;line-height:1.5;color:#9a9488}
+.hint b{color:#c9c3b6;font-weight:560}
+</style></head><body>
+<div id="bg">
+  <canvas id="c"></canvas><div class="grain"></div>
+  <div class="eyebrow">INSTALL UMBRA</div>
+  <div class="title">Drag Umbra into Applications</div>
+  <div class="plate" style="left:136px;top:238px;width:88px"></div>
+  <div class="plate" style="left:420px;top:238px;width:120px"></div>
+  <div class="hint">First launch: if macOS won't open it, go to<br/><b>System Settings → Privacy &amp; Security → Open Anyway</b></div>
+</div>
+<script>
+const B=[0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21].map(v=>(v+.5)/64);
+const flow=(x,y)=>.5+.22*Math.sin(x*5.1+Math.sin(y*2.3))+.18*Math.sin(y*4.3+Math.sin(x*3.7))+.1*Math.sin((x+y)*9);
+const cell=3, W=660, H=400, cols=W/cell, rows=Math.ceil(H/cell);
+const c=document.getElementById('c'); c.width=cols; c.height=rows;
+const ctx=c.getContext('2d'); const img=ctx.createImageData(cols,rows); const d=img.data;
+const clamp=v=>v<0?0:v>1?1:v;
+const app={x:180,y:170}, dst={x:480,y:170};
+for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  const px=(x+.5)*cell, py=(y+.5)*cell;
+  // 1) halo rings around the app icon (same look as the in-app connect halo)
+  let dx=(px-app.x)/128, dy=(py-app.y)/128, r=Math.hypot(dx,dy);
+  let v=0;
+  if(r<1){ const fall=(1-r)*(1-r); const rings=.5+.5*Math.sin(r*18-1.2); v=fall*(.12+.62*rings)*(.75+.45*flow(px/260,py/260)); if(r<.56) v*=clamp((r-.5)/.06); }
+  v*=clamp((py-86)/30);                       // keep clear of the title
+  // 2) the path: a dotted line that gathers density towards Applications...
+  const ax0=266, ax1=374, ay=app.y;
+  if(px>ax0&&px<ax1){
+    const t=(px-ax0)/(ax1-ax0);
+    const band=Math.abs(py-ay)<=1.6?1:0;
+    v=Math.max(v,band*(.22+.75*t*t));
+  }
+  // ...ending in a crisp chevron
+  const hx=ax1+16-px, hy=Math.abs(py-ay);
+  if(hx>=-1&&hx<=17&&Math.abs(hx-hy)<=2.2) v=Math.max(v,1);
+  // 3) a faint drop-zone ring around Applications, open at the bottom for its label
+  const rr=Math.hypot(px-dst.x,py-dst.y), ang=Math.atan2(py-dst.y,px-dst.x);
+  const openBottom=Math.abs(ang-Math.PI/2)<0.62, openLeft=Math.abs(Math.abs(ang)-Math.PI)<0.42;
+  if(!openBottom&&!openLeft) v=Math.max(v,Math.exp(-((rr-80)**2)/10)*.42);
+  const on=v>B[((y&7)<<3)|(x&7)]; const i=(y*cols+x)*4;
+  d[i]=222;d[i+1]=138;d[i+2]=106;d[i+3]=on?215:0;
+}
+ctx.putImageData(img,0,0);
+</script></body></html>
