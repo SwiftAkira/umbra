@@ -87,6 +87,9 @@ jobs:
 
       # macOS 26 icon: Xcode 26's actool compiles the Icon Composer file into a
       # Liquid Glass icon (dark, clear and tinted looks). Older macOS uses icon.icns.
+      # We compile it here and hand Tauri the finished Assets.car, so Tauri never runs
+      # actool itself: actool sometimes crashes ("attempt to insert nil object") when it
+      # reuses an ibtoold helper left over from an earlier run, which failed whole builds.
       - name: Liquid Glass app icon (macOS 26)
         id: icon
         if: runner.os == 'macOS'
@@ -95,16 +98,31 @@ jobs:
           x="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
           if [ -n "$x" ]; then sudo xcode-select -s "$x/Contents/Developer"; fi
           xcodebuild -version | head -1
-          tmp="$(mktemp -d)"; mkdir -p "$tmp/out"; cp -R src-tauri/icons/Umbra.icon "$tmp/Icon.icon"
-          if xcrun actool "$tmp/Icon.icon" --compile "$tmp/out" --output-format human-readable-text \
-               --notices --warnings --output-partial-info-plist "$tmp/out/info.plist" --app-icon Icon \
-               --include-all-app-icons --target-device mac --minimum-deployment-target 26.0 \
-               --platform macosx > "$tmp/actool.log" 2>&1 && [ -f "$tmp/out/Assets.car" ]; then
-            echo "config=--config src-tauri/icons/liquid-glass.conf.json" >> "$GITHUB_OUTPUT"
+          tmp="$RUNNER_TEMP/liquid-glass"; rm -rf "$tmp"; mkdir -p "$tmp"
+          cp -R src-tauri/icons/Umbra.icon "$tmp/Icon.icon"
+          ok=""
+          for attempt in 1 2 3; do
+            pkill -9 ibtoold 2>/dev/null || true
+            rm -rf "$tmp/out"; mkdir -p "$tmp/out"
+            if xcrun actool "$tmp/Icon.icon" --compile "$tmp/out" --output-format human-readable-text \
+                 --notices --warnings --output-partial-info-plist "$tmp/out/info.plist" --app-icon Icon \
+                 --include-all-app-icons --target-device mac --minimum-deployment-target 26.0 \
+                 --platform macosx > "$tmp/actool.log" 2>&1 && [ -f "$tmp/out/Assets.car" ]; then
+              ok=1; break
+            fi
+            echo "::warning::actool attempt $attempt failed"; tail -5 "$tmp/actool.log"; sleep 3
+          done
+          pkill -9 ibtoold 2>/dev/null || true
+          if [ -n "$ok" ]; then
+            # Same icons as tauri.conf.json, plus the compiled Liquid Glass icon (git-ignored)
+            cp "$tmp/out/Assets.car" src-tauri/icons/Assets.car
+            echo '{"bundle":{"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/Assets.car"]}}' \
+              > "$tmp/icon.conf.json"
+            echo "config=--config $tmp/icon.conf.json" >> "$GITHUB_OUTPUT"
             echo "::notice::Liquid Glass icon compiled"
           else
             cat "$tmp/actool.log"
-            echo "::warning::Couldn't compile the Liquid Glass icon (needs Xcode 26); using the classic icon"
+            echo "::warning::Couldn't compile the Liquid Glass icon; using the classic icon"
           fi
 
       # The styled installer window (background, icon layout) is applied by a
