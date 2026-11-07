@@ -1,0 +1,69 @@
+.eclipse {
+  position: relative;
+  width: var(--eclipse-size, min(82vw, 330px));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.eclipse:active {
+  cursor: grabbing;
+}
+.eclipse:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.eclipse--empty {
+  cursor: default;
+}
+
+.eclipse__light,
+.eclipse__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.eclipse__svg {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.eclipse__moon {
+  filter: drop-shadow(0 14px 34px rgb(0 0 0 / 0.55));
+}
+.eclipse__rim {
+  stroke: rgb(var(--oat-rgb) / 0.16);
+  stroke-width: 1;
+  transition: stroke 0.9s var(--ease);
+}
+.eclipse--connecting .eclipse__rim,
+.eclipse--connected .eclipse__rim {
+  stroke: rgb(var(--accent-rgb) / 0.55);
+}
+.eclipse--unreachable .eclipse__rim {
+  stroke: rgb(var(--danger-rgb) / 0.55);
+}
+
+.eclipse--error {
+  animation: eclipse-shake 0.5s var(--ease);
+}
+@keyframes eclipse-shake {
+  20% { translate: -8px 0; }
+  45% { translate: 7px 0; }
+  70% { translate: -4px 0; }
+  90% { translate: 2px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eclipse--error {
+    animation: none;
+  }
+}

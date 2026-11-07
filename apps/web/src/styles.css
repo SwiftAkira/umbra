@@ -148,87 +148,57 @@
   to { opacity: 0.35; }
 }
 
-.orb {
+.eclipse {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: min(100%, 290px);
+  display: block;
+  width: min(100%, 300px);
   aspect-ratio: 1;
-  margin: 8px auto 4px;
+  margin: 2px auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
-.orb__halo {
+.eclipse:active {
+  cursor: grabbing;
+}
+.eclipse:focus-visible {
+  outline: none;
+}
+.eclipse:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--clay);
+}
+.eclipse__light,
+.eclipse__svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.eclipse__light {
   image-rendering: pixelated;
 }
-.orb__ring {
-  position: absolute;
-  inset: 13%;
+.eclipse__svg {
   overflow: visible;
+  pointer-events: none;
 }
-.orb__ring circle {
-  fill: none;
-  stroke: var(--line-2);
-  stroke-width: 1.2;
-  transition: stroke 0.6s var(--ease);
+.eclipse__moon {
+  stroke: rgba(243, 238, 228, 0.16);
+  stroke-width: 1;
+  filter: drop-shadow(0 14px 34px rgba(0, 0, 0, 0.55));
+  transition: stroke 0.9s var(--ease);
 }
-.demo[data-state="on"] .orb__ring circle {
-  stroke: rgb(var(--clay-rgb) / 0.85);
-}
-.orb__btn {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 48%;
-  aspect-ratio: 1;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 36% 30%, #45403a, #1b1917 62%);
-  box-shadow:
-    inset 0 0 0 1px rgba(243, 238, 228, 0.12),
-    0 24px 50px -16px rgba(0, 0, 0, 0.9);
-  color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    box-shadow 0.6s var(--ease),
-    color 0.4s;
-}
-.orb__btn:hover {
-  color: var(--ink);
-}
-.orb__btn:focus-visible {
-  outline: 2px solid var(--clay);
-  outline-offset: 6px;
-}
-.demo[data-state="on"] .orb__btn {
-  color: var(--clay);
-  box-shadow:
-    inset 0 0 0 1px rgb(var(--clay-rgb) / 0.45),
-    0 0 60px -10px rgb(var(--clay-rgb) / 0.55),
-    0 24px 50px -16px rgba(0, 0, 0, 0.9);
-}
-.orb__icon {
-  grid-area: 1 / 1;
-  width: 38%;
-  height: 38%;
-  transition:
-    opacity 0.4s var(--ease),
-    scale 0.5s var(--ease);
-}
-.orb__icon--shield {
-  opacity: 0;
-  scale: 0.7;
-}
-.demo[data-state="on"] .orb__icon--shield {
-  opacity: 1;
-  scale: 1;
-}
-.demo[data-state="on"] .orb__icon--power {
-  opacity: 0;
-  scale: 0.7;
+.demo[data-state="connecting"] .eclipse__moon,
+.demo[data-state="on"] .eclipse__moon {
+  stroke: rgb(var(--clay-rgb) / 0.55);
 }
 
 .demo__status {

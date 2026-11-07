@@ -43,7 +43,8 @@
   --accent-glow: rgb(var(--accent-rgb) / 0.22);
 
   /* Status */
-  --danger: #e5786d;
+  --danger-rgb: 229 120 109;
+  --danger: rgb(var(--danger-rgb));
   --danger-soft: rgba(229, 120, 109, 0.14);
   --warn: #e3b765;
   --warn-soft: rgba(227, 183, 101, 0.14);

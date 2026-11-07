@@ -36,28 +36,48 @@ type DemoState = "off" | "connecting" | "on";
 const demo = { state: "off" as DemoState, onAt: 0, since: 0, touched: false };
 const demoEl = $(".demo");
 
-// The halo around the button: the same field the app uses
-const haloField: Field = (x, y, t) => {
-  const dx = x - 0.5;
-  const dy = y - 0.5;
-  const r = Math.sqrt(dx * dx + dy * dy) * 2;
-  const fall = clamp01(1 - r);
-  const f2 = fall * fall;
-  const n = flow(x * 1.6, y * 1.6, t);
-  if (r < 0.5) return 0; // keep the button itself clear
-  if (demo.state === "on") {
-    const intro = clamp01((t - demo.onAt) / 1.6);
-    const rings = 0.5 + 0.5 * Math.sin(r * 22 - t * 2.1);
-    return f2 * (0.2 + 0.7 * rings * intro) * (0.7 + 0.5 * n) * 1.5;
+// The eclipse, as in the app: the sun stands in the open until the moon slides
+// across it; then a corona rings the dark moon and grows with the traffic.
+const VB = 300;
+const SUN = 62;
+const DIR = { x: 0.8, y: -0.6 };
+const REST = SUN * 1.62;
+const OAT: [number, number, number] = [236, 231, 220];
+const moonP = { p: 0 };
+const moonEl = $<SVGCircleElement>(".eclipse__moon");
+const placeMoon = () => {
+  moonEl.setAttribute("cx", (VB / 2 + DIR.x * REST * (1 - moonP.p)).toFixed(1));
+  moonEl.setAttribute("cy", (VB / 2 + DIR.y * REST * (1 - moonP.p)).toFixed(1));
+};
+const trafficLevel = () => clamp01(Math.log10(1 + (speed.down * 1e6) / 1e4) / Math.log10(1 + 3e7 / 1e4));
+const eclipseField: Field = (x, y, t) => {
+  const px = x * VB - VB / 2;
+  const py = y * VB - VB / 2;
+  const r = Math.hypot(px, py) / SUN;
+  if (r > 2.15) return 0;
+  const a = Math.atan2(py, px);
+  const p = clamp01(moonP.p);
+  if (demo.state === "off") {
+    const n = flow(x * 2.2, y * 2.2, t * 0.25);
+    const disc = r < 1 ? (0.62 + 0.28 * (1 - r * r)) * (0.9 + 0.1 * n) : 0;
+    const halo = r >= 1 ? Math.exp(-(r - 1) * 4.2) * (0.42 + 0.12 * n) : 0;
+    return (disc + halo) * Math.max(0.35, 1 - p);
   }
   if (demo.state === "connecting") {
-    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
-    const sweep = 0.5 + 0.5 * Math.sin(Math.atan2(dy, dx) * 2 - t * 3.2);
-    return f2 * (0.25 + 0.3 * pulse + 0.3 * sweep) * (0.6 + 0.6 * n) * 1.4;
+    const sweep = 0.5 + 0.5 * Math.sin(a * 2 - (t - demo.onAt) * 4.5);
+    const ring = r >= 0.97 ? Math.exp(-(r - 1) * 5.5) : r > 0.9 ? 0.5 : 0;
+    return ring * (0.3 + 0.6 * sweep) * (0.35 + 0.65 * p) * (0.8 + 0.3 * flow(x * 3, y * 3, t));
   }
-  return f2 * 0.6 * n;
+  const traffic = trafficLevel();
+  const edge = r > 0.98 && r < 1.07 ? 0.95 : 0;
+  const reach = 0.2 + 0.34 * traffic;
+  const n = flow(Math.cos(a) * 1.4 + t * 0.05, Math.sin(a) * 1.4, t * 0.22);
+  const streak = 0.5 + 0.5 * Math.sin(a * 9 + n * 2.6 + t * 0.12);
+  const corona = r >= 1 ? Math.exp(-(r - 1) / reach) * (0.38 + 0.62 * streak) * (0.55 + 0.6 * traffic) : 0;
+  return Math.max(edge, corona) * (0.92 + 0.08 * Math.sin(t * 1.3)) * (0.25 + 0.75 * p * p);
 };
-dither($<HTMLCanvasElement>(".orb__halo"), haloField, { cell: 4, rgb: CLAY, alpha: 0.95, fps: 30 });
+const eclipseLight = dither($<HTMLCanvasElement>(".eclipse__light"), eclipseField, { cell: 3, rgb: OAT, alpha: 0.92, fps: 30 });
+placeMoon();
 
 // A faint field behind the whole hero that wakes up when you connect
 const heroField: Field = (x, y, t, aspect) => {
@@ -75,7 +95,7 @@ dither($<HTMLCanvasElement>(".hero__field"), heroField, { cell: 5, rgb: CLAY, al
 const title = $(".demo__title");
 const sub = $(".demo__sub");
 const stateText = $(".demo__state-text");
-const orbBtn = $<HTMLButtonElement>(".orb__btn");
+const eclipseBtn = $<HTMLButtonElement>(".eclipse");
 const latNum = $(".demo__lat-num");
 const city = $(".demo__city");
 const placeFlag = $(".demo__place .flag");
@@ -93,10 +113,11 @@ let clockTimer = 0;
 function setState(s: DemoState) {
   demo.state = s;
   demoEl.dataset.state = s;
-  orbBtn.setAttribute("aria-pressed", String(s === "on"));
-  orbBtn.setAttribute("aria-label", s === "on" ? "Disconnect" : "Connect");
+  eclipseBtn.setAttribute("aria-pressed", String(s === "on"));
+  eclipseBtn.setAttribute("aria-label", s === "on" ? "Disconnect" : "Connect");
+  eclipseLight.rgb = s === "off" ? OAT : CLAY;
   const copy: Record<DemoState, [string, string, string]> = {
-    off: ["Not connected", "Tap to connect", "Not protected"],
+    off: ["Not protected", "Tap the sun, or slide the moon across", "Not protected"],
     connecting: ["Connecting…", "Securing your connection", "Connecting…"],
     on: ["Protected", "00:00", "Protected"],
   };
@@ -120,10 +141,13 @@ function tickStats() {
 
 function connect() {
   if (demo.state !== "off") return;
+  demo.onAt = now();
   setState("connecting");
+  gsap.to(moonP, { p: 0.84, duration: reduceMotion ? 0 : 1.4, ease: "power3.out", onUpdate: placeMoon, overwrite: true });
   gsap.delayedCall(reduceMotion ? 0 : 1.5, () => {
     if (demo.state !== "connecting") return;
     demo.onAt = now();
+    gsap.to(moonP, { p: 1, duration: reduceMotion ? 0 : 1.1, ease: "elastic.out(1, 0.55)", onUpdate: placeMoon, overwrite: true });
     demo.since = Date.now();
     setState("on");
     tickStats();
@@ -139,6 +163,7 @@ function connect() {
 
 function disconnect() {
   setState("off");
+  gsap.to(moonP, { p: 0, duration: reduceMotion ? 0 : 0.9, ease: "power3.out", onUpdate: placeMoon, overwrite: true });
   clearInterval(statsTimer);
   clearInterval(clockTimer);
   gsap.to(speed, { down: 0, up: 0, duration: 0.6, onUpdate: renderSpeed });
@@ -147,15 +172,55 @@ function disconnect() {
   placeFlag.className = "flag flag--cn";
 }
 
-orbBtn.addEventListener("click", () => {
-  demo.touched = true;
-  gsap.to(".demo__hint", { opacity: 0, duration: 0.3 });
-  if (demo.state === "off") connect();
-  else disconnect();
-});
-
-// The button breathes while it waits
-if (!reduceMotion) gsap.to(orbBtn, { scale: 1.035, duration: 2.2, ease: "sine.inOut", yoyo: true, repeat: -1 });
+// Tap the sun, or slide the moon across it (and back off again)
+{
+  let drag: { x: number; y: number; p0: number; scale: number; moved: boolean } | null = null;
+  let dragged = false; // the click that follows a drag isn't a tap
+  const touched = () => {
+    demo.touched = true;
+    gsap.to(".demo__hint", { opacity: 0, duration: 0.3 });
+  };
+  eclipseBtn.addEventListener("pointerdown", (e) => {
+    const box = eclipseBtn.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, p0: moonP.p, scale: VB / box.width, moved: false };
+  });
+  eclipseBtn.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) * drag.scale;
+    const dy = (e.clientY - drag.y) * drag.scale;
+    if (!drag.moved && Math.hypot(dx, dy) < 7) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      eclipseBtn.setPointerCapture(e.pointerId);
+      gsap.killTweensOf(moonP);
+    }
+    moonP.p = Math.min(1.04, Math.max(-0.08, drag.p0 - (dx * DIR.x + dy * DIR.y) / REST));
+    placeMoon();
+  });
+  const release = () => {
+    const d = drag;
+    drag = null;
+    if (!d?.moved) return;
+    dragged = true;
+    touched();
+    const on = demo.state !== "off";
+    if (!on && moonP.p > 0.55) connect();
+    else if (on && moonP.p < 0.6) disconnect();
+    else gsap.to(moonP, { p: on ? 1 : 0, duration: 0.6, ease: "power3.out", onUpdate: placeMoon });
+  };
+  eclipseBtn.addEventListener("pointerup", release);
+  eclipseBtn.addEventListener("pointercancel", release);
+  // A tap (or Enter / Space) toggles; a drag already did its thing above
+  eclipseBtn.addEventListener("click", () => {
+    if (dragged) {
+      dragged = false;
+      return;
+    }
+    touched();
+    if (demo.state === "off") connect();
+    else disconnect();
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* Intro: an eclipse forms, then the page develops in                   */

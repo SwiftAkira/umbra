@@ -36,6 +36,8 @@ interface ConnectionState {
   reachable: boolean | null;
   exit: ExitInfo | null;
   exitLoading: boolean;
+  /** Where websites see you WITHOUT Umbra, looked up directly while disconnected */
+  here: ExitInfo | null;
   /** In automatic mode: which server Xray is currently using */
   activeTag: string | null;
   sessionServers: SessionServer[];
@@ -58,6 +60,7 @@ const initialLive = {
 };
 
 export const useConnection = create<ConnectionState>()(() => ({
+  here: null,
   caps: null,
   state: "disconnected",
   error: null,
@@ -208,6 +211,18 @@ async function pingTick() {
   }
 }
 
+let hereAt = 0;
+
+/** Where you are without Umbra. Cached for 10 minutes; skipped while the tunnel is up. */
+export async function refreshHere(force = false) {
+  if (!force && get().here && Date.now() - hereAt < 10 * 60_000) return;
+  if (get().state !== "disconnected" && get().state !== "error") return;
+  const info = await fetchExitInfo(true);
+  if (!info || (get().state !== "disconnected" && get().state !== "error")) return;
+  hereAt = Date.now();
+  set({ here: info });
+}
+
 export async function refreshExit() {
   set({ exitLoading: true });
   const info = await fetchExitInfo();
@@ -282,6 +297,7 @@ export async function initEngine() {
       return;
     }
     if (useSettings.getState().autoConnect && useServers.getState().servers.length) void connect();
+    else void refreshHere();
   } catch (e) {
     set({ caps: { platform: "web", mobile: false, modes: ["proxy"] } });
     console.error("engine init failed", e);
@@ -360,6 +376,7 @@ export async function disconnect() {
     console.warn("disconnect failed", e);
   }
   set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null });
+  void refreshHere();
 }
 
 export function toggle() {

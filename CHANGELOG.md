@@ -2,6 +2,21 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## [0.1.4] - 2026-11-07
+
+### Apps
+
+- **A new home screen: the eclipse.** The power button is gone. Unprotected, the sun stands in the open; slide the moon across it (or just tap) and it becomes a total eclipse, because now you're in the *umbra*, the shadow's dark core. The corona around the moon grows and brightens with your live traffic, sparkles with uploads, and sputters red if your server stops answering. Light haptic ticks follow the moon as you slide it
+- **The three things you want to know, at a glance:** whether you're protected, *where websites see you* (your real city when you're not, your server's when you are), and which server and disguise you're on, with its latency
+- **Calmer when you're off:** no more cards full of zeros. Live speeds and time protected appear when you connect; the traffic graph, session and today's totals, and your address sit below as details
+- **First run takes one tap:** "Paste server links" adds your servers straight from the clipboard
+- The Home tab's icon is a tiny eclipse that follows your connection
+
+### Website
+
+- The live demo on the home page is the new eclipse too: slide the moon across, or tap
+- New app screenshots and demo animation
+
 ## [0.1.3] - 2026-11-07
 
 ### Getting through
@@ -77,6 +92,7 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.4]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.4
 [0.1.3]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.1
