@@ -19,7 +19,7 @@
 #
 set -Eeuo pipefail
 
-UMBRA_VERSION="0.1.2"
+UMBRA_VERSION="0.1.3"
 XRAY_VERSION="v26.10.31"
 REPO_RAW="${UMBRA_RAW:-https://raw.githubusercontent.com/SwiftAkira/umbra/main}"
 

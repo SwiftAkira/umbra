@@ -2,7 +2,7 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## [0.1.3] - 2026-11-07
 
 ### Getting through
 
@@ -23,6 +23,10 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 - `umbra doctor` now really detects CGNAT (it looks at the first hops of a trace; before, it could never see it)
 - After `umbra address auto`, it reminds you that other devices need their new links too, and says so clearly if it can't find your public IP
 - The setup guide matches what the installer and the app actually say, and covers cloud firewalls, keeping a laptop awake with the lid closed, and what "Server not answering" means
+
+### Under the hood
+
+- Mac builds no longer fail at random: the Liquid Glass icon is compiled once, with retries, instead of a second time inside the app packager, where Apple's icon tool sometimes crashed
 
 ## [0.1.2] - 2026-11-07
 
@@ -73,6 +77,7 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.3]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.0
