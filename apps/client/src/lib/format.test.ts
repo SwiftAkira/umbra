@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { monotonePath, niceCeil } from "./chart";
-import { formatBytes, formatDuration, gradeLatency, maskIp, splitSpeed } from "./format";
+import { formatBytes, formatDuration, formatMbps, gradeLatency, maskIp, splitSpeed } from "./format";
 
 describe("format", () => {
   it("formats bytes with sensible precision", () => {
@@ -13,6 +13,13 @@ describe("format", () => {
 
   it("formats speeds per second", () => {
     expect(splitSpeed(4.2 * 1024 * 1024)).toEqual({ value: "4.20", unit: "MB/s" });
+    expect(splitSpeed(612 * 1024 * 1024)).toEqual({ value: "612", unit: "MB/s" });
+  });
+
+  it("switches the bit-rate hint to Gbps on fast lines", () => {
+    expect(formatMbps(52.74)).toBe("52.7 Mbps");
+    expect(formatMbps(612.4)).toBe("612 Mbps");
+    expect(formatMbps(4812)).toBe("4.81 Gbps");
   });
 
   it("formats durations like a stopwatch", () => {

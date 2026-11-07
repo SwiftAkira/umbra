@@ -10,6 +10,7 @@ import { Card, EASE_OUT, Flag, Pill } from "../components/ui";
 import {
   formatBytes,
   formatDuration,
+  formatMbps,
   gradeLatency,
   LATENCY_LABEL,
   maskIp,
@@ -171,7 +172,7 @@ function SpeedCard({ kind, delay }: { kind: "down" | "up"; delay: number }) {
         )}
       </div>
       <div className="speed__meta faint">
-        <AnimatedValue value={live ? toMbps(speed) : 0} format={(v) => `${v.toFixed(1)} Mbps`} /> · peak{" "}
+        <AnimatedValue value={live ? toMbps(speed) : 0} format={formatMbps} /> · peak{" "}
         {splitSpeed(peak).value} {splitSpeed(peak).unit}
       </div>
       <Sparkline values={values} color={color} active={live} />
