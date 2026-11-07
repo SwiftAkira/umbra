@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { haptic } from "../lib/haptics";
 
 export type Screen = "home" | "servers" | "usage" | "settings";
 
@@ -15,7 +16,11 @@ export const useUi = create<UiState>()((set) => ({
   screen: "home",
   addOpen: false,
   detailsId: null,
-  go: (screen) => set({ screen }),
+  go: (screen) =>
+    set((s) => {
+      if (s.screen !== screen) haptic("selection");
+      return { screen };
+    }),
   openAdd: (addOpen = true) => set({ addOpen }),
   openDetails: (detailsId) => set({ detailsId }),
 }));

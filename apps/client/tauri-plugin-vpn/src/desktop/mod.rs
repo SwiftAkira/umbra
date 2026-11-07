@@ -477,6 +477,11 @@ impl<R: Runtime> Vpn<R> {
         let lines = self.logs.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default();
         Ok(LogsResult { lines })
     }
+
+    /// Haptics are a phone thing; on desktop this is a no-op.
+    pub async fn haptic(&self, _o: HapticOptions) -> Result<()> {
+        Ok(())
+    }
 }
 
 /* ------------------------------------------------------------------ */

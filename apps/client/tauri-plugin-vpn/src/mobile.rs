@@ -79,4 +79,9 @@ impl<R: Runtime> Vpn<R> {
     pub async fn logs(&self) -> Result<LogsResult> {
         self.call("logs", Empty {}).await
     }
+
+    pub async fn haptic(&self, o: HapticOptions) -> Result<()> {
+        let _: serde_json::Value = self.call("haptic", o).await?;
+        Ok(())
+    }
 }

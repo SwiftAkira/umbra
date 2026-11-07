@@ -1,6 +1,6 @@
 ## Default Permission
 
-Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests.
+Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback on phones.
 
 #### This default permission set includes the following:
 
@@ -13,6 +13,7 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-http-get`
 - `allow-tcp-ping`
 - `allow-logs`
+- `allow-haptic`
 
 ## Permission Table
 
@@ -97,6 +98,32 @@ Enables the disconnect command without any pre-configured scope.
 <td>
 
 Denies the disconnect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-haptic`
+
+</td>
+<td>
+
+Enables the haptic command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-haptic`
+
+</td>
+<td>
+
+Denies the haptic command without any pre-configured scope.
 
 </td>
 </tr>

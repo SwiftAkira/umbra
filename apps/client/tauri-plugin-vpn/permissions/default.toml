@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests."
+description = "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback on phones."
 permissions = [
   "allow-capabilities",
   "allow-connect",
@@ -12,4 +12,5 @@ permissions = [
   "allow-http-get",
   "allow-tcp-ping",
   "allow-logs",
+  "allow-haptic",
 ]

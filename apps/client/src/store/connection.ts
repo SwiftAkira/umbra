@@ -6,6 +6,7 @@ import { activeServers, newId, useServers } from "./servers";
 import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
+import { haptic, setHapticsAvailable } from "../lib/haptics";
 
 export interface SpeedSample {
   t: number;
@@ -224,6 +225,7 @@ export async function initEngine() {
   try {
     const caps = await engine.capabilities();
     set({ caps });
+    setHapticsAvailable(caps.mobile && caps.platform !== "web");
     if (caps.mobile && useSettings.getState().tunnelMode !== "tun") useSettings.getState().set({ tunnelMode: "tun" });
     // The tunnel may already be running (mobile VPN survives the UI being closed)
     const st = await engine.status();
@@ -300,6 +302,7 @@ export async function connect() {
     return;
   }
   set({ state: "connected", since: Date.now() });
+  haptic("success");
   startLoops();
 }
 

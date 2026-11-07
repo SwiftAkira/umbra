@@ -48,3 +48,8 @@ pub(crate) async fn tcp_ping<R: Runtime>(app: AppHandle<R>, options: TcpPingOpti
 pub(crate) async fn logs<R: Runtime>(app: AppHandle<R>) -> Result<LogsResult> {
     app.vpn().logs().await
 }
+
+#[command]
+pub(crate) async fn haptic<R: Runtime>(app: AppHandle<R>, options: HapticOptions) -> Result<()> {
+    app.vpn().haptic(options).await
+}

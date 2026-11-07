@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "http_get",
     "tcp_ping",
     "logs",
+    "haptic",
 ];
 
 fn main() {

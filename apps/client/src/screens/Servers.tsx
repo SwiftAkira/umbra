@@ -24,6 +24,7 @@ import { useServers, type ServerEntry } from "../store/servers";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
 import "./Servers.css";
+import { haptic } from "../lib/haptics";
 
 /* ------------------------------------------------------------------ */
 
@@ -72,6 +73,7 @@ async function testAll(servers: ServerEntry[]) {
 function select(id: string | "auto") {
   const st = useServers.getState();
   if (st.selected === id) return;
+  haptic("selection");
   st.select(id);
   if (useConnection.getState().state === "connected") {
     toast({ kind: "info", title: "Switching server…" });
@@ -139,9 +141,9 @@ export function Servers() {
               type="button"
               className={`auto glass ${selected === "auto" ? "auto--on" : ""}`}
               onClick={() => select("auto")}
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: EASE_OUT }}
+              transition={{ duration: 0.28, ease: EASE_OUT }}
               whileTap={{ scale: 0.985 }}
             >
               <span className="auto__icon">
@@ -162,7 +164,7 @@ export function Servers() {
               className="slist"
               initial="hidden"
               animate="show"
-              variants={{ show: { transition: { staggerChildren: 0.04 } } }}
+              variants={{ show: { transition: { staggerChildren: 0.025 } } }}
             >
               <AnimatePresence initial={false}>
                 {servers.map((s) => {
@@ -218,9 +220,9 @@ function EmptyServers() {
   return (
     <motion.div
       className="empty glass"
-      initial={{ opacity: 0, scale: 0.97 }}
+      initial={{ opacity: 0, scale: 0.985 }}
       animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.5, ease: EASE_OUT }}
+      transition={{ duration: 0.3, ease: EASE_OUT }}
     >
       <div className="empty__art" aria-hidden>
         {[0, 1, 2].map((i) => (
