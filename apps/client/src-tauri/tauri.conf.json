@@ -33,7 +33,7 @@
     "category": "Utility",
     "shortDescription": "Beautiful VPN client for your own Xray server",
     "longDescription": "Umbra connects to your own Xray (VLESS / REALITY / Hysteria2) server with automatic failover, live traffic stats and smart routing for use in China.",
-    "copyright": "Copyright (c) 2026 SwiftAkira – PolyForm Noncommercial 1.0.0",
+    "copyright": "Copyright (c) 2026 SwiftAkira \u2013 PolyForm Noncommercial 1.0.0",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,12 +41,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/xray"],
-    "resources": {
-      "resources/core/": "core/"
-    },
     "windows": {
-      "nsis": { "installMode": "perMachine" }
+      "nsis": {
+        "installMode": "perMachine"
+      }
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
