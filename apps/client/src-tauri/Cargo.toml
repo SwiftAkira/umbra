@@ -1,6 +1,6 @@
 [package]
 name = "umbra"
-version = "0.1.2"
+version = "0.1.3"
 description = "Umbra – a beautiful VLESS / Xray VPN client"
 edition = "2021"
 license-file = "../../../LICENSE.md"
