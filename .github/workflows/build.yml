@@ -177,17 +177,19 @@ jobs:
           pnpm tauri ios init --ci
           node scripts/ios-add-extension.mjs
       - name: Build (no signing)
-        working-directory: apps/client/src-tauri/gen/apple
+        working-directory: apps/client
+        env:
+          # Tauri wants a team id; signing is switched off in the project, so any value works
+          APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
-          project="$(ls -d *.xcodeproj | head -1)"
-          scheme="$(xcodebuild -list -project "$project" | awk '/Schemes:/{f=1;next} f&&NF{print $1; exit}')"
-          echo "Building $project / $scheme"
-          xcodebuild -project "$project" -scheme "$scheme" -configuration release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
-            -archivePath "$RUNNER_TEMP/Umbra.xcarchive" archive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          # The archive step succeeds unsigned; only the final export needs a certificate
+          pnpm tauri ios build --ci --target aarch64 || echo "::notice::Export failed as expected without signing; packaging the archive instead"
+          archive="$(find src-tauri/gen/apple/build -maxdepth 3 -name '*.xcarchive' | head -1)"
+          test -n "$archive" || { echo "::error::No .xcarchive was produced"; exit 1; }
+          app="$(find "$archive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)"
+          test -d "$app/PlugIns/PacketTunnel.appex" || echo "::warning::PacketTunnel.appex is missing from the app"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/out"
-          cp -R "$RUNNER_TEMP/Umbra.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/ipa/Payload/"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/umbra-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:
