@@ -93,7 +93,7 @@ private let reached: Result<Void, Error> = .success(())
 // MARK: - Plugin
 
 class VpnPlugin: Plugin {
-    private var manager: NETunnelProviderManager?
+    private var tunnelManager: NETunnelProviderManager?
     private var lastError: String?
     private let queue = DispatchQueue(label: "umbra.plugin", qos: .userInitiated)
 
@@ -129,7 +129,7 @@ class VpnPlugin: Plugin {
                 invoke.resolve(EmptyResponse())
             } catch {
                 var message = error.localizedDescription
-                if let m = self.manager, let reason = await self.lastDisconnectReason(m.connection) {
+                if let m = self.tunnelManager, let reason = await self.lastDisconnectReason(m.connection) {
                     message = reason
                 }
                 self.lastError = message
@@ -261,18 +261,18 @@ class VpnPlugin: Plugin {
     // MARK: - NETunnelProviderManager
 
     private func loadManager(createIfMissing: Bool) async throws -> NETunnelProviderManager? {
-        if let m = manager { return m }
+        if let m = tunnelManager { return m }
         let all = try await NETunnelProviderManager.loadAllFromPreferences()
         let bundleId = providerBundleId
         if let existing = all.first(where: {
             ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == bundleId
         }) {
-            manager = existing
+            tunnelManager = existing
             return existing
         }
         guard createIfMissing else { return nil }
         let m = NETunnelProviderManager()
-        manager = m
+        tunnelManager = m
         return m
     }
 

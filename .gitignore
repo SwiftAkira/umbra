@@ -46,3 +46,4 @@ Thumbs.db
 *.log
 apps/client/tauri-plugin-vpn/.tauri/
 keystore.properties
+apps/client/tauri-plugin-vpn/android/src/main/jniLibs/

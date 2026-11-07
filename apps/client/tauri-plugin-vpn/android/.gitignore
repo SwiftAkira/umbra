@@ -3,5 +3,6 @@
 libs/*.jar
 libs/*.aar
 libs/jni/
+src/main/jniLibs/
 src/main/assets/xray/*
 !src/main/assets/xray/.gitkeep

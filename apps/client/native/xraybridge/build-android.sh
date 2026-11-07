@@ -30,8 +30,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 unzip -q -o "$OUT/xraybridge.aar" -d "$TMP"
 cp "$TMP/classes.jar" "$OUT/xraybridge.jar"
-rm -rf "$OUT/jni"
-cp -R "$TMP/jni" "$OUT/jni"
+JNI=../../tauri-plugin-vpn/android/src/main/jniLibs
+rm -rf "$JNI"
+cp -R "$TMP/jni" "$JNI"
 
 echo "✔ $OUT/xraybridge.aar"
-echo "✔ $OUT/xraybridge.jar + $OUT/jni/<abi>/libgojni.so"
+echo "✔ $OUT/xraybridge.jar + $JNI/<abi>/libgojni.so"
