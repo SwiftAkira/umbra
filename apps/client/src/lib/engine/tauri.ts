@@ -1,0 +1,64 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ConnectRequest,
+  EngineCapabilities,
+  EngineStatus,
+  HttpResult,
+  VpnEngine,
+  XrayMetrics,
+} from "./types";
+
+/**
+ * Talks to tauri-plugin-vpn. The same commands exist on every platform;
+ * the plugin routes them to the desktop (Rust) or mobile (Kotlin/Swift) implementation.
+ */
+const cmd = <T>(name: string, args?: Record<string, unknown>) => invoke<T>(`plugin:vpn|${name}`, args);
+
+export class TauriEngine implements VpnEngine {
+  capabilities() {
+    return cmd<EngineCapabilities>("capabilities");
+  }
+
+  connect(req: ConnectRequest) {
+    return cmd<void>("connect", { options: req });
+  }
+
+  disconnect() {
+    return cmd<void>("disconnect");
+  }
+
+  status() {
+    return cmd<EngineStatus>("status");
+  }
+
+  async metrics() {
+    const raw = await cmd<string | null>("metrics");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as XrayMetrics;
+    } catch {
+      return null;
+    }
+  }
+
+  async measureDelay(url: string, timeoutMs: number) {
+    const r = await cmd<{ delayMs: number }>("measure_delay", { options: { url, timeoutMs } });
+    return r.delayMs;
+  }
+
+  httpGet(url: string, timeoutMs: number, direct = false) {
+    return cmd<HttpResult>("http_get", { options: { url, timeoutMs, direct } });
+  }
+
+  async tcpPing(host: string, port: number, timeoutMs: number) {
+    const r = await cmd<{ delayMs: number }>("tcp_ping", { options: { host, port, timeoutMs } });
+    return r.delayMs;
+  }
+
+  async logs() {
+    const r = await cmd<{ lines: string[] }>("logs");
+    return r.lines;
+  }
+}
+
+export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

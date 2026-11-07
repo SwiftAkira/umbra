@@ -1,0 +1,379 @@
+.home {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 900px) {
+  .home {
+    grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.25fr);
+    gap: 28px;
+    align-items: start;
+    min-height: calc(100dvh - 64px);
+  }
+  .home__hero {
+    position: sticky;
+    top: 32px;
+    min-height: calc(100dvh - 96px);
+    display: grid;
+    place-items: center;
+  }
+}
+
+/* ---------- hero ---------- */
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 0 6px;
+}
+
+.hero__status {
+  text-align: center;
+  min-height: 70px;
+}
+
+.hero__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 650;
+  font-size: 36px;
+  letter-spacing: -0.035em;
+}
+
+.hero__title--connected {
+  color: var(--accent);
+  text-shadow: 0 0 24px rgb(var(--accent-rgb) / 0.18);
+}
+
+.hero__title--error {
+  color: var(--danger);
+}
+
+.hero__sub {
+  margin-top: 4px;
+  font-size: 14px;
+  min-height: 22px;
+}
+
+.hero__timer {
+  font-size: 17px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.hero__error {
+  color: var(--text-2);
+  display: block;
+  max-width: 320px;
+  margin: 0 auto;
+}
+
+/* ---------- server chip ---------- */
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 250px;
+  max-width: 340px;
+  padding: 10px 12px 10px 10px;
+  border-radius: var(--r-pill);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  text-align: left;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.chip:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.chip--add {
+  justify-content: center;
+  min-width: 0;
+  padding: 12px 22px;
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 600;
+  gap: 8px;
+  box-shadow: 0 10px 34px rgb(var(--accent-rgb) / 0.25);
+}
+
+.chip--add:hover {
+  background: var(--accent-hover);
+}
+
+.chip__auto {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+
+.chip__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.chip__name {
+  font-weight: 600;
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip__meta {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.chip__chev {
+  color: var(--text-3);
+  flex: none;
+}
+
+/* ---------- stats ---------- */
+.home__stats {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.speeds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.speed {
+  padding: 14px 14px 10px;
+  overflow: hidden;
+  transition: opacity 0.5s;
+}
+
+.speed__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.speed__icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.speed__icon--down {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.speed__icon--up {
+  background: rgb(var(--oat-rgb) / 0.12);
+  color: var(--oat-200);
+}
+
+.speed__value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.speed__num {
+  font-size: clamp(30px, 7.5vw, 44px);
+  line-height: 1;
+}
+
+.speed--down .speed__num {
+  color: var(--text);
+}
+
+.speed__unit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.speed__meta {
+  font-size: 11.5px;
+  margin: 6px 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.speed--idle .speed__num {
+  color: var(--text-3);
+}
+
+.traffic {
+  padding-bottom: 8px;
+}
+
+.traffic__legend {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.traffic__legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- tiles ---------- */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 520px) {
+  .tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tiles > :first-child {
+    grid-column: span 2;
+  }
+}
+
+.tile {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tile__label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+}
+
+.tile__value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 30px;
+  line-height: 1.1;
+  position: relative;
+}
+
+.tile__unit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.tile__foot {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+
+.lbars {
+  margin-left: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+  align-self: center;
+}
+
+.lbars__bar {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+.lbars__bar--empty {
+  background: var(--char-500);
+}
+
+.lbars__bar--fail {
+  background: var(--danger);
+}
+
+/* ---------- location ---------- */
+.loc {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.loc__globe {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgb(var(--oat-rgb) / 0.08);
+  color: var(--oat-200);
+  flex: none;
+}
+
+.loc__ping {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.loc__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.loc__place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 15.5px;
+}
+
+.loc__skel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.loc__ip {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

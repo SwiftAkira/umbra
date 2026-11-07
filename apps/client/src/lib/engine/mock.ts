@@ -1,0 +1,156 @@
+import type {
+  ConnectRequest,
+  EngineCapabilities,
+  EngineStatus,
+  HttpResult,
+  VpnEngine,
+  XrayMetrics,
+} from "./types";
+
+/** Example links used by the preview only (documentation IP ranges, fake keys). */
+export const DEMO_LINKS = [
+  "vless://2b7e1516-28ae-4d2a-a6ab-f7158809cf4f@198.51.100.7:443?type=tcp&security=reality&flow=xtls-rprx-vision&sni=www.microsoft.com&fp=chrome&pbk=Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM&sid=6ba85179#%F0%9F%87%AF%F0%9F%87%B5%20Tokyo%20Home",
+  "hysteria2://correct-horse-battery@198.51.100.7:443?sni=www.bing.com&obfs=salamander&obfs-password=staple&insecure=0#%F0%9F%87%AF%F0%9F%87%B5%20Tokyo%20Fast%20Lane",
+];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+/**
+ * Browser-only engine used by `pnpm dev`. It pretends to be Xray so the UI
+ * can be designed and demoed without a server: traffic comes in bursts
+ * (scrolling a feed, then a video), latency jitters, and so on.
+ */
+export class MockEngine implements VpnEngine {
+  private state: EngineStatus = { state: "disconnected" };
+  private up = 0;
+  private down = 0;
+  private direct = 0;
+  private lastTick = 0;
+  private burst = 0;
+  private outboundTags: string[] = ["proxy-0"];
+
+  async capabilities(): Promise<EngineCapabilities> {
+    const ua = navigator.userAgent.toLowerCase();
+    const mobile = /android|iphone|ipad/.test(ua);
+    return {
+      platform: "web",
+      mobile,
+      modes: mobile ? ["tun"] : ["proxy", "tun"],
+      coreVersion: "26.3.27 (preview)",
+      mock: true,
+    };
+  }
+
+  async connect(req: ConnectRequest) {
+    this.state = { state: "connecting" };
+    try {
+      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string }[] };
+      const tags = (cfg.outbounds ?? []).map((o) => o.tag ?? "").filter((t) => t.startsWith("proxy"));
+      if (tags.length) this.outboundTags = tags;
+    } catch {
+      /* not important for the mock */
+    }
+    await sleep(rand(900, 1600));
+    this.up = 0;
+    this.down = 0;
+    this.direct = 0;
+    this.lastTick = performance.now();
+    this.state = { state: "connected", since: Date.now() };
+  }
+
+  async disconnect() {
+    this.state = { state: "disconnecting" };
+    await sleep(350);
+    this.state = { state: "disconnected" };
+  }
+
+  async status() {
+    return this.state;
+  }
+
+  async metrics(): Promise<XrayMetrics | null> {
+    if (this.state.state !== "connected") return null;
+    const now = performance.now();
+    const dt = Math.max(0.05, (now - this.lastTick) / 1000);
+    this.lastTick = now;
+
+    // Bursty traffic model: idle trickle, feed scrolling, occasional video
+    if (this.burst <= 0 && Math.random() < 0.08) this.burst = Math.round(rand(3, 12));
+    const heavy = this.burst > 0;
+    if (heavy) this.burst--;
+    const downRate = heavy ? rand(2.5e6, 11e6) : Math.random() < 0.5 ? rand(40e3, 600e3) : rand(4e3, 40e3);
+    const upRate = downRate * rand(0.04, 0.14) + rand(1e3, 12e3);
+
+    this.down += downRate * dt;
+    this.up += upRate * dt;
+    this.direct += rand(0, 60e3) * dt;
+
+    const primary = this.outboundTags[0] ?? "proxy-0";
+    const outbound: Record<string, { uplink: number; downlink: number }> = {
+      [primary]: { uplink: Math.round(this.up), downlink: Math.round(this.down) },
+      direct: { uplink: Math.round(this.direct * 0.1), downlink: Math.round(this.direct) },
+    };
+    const observatory: XrayMetrics["observatory"] = {};
+    this.outboundTags.forEach((tag, i) => {
+      observatory[tag] = { alive: true, delay: Math.round(rand(70, 140) + i * 40), outbound_tag: tag };
+    });
+    return { stats: { outbound }, observatory };
+  }
+
+  async measureDelay() {
+    await sleep(rand(80, 200));
+    if (this.state.state !== "connected") return -1;
+    return Math.round(rand(68, 165));
+  }
+
+  async httpGet(url: string, _timeoutMs: number, direct = false): Promise<HttpResult> {
+    await sleep(rand(200, 500));
+    if (direct && !url.includes("ipwho")) {
+      // Pretend the subscription URL returned two servers
+      return { status: 200, body: btoa(DEMO_LINKS.join("\n")) };
+    }
+    if (url.includes("ipwho")) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          success: true,
+          ip: "203.0.113.42",
+          country: "Japan",
+          country_code: "JP",
+          city: "Tokyo",
+          region: "Tokyo",
+          connection: { isp: "Example Broadband" },
+        }),
+      };
+    }
+    return { status: 204, body: "" };
+  }
+
+  async tcpPing() {
+    await sleep(rand(60, 220));
+    return Math.random() < 0.06 ? -1 : Math.round(rand(45, 230));
+  }
+
+  async logs() {
+    const t = new Date().toISOString().replace("T", " ").slice(0, 19);
+    return [
+      `${t} [Info] preview engine – no real traffic is being tunnelled`,
+      `${t} [Warning] core: Xray 26.3.27 started`,
+    ];
+  }
+}
+
+/** Browser preview only: fills a month of plausible usage history for the Usage screen. */
+export function demoUsageDays(): Record<string, { up: number; down: number; direct: number; seconds: number }> {
+  const out: Record<string, { up: number; down: number; direct: number; seconds: number }> = {};
+  const now = new Date();
+  for (let i = 1; i < 30; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const down = (weekend ? rand(0.6, 2.4) : rand(0.15, 1.1)) * 1024 ** 3 * (Math.random() < 0.12 ? 0.05 : 1);
+    out[key] = { down, up: down * rand(0.05, 0.12), direct: down * rand(0.1, 0.4), seconds: rand(1800, 5 * 3600) };
+  }
+  return out;
+}

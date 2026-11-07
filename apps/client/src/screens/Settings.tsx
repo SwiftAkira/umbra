@@ -1,0 +1,258 @@
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Ban,
+  ChevronDown,
+  Cpu,
+  EyeOff,
+  Code2,
+  Laptop,
+  Network,
+  Power,
+  RotateCcw,
+  Route,
+  ScrollText,
+  Wifi,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Card, Row, Segmented, Sheet, Toggle } from "../components/ui";
+import { engine } from "../lib/engine";
+import { reconnectIfConnected, useConnection } from "../store/connection";
+import { useSettings, type Accent, type SettingsState } from "../store/settings";
+import { toast } from "../store/toast";
+import "./Settings.css";
+
+const APP_VERSION = "0.1.0";
+
+const ACCENTS: { id: Accent; label: string; color: string }[] = [
+  { id: "clay", label: "Clay", color: "rgb(222 138 106)" },
+  { id: "sage", label: "Sage", color: "rgb(160 190 150)" },
+  { id: "sky", label: "Sky", color: "rgb(150 182 214)" },
+  { id: "sand", label: "Sand", color: "rgb(222 188 128)" },
+];
+
+/** Applies a settings change; if connected, reconnects (debounced) so it takes effect. */
+function useApply() {
+  const set = useSettings((s) => s.set);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  return (patch: Partial<SettingsState>) => {
+    set(patch);
+    if (useConnection.getState().state !== "connected") return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      toast({ kind: "info", title: "Applying changes…" });
+      void reconnectIfConnected();
+    }, 600);
+  };
+}
+
+function NumberField({ value, onCommit, label }: { value: number; onCommit: (v: number) => void; label: string }) {
+  const [v, setV] = useState(String(value));
+  useEffect(() => setV(String(value)), [value]);
+  return (
+    <input
+      className="field field--sm mono"
+      inputMode="numeric"
+      aria-label={label}
+      value={v}
+      onChange={(e) => setV(e.target.value.replace(/\D/g, ""))}
+      onBlur={() => {
+        const n = parseInt(v, 10);
+        if (n >= 1024 && n < 65536) onCommit(n);
+        else setV(String(value));
+      }}
+    />
+  );
+}
+
+export function Settings() {
+  const s = useSettings();
+  const apply = useApply();
+  const caps = useConnection((x) => x.caps);
+  const [advanced, setAdvanced] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const desktop = caps ? !caps.mobile : true;
+
+  return (
+    <div className="page">
+      <header className="page__head">
+        <div>
+          <h1 className="page__title">Settings</h1>
+          <p className="page__sub">Everything works fine with the defaults</p>
+        </div>
+      </header>
+
+      <Card title="Connection">
+        <div className="setting">
+          <div className="setting__top">
+            <span className="row__icon">
+              <Route size={17} />
+            </span>
+            <span className="row__text">
+              <span className="row__title">What goes through the VPN</span>
+              <span className="row__hint">
+                {s.routing === "smart"
+                  ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
+                  : "All traffic goes through your server, including Chinese sites."}
+              </span>
+            </span>
+          </div>
+          <Segmented
+            value={s.routing}
+            onChange={(routing) => apply({ routing })}
+            options={[
+              { value: "smart", label: "Smart" },
+              { value: "global", label: "Everything" },
+            ]}
+          />
+        </div>
+
+        {desktop && (
+          <div className="setting">
+            <div className="setting__top">
+              <span className="row__icon">
+                <Laptop size={17} />
+              </span>
+              <span className="row__text">
+                <span className="row__title">Protection level</span>
+                <span className="row__hint">
+                  {s.tunnelMode === "proxy"
+                    ? "Browsers and most apps are protected. No admin rights needed."
+                    : "Every app on this computer is protected, including games and terminals. Needs administrator rights."}
+                </span>
+              </span>
+            </div>
+            <Segmented
+              value={s.tunnelMode}
+              onChange={(tunnelMode) => apply({ tunnelMode })}
+              options={[
+                { value: "proxy", label: "Apps & browsers" },
+                { value: "tun", label: "Whole device" },
+              ]}
+            />
+          </div>
+        )}
+
+        <Row icon={<Ban size={17} />} title="Block ads & trackers" hint="Fewer ads, less data, faster pages">
+          <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
+        </Row>
+        <Row icon={<Power size={17} />} title="Connect when the app opens">
+          <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
+        </Row>
+        <Row icon={<EyeOff size={17} />} title="Hide my IP address on screen" hint="Handy when sharing screenshots">
+          <Toggle label="Hide IP" checked={s.hideIp} onChange={(hideIp) => s.set({ hideIp })} />
+        </Row>
+      </Card>
+
+      <Card title="Appearance">
+        <div className="swatches" role="radiogroup" aria-label="Accent colour">
+          {ACCENTS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              role="radio"
+              aria-checked={s.accent === a.id}
+              className={`swatch ${s.accent === a.id ? "swatch--on" : ""}`}
+              onClick={() => s.set({ accent: a.id })}
+            >
+              <span className="swatch__chip" style={{ background: a.color }}>
+                {s.accent === a.id && <motion.span layoutId="swatch-ring" className="swatch__ring" />}
+              </span>
+              <span className="swatch__label">{a.label}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="adv">
+        <button type="button" className="adv__toggle" onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced}>
+          <span className="card__title">Advanced</span>
+          <motion.span animate={{ rotate: advanced ? 180 : 0 }}>
+            <ChevronDown size={18} />
+          </motion.span>
+        </button>
+        <AnimatePresence initial={false}>
+          {advanced && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              style={{ overflow: "hidden" }}
+            >
+              {desktop && (
+                <>
+                  <Row icon={<Network size={17} />} title="Local proxy ports" hint="SOCKS / HTTP – for apps that need manual setup">
+                    <NumberField label="SOCKS port" value={s.ports.socks} onCommit={(socks) => apply({ ports: { ...s.ports, socks } })} />
+                    <NumberField label="HTTP port" value={s.ports.http} onCommit={(http) => apply({ ports: { ...s.ports, http } })} />
+                  </Row>
+                  <Row icon={<Wifi size={17} />} title="Share with my local network" hint="Let other devices use this computer's proxy">
+                    <Toggle label="Allow LAN" checked={s.allowLan} onChange={(allowLan) => apply({ allowLan })} />
+                  </Row>
+                </>
+              )}
+              <div className="setting">
+                <span className="row__title">Secure DNS (through the VPN)</span>
+                <input
+                  className="field field--sm mono"
+                  defaultValue={s.remoteDns}
+                  onBlur={(e) => e.target.value.trim() && apply({ remoteDns: e.target.value.trim() })}
+                  spellCheck={false}
+                />
+                <span className="row__title" style={{ marginTop: 6 }}>
+                  Local DNS (for China sites)
+                </span>
+                <input
+                  className="field field--sm mono"
+                  defaultValue={s.domesticDns}
+                  onBlur={(e) => e.target.value.trim() && apply({ domesticDns: e.target.value.trim() })}
+                  spellCheck={false}
+                />
+              </div>
+              <Row icon={<ScrollText size={17} />} title="Connection log" hint="Useful when something doesn't work" onClick={() => setLogsOpen(true)} />
+              <Row
+                icon={<RotateCcw size={17} />}
+                title="Reset settings"
+                onClick={() => {
+                  s.reset();
+                  toast({ kind: "success", title: "Settings reset" });
+                }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Card>
+
+      <Card title="About">
+        <Row icon={<Cpu size={17} />} title="cnvpn" hint={`App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}`} />
+        <Row
+          icon={<Code2 size={17} />}
+          title="Source code"
+          hint="Free for personal use · PolyForm Noncommercial 1.0.0"
+          onClick={() => window.open("https://github.com/SwiftAkira/cnvpn", "_blank")}
+        />
+      </Card>
+
+      <LogsSheet open={logsOpen} onClose={() => setLogsOpen(false)} />
+    </div>
+  );
+}
+
+function LogsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [lines, setLines] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const load = () => engine.logs().then((l) => alive && setLines(l)).catch(() => {});
+    load();
+    const t = setInterval(load, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [open]);
+  return (
+    <Sheet open={open} onClose={onClose} title="Connection log">
+      <pre className="logs mono">{lines.length ? lines.join("\n") : "Nothing logged yet."}</pre>
+    </Sheet>
+  );
+}

@@ -1,0 +1,79 @@
+.spark {
+  width: 100%;
+  transition: opacity 0.6s;
+}
+
+.spark svg,
+.tchart svg {
+  display: block;
+  overflow: visible;
+}
+
+.tchart {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.tchart__grid {
+  stroke: rgb(var(--oat-rgb) / 0.08);
+  stroke-dasharray: 3 5;
+}
+
+.tchart__label {
+  fill: var(--text-3);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+}
+
+.tchart__live {
+  filter: drop-shadow(0 0 6px rgb(var(--accent-rgb) / 0.45));
+}
+
+.tchart__dot {
+  fill: var(--accent);
+  stroke: var(--char-900);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 8px var(--accent-glow));
+}
+
+.tchart__cursor {
+  stroke: var(--oat-400);
+  stroke-opacity: 0.5;
+  stroke-dasharray: 2 3;
+}
+
+.tchart__tip {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  min-width: 140px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
+.tchart__tiprow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.dot--down {
+  background: var(--series-down);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.dot--up {
+  background: var(--series-up);
+}

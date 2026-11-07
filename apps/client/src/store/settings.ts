@@ -1,0 +1,49 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import type { RoutingMode } from "@cnvpn/xray-config";
+import type { TunnelMode } from "../lib/engine";
+
+export interface SettingsState {
+  /** smart = China sites go direct (faster), everything else through the VPN */
+  routing: RoutingMode;
+  /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
+  tunnelMode: TunnelMode;
+  blockAds: boolean;
+  autoConnect: boolean;
+  allowLan: boolean;
+  hideIp: boolean;
+  ports: { socks: number; http: number; metrics: number };
+  remoteDns: string;
+  domesticDns: string;
+  logLevel: "debug" | "info" | "warning" | "error" | "none";
+  accent: Accent;
+  set: (patch: Partial<Omit<SettingsState, "set" | "reset">>) => void;
+  reset: () => void;
+}
+
+export type Accent = "clay" | "sage" | "sky" | "sand";
+
+export const DEFAULT_SETTINGS = {
+  accent: "clay" as Accent,
+  routing: "smart" as RoutingMode,
+  tunnelMode: "proxy" as TunnelMode,
+  blockAds: true,
+  autoConnect: false,
+  allowLan: false,
+  hideIp: true,
+  ports: { socks: 10808, http: 10809, metrics: 10813 },
+  remoteDns: "https://1.1.1.1/dns-query",
+  domesticDns: "223.5.5.5",
+  logLevel: "warning" as const,
+};
+
+export const useSettings = create<SettingsState>()(
+  persist(
+    (set) => ({
+      ...DEFAULT_SETTINGS,
+      set: (patch) => set(patch),
+      reset: () => set({ ...DEFAULT_SETTINGS }),
+    }),
+    { name: "cnvpn.settings", version: 1 },
+  ),
+);

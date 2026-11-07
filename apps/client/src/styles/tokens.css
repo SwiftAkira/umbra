@@ -1,0 +1,120 @@
+/*
+ * cnvpn design tokens
+ *
+ * Warm, quiet and friendly. Type: Bricolage Grotesque (optical sizes) for
+ * everything, JetBrains Mono only for technical strings (IPs, logs).
+ * Two calm colours + one soft accent:
+ *   Char   – warm charcoal, the canvas everything sits on
+ *   Oat    – warm ivory/oat for text, lines and secondary data
+ *   Accent – soft clay by default. Used ONLY for "alive" things: the connected
+ *            state, live download, primary actions. Low-glow on purpose: the
+ *            app should feel friendly without lighting up a screen in public.
+ */
+:root {
+  /* Char (calm #1) */
+  --char-rgb: 24 23 21;
+  --char-1000: #0f0e0d;
+  --char-950: #151412;
+  --char-900: #1a1917;
+  --char-850: #1f1e1b;
+  --char-800: #242320;
+  --char-750: #292825;
+  --char-700: #302f2b;
+  --char-600: #3b3935;
+  --char-500: #4b4943;
+
+  /* Oat (calm #2) */
+  --oat-rgb: 236 231 220;
+  --oat-50: #f5f2ea;
+  --oat-100: #ebe6db;
+  --oat-200: #d7d1c4;
+  --oat-300: #bdb7aa;
+  --oat-400: #a29d91;
+  --oat-500: #87837a;
+  --oat-600: #6b6862;
+
+  /* Accent – set by the [data-accent] presets below (default: clay) */
+  --accent-rgb: 222 138 106;
+  --accent: rgb(var(--accent-rgb));
+  --accent-strong: #cf7656;
+  --accent-hover: #e8a287;
+  --on-accent: #2a1309;
+  --accent-soft: rgb(var(--accent-rgb) / 0.13);
+  --accent-glow: rgb(var(--accent-rgb) / 0.22);
+
+  /* Status */
+  --danger: #e5786d;
+  --danger-soft: rgba(229, 120, 109, 0.14);
+  --warn: #e3b765;
+  --warn-soft: rgba(227, 183, 101, 0.14);
+
+  /* Semantic */
+  --bg: var(--char-950);
+  --surface: rgb(36 35 32 / 0.72);
+  --surface-solid: var(--char-800);
+  --surface-raised: rgb(48 47 43 / 0.72);
+  --surface-hover: rgb(59 57 53 / 0.72);
+  --border: rgb(var(--oat-rgb) / 0.08);
+  --border-strong: rgb(var(--oat-rgb) / 0.16);
+  --text: var(--oat-50);
+  --text-2: var(--oat-300);
+  --text-3: var(--oat-500);
+  --series-down: var(--accent);
+  --series-up: var(--oat-300);
+
+  /* Type */
+  --font-ui: "Bricolage Grotesque Variable", "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-ui);
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+
+  /* Shape */
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 22px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+
+  /* Depth */
+  --shadow-1: 0 1px 0 rgb(255 255 255 / 0.025) inset, 0 8px 24px rgb(0 0 0 / 0.22);
+  --shadow-2: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 18px 48px rgb(0 0 0 / 0.4);
+  --blur: saturate(120%) blur(16px);
+
+  /* Motion – slow, soft, unhurried */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --tabbar-h: 68px;
+  --gutter: 16px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  color-scheme: dark;
+}
+
+/* Accent presets (Settings → Appearance). All muted on purpose. */
+:root[data-accent="clay"] {
+  --accent-rgb: 222 138 106;
+  --accent-strong: #cf7656;
+  --accent-hover: #e8a287;
+  --on-accent: #2a1309;
+}
+:root[data-accent="sage"] {
+  --accent-rgb: 160 190 150;
+  --accent-strong: #87a97c;
+  --accent-hover: #b8cfb0;
+  --on-accent: #142010;
+}
+:root[data-accent="sky"] {
+  --accent-rgb: 150 182 214;
+  --accent-strong: #7d9fc4;
+  --accent-hover: #b2cae3;
+  --on-accent: #0d1a28;
+}
+:root[data-accent="sand"] {
+  --accent-rgb: 222 188 128;
+  --accent-strong: #cca45f;
+  --accent-hover: #e9d0a3;
+  --on-accent: #2a1e08;
+}

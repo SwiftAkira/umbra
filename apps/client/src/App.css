@@ -1,0 +1,48 @@
+.app {
+  position: relative;
+  height: 100%;
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: calc(var(--safe-top) + 10px) var(--gutter) calc(var(--tabbar-h) + var(--safe-bottom) + 28px);
+  scroll-behavior: smooth;
+}
+
+.mobile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 0;
+}
+
+.screen {
+  max-width: 1240px;
+  margin: 0 auto;
+}
+
+@media (min-width: 900px) {
+  .main {
+    padding: 32px 36px 40px;
+  }
+  .mobile-top {
+    display: none;
+  }
+}
+
+@media (min-width: 1400px) {
+  .main {
+    padding: 36px 56px 48px;
+  }
+}

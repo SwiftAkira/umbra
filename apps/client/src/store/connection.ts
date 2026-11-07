@@ -1,0 +1,348 @@
+import { create } from "zustand";
+import { buildClientConfig, proxyTag, TAGS } from "@cnvpn/xray-config";
+import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
+import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
+import { activeServers, newId, useServers } from "./servers";
+import { useSettings } from "./settings";
+import { useUsage } from "./usage";
+import { toast } from "./toast";
+
+export interface SpeedSample {
+  t: number;
+  up: number;
+  down: number;
+}
+
+interface SessionServer {
+  tag: string;
+  serverId: string;
+  name: string;
+}
+
+interface ConnectionState {
+  caps: EngineCapabilities | null;
+  state: EngineState;
+  error: string | null;
+  since: number | null;
+  /** One sample per second, newest last */
+  samples: SpeedSample[];
+  speed: { up: number; down: number };
+  peak: { up: number; down: number };
+  session: { up: number; down: number; direct: number };
+  latency: number | null;
+  latencyHistory: number[];
+  exit: ExitInfo | null;
+  exitLoading: boolean;
+  /** In automatic mode: which server Xray is currently using */
+  activeTag: string | null;
+  sessionServers: SessionServer[];
+}
+
+export const HISTORY_SECONDS = 90;
+const PROBE_URL = "https://www.gstatic.com/generate_204";
+
+const initialLive = {
+  samples: [] as SpeedSample[],
+  speed: { up: 0, down: 0 },
+  peak: { up: 0, down: 0 },
+  session: { up: 0, down: 0, direct: 0 },
+  latency: null,
+  latencyHistory: [] as number[],
+  exit: null,
+  exitLoading: false,
+  activeTag: null,
+};
+
+export const useConnection = create<ConnectionState>()(() => ({
+  caps: null,
+  state: "disconnected",
+  error: null,
+  since: null,
+  sessionServers: [],
+  ...initialLive,
+}));
+
+const set = useConnection.setState;
+const get = useConnection.getState;
+
+/* ------------------------------------------------------------------ */
+/* Loops                                                               */
+/* ------------------------------------------------------------------ */
+
+let statsTimer: ReturnType<typeof setInterval> | null = null;
+let pingTimer: ReturnType<typeof setInterval> | null = null;
+let last: { t: number; up: number; down: number; direct: number } | null = null;
+let tickCount = 0;
+
+function sumProxy(m: XrayMetrics | null) {
+  const out = m?.stats?.outbound ?? {};
+  let up = 0;
+  let down = 0;
+  for (const [tag, c] of Object.entries(out)) {
+    if (tag.startsWith(TAGS.proxyPrefix)) {
+      up += c.uplink ?? 0;
+      down += c.downlink ?? 0;
+    }
+  }
+  const d = out[TAGS.direct];
+  return { up, down, direct: (d?.uplink ?? 0) + (d?.downlink ?? 0) };
+}
+
+function pickActive(m: XrayMetrics | null): string | null {
+  const obs = m?.observatory;
+  if (!obs) return null;
+  let best: { tag: string; delay: number } | null = null;
+  for (const [tag, o] of Object.entries(obs)) {
+    if (!tag.startsWith(TAGS.proxyPrefix) || !o.alive) continue;
+    if (!best || o.delay < best.delay) best = { tag, delay: o.delay };
+  }
+  return best?.tag ?? null;
+}
+
+async function statsTick() {
+  tickCount++;
+  let m: XrayMetrics | null = null;
+  try {
+    m = await engine.metrics();
+  } catch {
+    /* transient – keep going */
+  }
+
+  // Every few seconds make sure the tunnel didn't die underneath us
+  if (tickCount % 3 === 0) {
+    try {
+      const st = await engine.status();
+      if (get().state === "connected" && (st.state === "disconnected" || st.state === "error")) {
+        onUnexpectedDrop(st.error ?? null);
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (get().state !== "connected") return;
+
+  const now = performance.now();
+  const cur = sumProxy(m);
+  if (!last || cur.up < last.up || cur.down < last.down) {
+    last = { t: now, ...cur };
+    return;
+  }
+  const dt = Math.max(0.2, (now - last.t) / 1000);
+  const dUp = cur.up - last.up;
+  const dDown = cur.down - last.down;
+  const dDirect = Math.max(0, cur.direct - last.direct);
+  last = { t: now, ...cur };
+
+  const sample = { t: Date.now(), up: dUp / dt, down: dDown / dt };
+  const s = get();
+  const samples = [...s.samples, sample].slice(-HISTORY_SECONDS);
+  const activeTag = pickActive(m) ?? s.activeTag;
+  set({
+    samples,
+    speed: { up: sample.up, down: sample.down },
+    peak: { up: Math.max(s.peak.up, sample.up), down: Math.max(s.peak.down, sample.down) },
+    session: { up: s.session.up + dUp, down: s.session.down + dDown, direct: s.session.direct + dDirect },
+    activeTag,
+  });
+  useUsage.getState().addTraffic(dUp, dDown, dDirect, dt);
+
+  if (activeTag && activeTag !== s.activeTag && s.activeTag !== null) {
+    // Automatic mode switched servers: refresh the visible location
+    void refreshExit();
+  }
+}
+
+async function pingTick() {
+  try {
+    const ms = await engine.measureDelay(PROBE_URL, 6000);
+    const s = get();
+    if (s.state !== "connected") return;
+    set({
+      latency: ms >= 0 ? ms : null,
+      latencyHistory: [...s.latencyHistory, ms].slice(-30),
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function refreshExit() {
+  set({ exitLoading: true });
+  const info = await fetchExitInfo();
+  if (get().state !== "connected") return set({ exitLoading: false });
+  set({ exit: info, exitLoading: false });
+  // Remember where a server actually is, so the list can show a flag next time
+  const servers = get().sessionServers;
+  const tag = get().activeTag ?? servers[0]?.tag;
+  const owner = servers.length === 1 ? servers[0] : servers.find((x) => x.tag === tag);
+  if (info?.countryCode && owner) useServers.getState().setLocation(owner.serverId, info.countryCode, info.city);
+}
+
+function startLoops() {
+  stopLoops();
+  last = null;
+  tickCount = 0;
+  statsTimer = setInterval(statsTick, 1000);
+  pingTimer = setInterval(pingTick, 15000);
+  setTimeout(pingTick, 1200);
+  setTimeout(refreshExit, 900);
+}
+
+function stopLoops() {
+  if (statsTimer) clearInterval(statsTimer);
+  if (pingTimer) clearInterval(pingTimer);
+  statsTimer = pingTimer = null;
+}
+
+function recordSession() {
+  const s = get();
+  if (!s.since) return;
+  const names = s.sessionServers.map((x) => x.name);
+  useUsage.getState().addSession({
+    id: newId(),
+    serverName: names.length > 1 ? "Automatic" : (names[0] ?? "Server"),
+    start: s.since,
+    end: Date.now(),
+    up: s.session.up,
+    down: s.session.down,
+  });
+}
+
+function onUnexpectedDrop(reason: string | null) {
+  stopLoops();
+  recordSession();
+  set({ state: "error", error: friendlyError(reason ?? "The connection dropped"), since: null });
+  toast({ kind: "error", title: "Connection lost", body: friendlyError(reason ?? "The tunnel stopped unexpectedly.") });
+}
+
+/* ------------------------------------------------------------------ */
+/* Public actions                                                      */
+/* ------------------------------------------------------------------ */
+
+export async function initEngine() {
+  try {
+    const caps = await engine.capabilities();
+    set({ caps });
+    if (caps.mobile && useSettings.getState().tunnelMode !== "tun") useSettings.getState().set({ tunnelMode: "tun" });
+    // The tunnel may already be running (mobile VPN survives the UI being closed)
+    const st = await engine.status();
+    if (st.state === "connected") {
+      const list = activeServers(useServers.getState().servers, useServers.getState().selected);
+      set({
+        state: "connected",
+        since: st.since ?? Date.now(),
+        sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
+      });
+      startLoops();
+      return;
+    }
+    if (useSettings.getState().autoConnect && useServers.getState().servers.length) void connect();
+  } catch (e) {
+    set({ caps: { platform: "web", mobile: false, modes: ["proxy"] } });
+    console.error("engine init failed", e);
+  }
+}
+
+export async function connect() {
+  const s = get();
+  if (s.state === "connecting" || s.state === "connected") return;
+  const { servers, selected } = useServers.getState();
+  const list = activeServers(servers, selected);
+  if (!list.length) {
+    toast({ kind: "info", title: "Add a server first", body: "Paste the link your server gave you." });
+    return;
+  }
+  const st = useSettings.getState();
+  const mobile = s.caps?.mobile ?? false;
+  const mode = mobile ? "tun" : st.tunnelMode;
+  let config: string;
+  try {
+    config = JSON.stringify(
+      buildClientConfig({
+        profiles: list.map((x) => x.profile),
+        target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
+        platform: s.caps?.platform,
+        routing: st.routing,
+        blockAds: st.blockAds,
+        ports: st.ports,
+        allowLan: st.allowLan,
+        remoteDns: st.remoteDns,
+        domesticDns: st.domesticDns,
+        logLevel: st.logLevel,
+      }),
+    );
+  } catch (e) {
+    set({ state: "error", error: friendlyError(e) });
+    return;
+  }
+
+  set({
+    ...initialLive,
+    state: "connecting",
+    error: null,
+    since: null,
+    sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
+  });
+
+  try {
+    await engine.connect({
+      config,
+      mode,
+      socksPort: st.ports.socks,
+      httpPort: st.ports.http,
+      metricsPort: st.ports.metrics,
+      sessionName: list.length > 1 ? "cnvpn · Automatic" : `cnvpn · ${list[0]!.profile.name}`,
+    });
+  } catch (e) {
+    set({ state: "error", error: friendlyError(e) });
+    toast({ kind: "error", title: "Couldn't connect", body: friendlyError(e) });
+    return;
+  }
+  set({ state: "connected", since: Date.now() });
+  startLoops();
+}
+
+export async function disconnect() {
+  const s = get();
+  if (s.state === "disconnected" || s.state === "disconnecting") return;
+  stopLoops();
+  recordSession();
+  set({ state: "disconnecting" });
+  try {
+    await engine.disconnect();
+  } catch (e) {
+    console.warn("disconnect failed", e);
+  }
+  set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null });
+}
+
+export function toggle() {
+  const s = get().state;
+  if (s === "connected" || s === "connecting") return disconnect();
+  return connect();
+}
+
+/** Reconnect with fresh settings (e.g. after the user changes routing) */
+export async function reconnectIfConnected() {
+  if (get().state !== "connected") return;
+  await disconnect();
+  await connect();
+}
+
+/** Turns raw native/core errors into something a normal person understands. */
+export function friendlyError(e: unknown): string {
+  const msg = (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e)) || "";
+  const m = msg.toLowerCase();
+  if (m.includes("permission") && (m.includes("vpn") || m.includes("denied")))
+    return "The VPN permission was declined. Tap connect again and choose Allow.";
+  if (m.includes("admin") || m.includes("elevat") || m.includes("operation not permitted"))
+    return "Full-device mode needs administrator rights. Switch to System proxy in Settings, or run the app as administrator.";
+  if (m.includes("address already in use") || m.includes("port in use") || m.includes("bind"))
+    return "A local port is already in use by another app. Change the ports in Settings → Advanced.";
+  if (m.includes("no such file") || m.includes("core not found") || m.includes("sidecar"))
+    return "The VPN core is missing from this build. Reinstall the app.";
+  if (m.includes("timeout") || m.includes("timed out")) return "The server didn't answer in time. Check that it's online.";
+  if (m.includes("invalid") && m.includes("link")) return "That link doesn't look right. Copy it again from your server.";
+  return msg.length > 180 ? msg.slice(0, 180) + "…" : msg || "Something went wrong.";
+}
