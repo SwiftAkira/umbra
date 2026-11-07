@@ -4,6 +4,7 @@ import * as Flags from "country-flag-icons/react/3x2";
 import { useEffect, useId, type ReactNode } from "react";
 import { useToasts } from "../store/toast";
 import "./ui.css";
+import { haptic } from "../lib/haptics";
 
 export const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
@@ -26,9 +27,9 @@ export function Card({
   return (
     <motion.section
       className={`card glass ${className}`}
-      initial={{ opacity: 0, y: 14 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.55, delay, ease: EASE_OUT }}
+      transition={{ duration: 0.3, delay: Math.min(delay, 0.3) * 0.35, ease: EASE_OUT }}
     >
       {(title || action) && (
         <header className="card__head">
@@ -62,7 +63,10 @@ export function Toggle({
       aria-label={label}
       disabled={disabled}
       className={`toggle ${checked ? "toggle--on" : ""}`}
-      onClick={() => onChange(!checked)}
+      onClick={() => {
+        haptic("light");
+        onChange(!checked);
+      }}
     >
       <motion.span className="toggle__knob" layout transition={SPRING} />
     </button>
@@ -93,7 +97,10 @@ export function Segmented<T extends string>({
           aria-selected={o.value === value}
           disabled={o.disabled}
           className={`seg__opt ${o.value === value ? "seg__opt--on" : ""}`}
-          onClick={() => onChange(o.value)}
+          onClick={() => {
+            if (o.value !== value) haptic("selection");
+            onChange(o.value);
+          }}
         >
           {o.value === value && <motion.span layoutId={`seg-${id}`} className="seg__pill" transition={SPRING} />}
           <span className="seg__label">{o.label}</span>

@@ -2,6 +2,7 @@ import Foundation
 import Network
 import NetworkExtension
 import Tauri
+import UIKit
 import WebKit
 
 // MARK: - Arguments (match the desktop/Android commands 1:1)
@@ -24,6 +25,10 @@ struct HttpGetArgs: Decodable {
     let url: String
     let timeoutMs: Int?
     let direct: Bool?
+}
+
+struct HapticArgs: Decodable {
+    let kind: String
 }
 
 struct TcpPingArgs: Decodable {
@@ -256,6 +261,23 @@ class VpnPlugin: Plugin {
             let res = try? await self.providerRequest(["cmd": "logs"])
             invoke.resolve(LogsResponse(lines: res?["lines"] as? [String] ?? []))
         }
+    }
+
+    /// Taptic Engine feedback. Respects the system "System Haptics" setting.
+    @objc public func haptic(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(HapticArgs.self)
+        DispatchQueue.main.async {
+            switch args.kind {
+            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
+            case "selection": UISelectionFeedbackGenerator().selectionChanged()
+            case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "heavy": UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        }
+        invoke.resolve()
     }
 
     // MARK: - NETunnelProviderManager

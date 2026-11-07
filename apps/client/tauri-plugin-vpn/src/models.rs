@@ -99,3 +99,10 @@ pub fn now_ms() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
+
+/// Haptic feedback on phones: light, medium, heavy, selection, success, warning, error
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HapticOptions {
+    pub kind: String,
+}

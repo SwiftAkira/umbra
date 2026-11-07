@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { EngineState } from "../lib/engine";
 import { DitherCanvas, makeHaloField } from "./Dither";
 import "./ConnectOrb.css";
+import { haptic } from "../lib/haptics";
 
 interface Props {
   state: EngineState;
@@ -159,7 +160,10 @@ export function ConnectOrb({ state, onToggle, size = 260 }: Props) {
       <motion.button
         type="button"
         className="orb__hit"
-        onClick={onToggle}
+        onClick={() => {
+          haptic("medium");
+          onToggle();
+        }}
         aria-label={label}
         aria-pressed={on}
         whileHover={{ scale: 1.025 }}

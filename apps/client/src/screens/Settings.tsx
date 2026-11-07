@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Route,
   ScrollText,
+  Vibrate,
   Wifi,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +21,7 @@ import { reconnectIfConnected, useConnection } from "../store/connection";
 import { useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
 import "./Settings.css";
+import { haptic, hapticsAvailable } from "../lib/haptics";
 
 const APP_VERSION = "0.1.0";
 
@@ -141,6 +143,11 @@ export function Settings() {
         <Row icon={<EyeOff size={17} />} title="Hide my IP address on screen" hint="Handy when sharing screenshots">
           <Toggle label="Hide IP" checked={s.hideIp} onChange={(hideIp) => s.set({ hideIp })} />
         </Row>
+        {hapticsAvailable() && (
+          <Row icon={<Vibrate size={17} />} title="Haptic feedback" hint="A gentle tap when you connect and switch">
+            <Toggle label="Haptic feedback" checked={s.haptics} onChange={(haptics) => s.set({ haptics })} />
+          </Row>
+        )}
       </Card>
 
       <Card title="Appearance">
@@ -152,7 +159,10 @@ export function Settings() {
               role="radio"
               aria-checked={s.accent === a.id}
               className={`swatch ${s.accent === a.id ? "swatch--on" : ""}`}
-              onClick={() => s.set({ accent: a.id })}
+              onClick={() => {
+                if (s.accent !== a.id) haptic("selection");
+                s.set({ accent: a.id });
+              }}
             >
               <span className="swatch__chip" style={{ background: a.color }}>
                 {s.accent === a.id && <motion.span layoutId="swatch-ring" className="swatch__ring" />}

@@ -53,6 +53,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::http_get,
             commands::tcp_ping,
             commands::logs,
+            commands::haptic,
         ])
         .setup(|app, api| {
             #[cfg(mobile)]

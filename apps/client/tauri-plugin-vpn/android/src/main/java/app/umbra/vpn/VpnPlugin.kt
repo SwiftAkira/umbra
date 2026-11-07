@@ -3,8 +3,10 @@ package app.umbra.vpn
 import android.app.Activity
 import android.content.Intent
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -44,6 +46,11 @@ class HttpGetArgs {
     var url: String = ""
     var timeoutMs: Int = 8000
     var direct: Boolean = false
+}
+
+@InvokeArg
+class HapticArgs {
+    var kind: String = "light"
 }
 
 @InvokeArg
@@ -233,6 +240,28 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         val lines = JSArray()
         text.split('\n').filter { it.isNotBlank() }.forEach { lines.put(it) }
         invoke.resolve(JSObject().apply { put("lines", lines) })
+    }
+
+    /**
+     * Haptic feedback through the view, so it follows the phone's own
+     * "touch feedback" setting and needs no vibrate permission.
+     */
+    @Command
+    fun haptic(invoke: Invoke) {
+        val args = invoke.parseArgs(HapticArgs::class.java)
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val effect = when (args.kind) {
+            "success" -> if (modern) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+            "error", "warning" -> if (modern) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+            "selection" -> HapticFeedbackConstants.CLOCK_TICK
+            "medium" -> HapticFeedbackConstants.VIRTUAL_KEY
+            "heavy" -> HapticFeedbackConstants.LONG_PRESS
+            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        }
+        activity.runOnUiThread {
+            activity.window?.decorView?.performHapticFeedback(effect)
+        }
+        invoke.resolve()
     }
 
     /* ------------------------------------------------------------------ */
