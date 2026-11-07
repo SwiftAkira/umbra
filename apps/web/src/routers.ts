@@ -57,7 +57,92 @@ const OTHER: RouterGuide = {
   help: [{ label: "portforward.com has screenshots for most models", url: "https://portforward.com/router.htm" }],
 };
 
-export const ROUTERS: RouterGuide[] = [OTHER];
+// Brand-name routers are often plugged into a box from the internet provider
+const BEHIND_A_BOX =
+  "Is this router plugged into a modem or box from your internet provider? Then that box blocks the way first: put it in <b>bridge mode</b> (ask your provider), or forward TCP and UDP 443 on that box too, to this router's own address.";
+
+const ASUS: RouterGuide = {
+  id: "asus",
+  name: "ASUS",
+  covers: "RT, ROG and ZenWiFi",
+  urls: ["www.asusrouter.com", "192.168.50.1"],
+  login:
+    "Log in with the username and password you made when you first set up the router. On some models the default is printed on a sticker underneath.",
+  forward: [
+    "Go to <b>Advanced Settings → WAN</b> and open the <b>Virtual Server / Port Forwarding</b> tab.",
+    "Switch <b>Enable Port Forwarding</b> to <b>ON</b> (it's off by default), then click <b>Add profile</b>.",
+    "Fill it in like this and click <b>OK</b>. <i>BOTH</i> means TCP and UDP, so one rule is enough.",
+  ],
+  forms: [
+    {
+      title: "Virtual Server / Port Forwarding · Add profile",
+      fields: [
+        ["Service Name", "umbra"],
+        ["Protocol", "BOTH"],
+        ["External Port", "443"],
+        ["Internal Port", "443"],
+        ["Internal IP Address", "{ip}"],
+        ["Source IP", "leave empty"],
+      ],
+    },
+  ],
+  reserve: [
+    "Go to <b>Advanced Settings → LAN</b>, open the <b>DHCP Server</b> tab and set <b>Enable Manual Assignment</b> to <b>Yes</b>.",
+    "In the list below it, pick the server under <b>Client Name (MAC Address)</b>, check the <b>IP Address</b> is {ip}, click <b>+</b>, then <b>Apply</b>.",
+  ],
+  notes: [
+    "Using <b>AiCloud</b>? It also uses port 443 by default. Turn it off, or change <i>AiCloud Web access port</i> under <i>AiCloud 2.0 → Settings</i>.",
+    "Newer ASUS routers hand out <b>192.168.50.x</b> addresses, so your server's IP probably starts with 192.168.50.",
+    BEHIND_A_BOX,
+  ],
+  help: [
+    { label: "ASUS: port forwarding", url: "https://www.asus.com/support/faq/1037906/" },
+    { label: "ASUS: reserve an IP", url: "https://www.asus.com/us/support/faq/1000906/" },
+  ],
+};
+
+const NETGEAR: RouterGuide = {
+  id: "netgear",
+  name: "NETGEAR",
+  covers: "Nighthawk and Orbi",
+  urls: ["www.routerlogin.net", "orbilogin.com"],
+  login:
+    "Username <b>admin</b>, and the password you chose when you first set it up (older models: <i>password</i>). Do this in the browser: the Nighthawk and Orbi apps don't have it.",
+  forward: [
+    "Go to <b>ADVANCED → Advanced Setup → Port Forwarding / Port Triggering</b>.",
+    "Keep <b>Port Forwarding</b> selected and click <b>Add Custom Service</b>.",
+    "Fill it in like this and click <b>Apply</b>. <i>TCP/UDP</i> covers both, so one rule is enough.",
+  ],
+  forms: [
+    {
+      title: "Port Forwarding · Add Custom Service",
+      fields: [
+        ["Service Name", "umbra"],
+        ["Service Type", "TCP/UDP"],
+        ["External Starting Port", "443"],
+        ["External Ending Port", "443"],
+        ["Use the same port range for Internal port", "✓ ticked"],
+        ["Internal IP address", "{ip}"],
+      ],
+    },
+  ],
+  reserve: [
+    "Go to <b>ADVANCED → Setup → LAN Setup</b>, and under <b>Address Reservation</b> click <b>Add</b>.",
+    "Tick the server in the list (or type {ip}, its MAC address and a name), then click <b>Apply</b>.",
+    "Restart the server so it picks up the reserved address: <code>sudo reboot</code>.",
+  ],
+  notes: [
+    "On an <b>Orbi</b> the menus are the same; log in at orbilogin.com.",
+    "If the router is in <b>AP mode</b> (another router does the routing), forward the port on that other router instead.",
+    BEHIND_A_BOX,
+  ],
+  help: [
+    { label: "NETGEAR: port forwarding", url: "https://kb.netgear.com/24290/" },
+    { label: "NETGEAR: reserve an IP", url: "https://kb.netgear.com/25722/" },
+  ],
+};
+
+export const ROUTERS: RouterGuide[] = [ASUS, NETGEAR, OTHER];
 
 const fillIp = (s: string) => s.replaceAll("{ip}", '<span class="fill" data-fill="ip"></span>');
 
