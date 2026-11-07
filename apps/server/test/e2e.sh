@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# End-to-end test: run the real installer in a sandbox, start the server it
+# generated, import its share links with the app's own parser/config builder,
+# and download a file through every protocol (and through automatic mode).
+#
+#   apps/server/test/e2e.sh            (needs: curl, python3, openssl, node + pnpm install)
+set -Eeuo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+work="$(mktemp -d)"
+pids=()
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+trap cleanup EXIT
+# Never let a system proxy get in the way of local test traffic
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy
+
+PORT=28443
+echo "▸ installing into $work"
+UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 \
+UMBRA_TARGET=www.example.com UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_ADDRESS=127.0.0.1 \
+UMBRA_LISTEN=127.0.0.1 UMBRA_PORT=$PORT UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ UMBRA_NAME="E2E Test" \
+  bash "$here/../install.sh" install > "$work/install.log"
+etc="$work/root/usr/local/etc/umbra"; lib="$work/root/usr/local/lib/umbra"
+test -s "$etc/links/me.txt" || { cat "$work/install.log"; echo "no links written"; exit 1; }
+echo "✓ installer finished, $(wc -l < "$etc/links/me.txt") links"
+
+# Test-only: the server refuses private/loopback destinations by default (good!),
+# but our test website lives on 127.0.0.1.
+python3 - "$etc/config.json" <<'PY'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+c["routing"]["rules"] = [r for r in c["routing"]["rules"] if "geoip:private" not in r.get("ip", [])]
+c["outbounds"][0]["settings"]["finalRules"] = [{"action": "allow", "ip": ["127.0.0.1/32"]}]
+json.dump(c, open(p, "w"))
+PY
+
+# A stand-in "cover website" for REALITY and a test file to download
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 1 -nodes -subj "/CN=www.example.com" \
+  -keyout "$work/t.key" -out "$work/t.crt" 2>/dev/null
+cat > "$work/target.py" <<'PY'
+import ssl, http.server, socketserver, sys
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_cert_chain(sys.argv[1], sys.argv[2]); ctx.set_alpn_protocols(["h2", "http/1.1"])
+srv = S(("127.0.0.1", 29443), H); srv.socket = ctx.wrap_socket(srv.socket, server_side=True); srv.serve_forever()
+PY
+python3 -I "$work/target.py" "$work/t.crt" "$work/t.key" & pids+=($!)
+mkdir -p "$work/www" && head -c 3000000 /dev/urandom > "$work/www/blob.bin"
+(cd "$work/www" && exec python3 -m http.server 29090 --bind 127.0.0.1 >/dev/null 2>&1) & pids+=($!)
+XRAY_LOCATION_ASSET="$lib" "$lib/xray" run -c "$etc/config.json" > "$work/server.log" 2>&1 & pids+=($!)
+sleep 2
+
+# Client side: the app's own code turns the links into Xray configs
+cd "$repo/packages/xray-config"
+UMBRA_E2E_LINKS="$etc/links/me.txt" UMBRA_E2E_OUT="$work" npx vitest run test/installer-links.e2e.test.ts >/dev/null
+for f in "$work"/client-*.json; do
+  XRAY_LOCATION_ASSET="$lib" "$lib/xray" run -c "$f" > "$f.log" 2>&1 & pids+=($!)
+done
+sleep 4
+
+fail=0
+while read -r port name; do
+  got="$(curl -s -m 30 --socks5-hostname "127.0.0.1:$port" http://127.0.0.1:29090/blob.bin -o /dev/null -w '%{size_download}' || true)"
+  if [[ "$got" == "3000000" ]]; then echo "✓ $name: 3 MB through the tunnel"; else echo "✗ $name: got ${got:-nothing}"; fail=1; fi
+done < "$work/ports.txt"
+[[ "$fail" == 0 ]] || { echo "--- server log"; tail -20 "$work/server.log"; exit 1; }
+echo "✓ all protocols work end to end"
