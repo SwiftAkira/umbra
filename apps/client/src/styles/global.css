@@ -85,6 +85,19 @@ textarea {
   background: transparent;
 }
 
+/* Phones and narrow windows: no scrollbar at all. It took up width and
+   pushed the layout off-centre; touch scrolling doesn't need it. */
+@media (pointer: coarse), (max-width: 899px) {
+  * {
+    scrollbar-width: none;
+  }
+  ::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
 .num {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums lining-nums;
