@@ -33,6 +33,7 @@ pub fn init<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _api: PluginApi
         inner: Arc::new(Mutex::new(Inner::default())),
         logs: Arc::new(StdMutex::new(VecDeque::new())),
         core_version: OnceCell::new(),
+        probe: StdMutex::new(None),
     };
     vpn.recover_after_crash();
     Ok(vpn)
@@ -57,6 +58,9 @@ pub struct Vpn<R: Runtime> {
     inner: Arc<Mutex<Inner>>,
     logs: Arc<StdMutex<VecDeque<String>>>,
     core_version: OnceCell<Option<String>>,
+    /// The latency probe's client for this connection (keyed by SOCKS port), so probes reuse a
+    /// warm connection through the tunnel instead of timing a fresh dial + handshakes each time.
+    probe: StdMutex<Option<(u16, reqwest::Client)>>,
 }
 
 impl<R: Runtime> Vpn<R> {
@@ -360,6 +364,11 @@ impl<R: Runtime> Vpn<R> {
         }
         let _ = std::fs::remove_file(self.pid_file());
         inner.opts = None;
+        self.reset_probe();
+    }
+
+    fn reset_probe(&self) {
+        *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub async fn disconnect(&self) -> Result<()> {
@@ -434,11 +443,35 @@ impl<R: Runtime> Vpn<R> {
         b.build().map_err(|e| Error::msg(e.to_string()))
     }
 
+    /// One request's round trip through the tunnel, on a kept connection. A fresh client per
+    /// probe also timed the SOCKS dial, the tunnel and TLS handshakes every 15 s.
     pub async fn measure_delay(&self, o: UrlOptions) -> Result<DelayResult> {
-        let Ok(client) = self.client(o.timeout_ms, false) else { return Ok(DelayResult { delay_ms: -1 }) };
-        let start = Instant::now();
-        let ok = client.get(&o.url).send().await.map(|r| r.status().as_u16() < 500).unwrap_or(false);
-        Ok(DelayResult { delay_ms: if ok { start.elapsed().as_millis() as i64 } else { -1 } })
+        const FAILED: DelayResult = DelayResult { delay_ms: -1 };
+        let Some((socks, _)) = self.ports() else { return Ok(FAILED) };
+        let deadline = Instant::now() + Duration::from_millis(o.timeout_ms.clamp(500, 60_000));
+        let (client, cold) = {
+            let mut p = self.probe.lock().unwrap_or_else(|e| e.into_inner());
+            match p.as_ref() {
+                Some((port, c)) if *port == socks => (c.clone(), false),
+                _ => {
+                    let Ok(c) = self.client(60_000, false) else { return Ok(FAILED) };
+                    *p = Some((socks, c.clone()));
+                    (c, true)
+                }
+            }
+        };
+        let Some(mut ms) = probe_once(&client, &o.url, deadline).await else {
+            // The kept connection may be dead (network change, core restart): start fresh next time
+            self.reset_probe();
+            return Ok(FAILED);
+        };
+        if cold {
+            // The first request also paid for the dial and handshakes; time one on the warm connection
+            if let Some(warm) = probe_once(&client, &o.url, deadline).await {
+                ms = warm;
+            }
+        }
+        Ok(DelayResult { delay_ms: ms })
     }
 
     pub async fn http_get(&self, o: UrlOptions) -> Result<HttpResult> {
@@ -487,6 +520,18 @@ impl<R: Runtime> Vpn<R> {
 /* ------------------------------------------------------------------ */
 /* helpers                                                            */
 /* ------------------------------------------------------------------ */
+
+/// Times one GET until its response headers arrive; `None` on failure, a 5xx, or past `deadline`.
+async fn probe_once(client: &reqwest::Client, url: &str, deadline: Instant) -> Option<i64> {
+    let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+    let start = Instant::now();
+    let resp = client.get(url).timeout(left).send().await.ok()?;
+    let ms = start.elapsed().as_millis() as i64;
+    let ok = resp.status().as_u16() < 500;
+    // Drain the (tiny) body so the connection goes back to the pool
+    let _ = resp.bytes().await;
+    ok.then_some(ms)
+}
 
 fn hide_window(_cmd: &mut Command) {
     #[cfg(windows)]

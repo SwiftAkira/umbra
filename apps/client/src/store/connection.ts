@@ -8,6 +8,7 @@ import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
 import { haptic, setHapticsAvailable } from "../lib/haptics";
+import { smoothRate } from "../lib/speed";
 
 export interface SpeedSample {
   t: number;
@@ -28,6 +29,7 @@ interface ConnectionState {
   since: number | null;
   /** One sample per second, newest last */
   samples: SpeedSample[];
+  /** Smoothed over a few seconds for display (see lib/speed); `samples` stay raw */
   speed: { up: number; down: number };
   peak: { up: number; down: number };
   session: { up: number; down: number; direct: number };
@@ -151,7 +153,7 @@ async function statsTick() {
   const activeTag = pickActive(m) ?? s.activeTag;
   set({
     samples,
-    speed: { up: sample.up, down: sample.down },
+    speed: smoothRate(s.speed, sample, dt),
     peak: { up: Math.max(s.peak.up, sample.up), down: Math.max(s.peak.down, sample.down) },
     session: { up: s.session.up + dUp, down: s.session.down + dDown, direct: s.session.direct + dDirect },
     activeTag,

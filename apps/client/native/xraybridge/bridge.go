@@ -68,6 +68,7 @@ func Start(configJSON string, assetDir string, tunFd int, protector SocketProtec
 	if instance != nil {
 		_ = instance.Close()
 		instance = nil
+		resetProbe()
 	}
 
 	// Xray reads these with os.LookupEnv when the config is built / the tun
@@ -115,6 +116,7 @@ func Stop() error {
 	}
 	err := instance.Close()
 	instance = nil
+	resetProbe()
 	appendLog("[Info] umbra: Xray stopped")
 	return err
 }
