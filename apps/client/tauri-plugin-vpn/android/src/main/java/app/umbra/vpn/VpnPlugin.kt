@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -60,6 +61,19 @@ class TcpPingArgs {
     var timeoutMs: Int = 3000
 }
 
+@InvokeArg
+class UpdateDownloadArgs {
+    var url: String = ""
+    var sha256: String = ""
+    var version: String = ""
+    var auto: Boolean = true
+}
+
+@InvokeArg
+class UpdateInstallArgs {
+    var reconnect: Boolean = false
+}
+
 /**
  * Tauri commands for Android. Names and JSON shapes match the iOS plugin and
  * the desktop implementation, so the Rust side can forward 1:1.
@@ -74,6 +88,12 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         private const val CONNECT_TIMEOUT_MS = 25_000L
         private const val DISCONNECT_TIMEOUT_MS = 6_000L
         private const val MAX_BODY = 1 shl 20
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        // Self-updates install while Umbra is in the background, so follow whether it's on screen
+        AppUpdates.watch(activity)
     }
 
     /* ------------------------------------------------------------------ */
@@ -262,6 +282,59 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             activity.window?.decorView?.performHapticFeedback(effect)
         }
         invoke.resolve()
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* self-updates (see AppUpdates)                                       */
+    /* ------------------------------------------------------------------ */
+
+    /** What's staged, download progress, a failed install, and whether we're on Wi-Fi */
+    @Command
+    fun updateStatus(invoke: Invoke) {
+        io.execute {
+            val ctx = activity.applicationContext
+            try {
+                AppUpdates.dropIfInstalled(ctx)
+                invoke.resolve(JSObject().apply {
+                    put("installed", AppUpdates.installedVersion(ctx))
+                    put("staged", AppUpdates.staged(ctx)?.version ?: JSONObject.NULL)
+                    put("progress", AppUpdates.progress ?: JSONObject.NULL)
+                    put("error", AppUpdates.takeError(ctx) ?: JSONObject.NULL)
+                    put("unmetered", AppUpdates.unmetered(ctx))
+                })
+            } catch (e: Throwable) {
+                invoke.reject(e.message ?: "Couldn't read the update state")
+            }
+        }
+    }
+
+    @Command
+    fun updateDownload(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateDownloadArgs::class.java)
+        io.execute {
+            try {
+                AppUpdates.download(activity.applicationContext, args.url, args.sha256, args.version, args.auto)
+                invoke.resolve(JSObject().apply { put("version", args.version) })
+            } catch (e: Throwable) {
+                invoke.reject(e.message ?: "The download failed")
+            }
+        }
+    }
+
+    @Command
+    fun updateInstall(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateInstallArgs::class.java)
+        io.execute {
+            try {
+                if (AppUpdates.install(activity.applicationContext, args.reconnect)) {
+                    invoke.resolve(JSObject())
+                } else {
+                    invoke.reject("No verified update is ready")
+                }
+            } catch (e: Throwable) {
+                invoke.reject(e.message ?: "Couldn't start the update")
+            }
+        }
     }
 
     /* ------------------------------------------------------------------ */

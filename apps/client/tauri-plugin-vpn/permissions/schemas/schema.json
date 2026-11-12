@@ -415,10 +415,46 @@
           "markdownDescription": "Denies the tcp_ping command without any pre-configured scope."
         },
         {
-          "description": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`",
+          "description": "Enables the update_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-download",
+          "markdownDescription": "Enables the update_download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-download",
+          "markdownDescription": "Denies the update_download command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-install",
+          "markdownDescription": "Enables the update_install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-install",
+          "markdownDescription": "Denies the update_install command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-status",
+          "markdownDescription": "Enables the update_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-status",
+          "markdownDescription": "Denies the update_status command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback and self-updates on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`"
+          "markdownDescription": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback and self-updates on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`"
         }
       ]
     }

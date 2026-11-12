@@ -84,4 +84,19 @@ impl<R: Runtime> Vpn<R> {
         let _: serde_json::Value = self.call("haptic", o).await?;
         Ok(())
     }
+
+    /// Android only (`AppUpdates.kt`); iOS has no such command and answers with an error
+    pub async fn update_status(&self) -> Result<UpdateStatus> {
+        self.call("updateStatus", Empty {}).await
+    }
+
+    pub async fn update_download(&self, o: UpdateDownloadOptions) -> Result<()> {
+        let _: serde_json::Value = self.call("updateDownload", o).await?;
+        Ok(())
+    }
+
+    pub async fn update_install(&self, o: UpdateInstallOptions) -> Result<()> {
+        let _: serde_json::Value = self.call("updateInstall", o).await?;
+        Ok(())
+    }
 }

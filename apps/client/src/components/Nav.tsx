@@ -84,6 +84,35 @@ function UpdatePill() {
   );
 }
 
+/**
+ * Phones: the sidebar is a tab bar there, so a downloaded update waits just above it
+ * (Wave asks "Update Wave" the same way). Tapping installs it; Android may ask once.
+ */
+export function UpdateBanner() {
+  const status = useUpdates((s) => s.status);
+  const version = useUpdates((s) => s.version);
+  const android = useUpdates((s) => s.android);
+  if (!android || (status !== "ready" && status !== "installing")) return null;
+  const busy = status === "installing";
+  return (
+    <motion.button
+      type="button"
+      className="nav__update update-banner"
+      onClick={() => void installNow()}
+      disabled={busy}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileTap={{ scale: 0.97 }}
+    >
+      <ArrowUpCircle size={18} />
+      <span>
+        <b>{busy ? "Installing the update…" : "Update ready"}</b>
+        <small>{busy ? "Umbra reopens its connection when it's done" : `Umbra ${version ?? ""} · tap to install`}</small>
+      </span>
+    </motion.button>
+  );
+}
+
 /** Eclipse mark: a crescent of light around the umbra (the shadow's core). */
 export function Logo({ compact = false }: { compact?: boolean }) {
   const on = useConnection((s) => s.state === "connected");

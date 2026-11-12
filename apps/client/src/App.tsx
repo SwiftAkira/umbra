@@ -1,7 +1,7 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Aurora } from "./components/Aurora";
-import { Logo, Nav } from "./components/Nav";
+import { Logo, Nav, UpdateBanner } from "./components/Nav";
 import { Toasts } from "./components/ui";
 import { useDitherReveal } from "./lib/dissolve";
 import { DEMO_LINKS, demoUsageDays } from "./lib/engine/mock";
@@ -64,6 +64,7 @@ export function App() {
           </main>
         </div>
         <AddServerSheet />
+        <UpdateBanner />
         <Toasts />
       </div>
     </MotionConfig>

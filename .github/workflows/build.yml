@@ -428,6 +428,19 @@ jobs:
             --argjson platforms "$platforms" '{version: $v, notes: $notes, pub_date: $date, platforms: $platforms}' > out/latest.json
           jq '.platforms | keys' out/latest.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
+      - name: Update feed for Android (android-update.json)
+        # The Android app updates itself from this file (AppUpdates.kt): it downloads the APK,
+        # checks this SHA-256, and Android checks the APK is signed with the same key.
+        run: |
+          set -euo pipefail
+          apk=out/Umbra-Android.apk
+          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Umbra-Android.apk" \
+            --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {android: {url: $url, sha256: $sha, size: $size}}}' \
+            > out/android-update.json
+          jq '{version, android: .platforms.android | {url, size}}' out/android-update.json
+          (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}

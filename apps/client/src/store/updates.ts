@@ -1,18 +1,23 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
+import { engine } from "../lib/engine";
 import { isTauri } from "../lib/engine/tauri";
 import { rememberToReconnect } from "../lib/relaunch";
-import { disconnect, useConnection } from "./connection";
+import { ANDROID_FEED, isNewerVersion, parseAndroidFeed, type AndroidRelease } from "../lib/updateFeed";
+import { connect, disconnect, useConnection } from "./connection";
 import { useSettings } from "./settings";
 import { toast } from "./toast";
 
 /**
  * Updates the way Wave does them: look for a new version in the background,
  * download it quietly, then either restart into it when you click, or install
- * it when you quit. Desktop only, and only in builds signed for updates.
+ * it when you quit. On desktop through Tauri's signed updater (builds signed for
+ * updates only); on Android through the plugin's own updater (AppUpdates.kt),
+ * which installs while you're not using Umbra and never while connected.
  */
 export type UpdateStatus =
-  | "off" // this build can't update itself (phones, or no update signing key)
+  | "off" // this build can't update itself (iPhone, or no update signing key)
   | "idle"
   | "checking"
   | "available" // found, not downloaded yet (automatic updates are off)
@@ -27,6 +32,8 @@ interface UpdatesState {
   progress: number | null;
   error: string | null;
   checkedAt: number | null;
+  /** Android's updater: installs while you're away instead of on quit */
+  android: boolean;
 }
 
 export const useUpdates = create<UpdatesState>()(() => ({
@@ -35,6 +42,7 @@ export const useUpdates = create<UpdatesState>()(() => ({
   progress: null,
   error: null,
   checkedAt: null,
+  android: false,
 }));
 
 const set = useUpdates.setState;
@@ -56,7 +64,10 @@ export function initUpdates(mobile: boolean) {
     }
     return;
   }
-  if (mobile) return;
+  if (mobile) {
+    if (useConnection.getState().caps?.platform === "android") void initAndroid();
+    return;
+  }
   set({ status: "idle" });
   setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS);
   setInterval(() => void checkForUpdates(), EVERY_MS);
@@ -69,6 +80,7 @@ const unavailable = (e: unknown) => /not found|not allowed|unknown|plugin/i.test
 export async function checkForUpdates(manual = false) {
   const s = get().status;
   if (s === "off" || s === "checking" || s === "downloading" || s === "installing" || s === "ready") return;
+  if (get().android) return checkAndroid(manual);
   set({ status: "checking", error: null });
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
@@ -121,6 +133,7 @@ export async function installNow() {
     toast({ kind: "info", title: "Preview", body: "The app would now restart into the new version." });
     return;
   }
+  if (get().android) return installAndroid();
   if (!pending) return;
   const was = useConnection.getState().state;
   set({ status: "installing" });
@@ -155,4 +168,122 @@ async function installOnQuit() {
     const { exit } = await import("@tauri-apps/plugin-process");
     await exit(0);
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Android: the release's android-update.json, AppUpdates.kt does the rest */
+/* ------------------------------------------------------------------ */
+
+interface AndroidUpdateState {
+  installed: string;
+  staged: string | null;
+  progress: number | null;
+  error: string | null;
+  unmetered: boolean;
+}
+
+const androidState = () => invoke<AndroidUpdateState>("plugin:vpn|update_status");
+
+let release: AndroidRelease | null = null;
+let reconnectAfter = false;
+let installWatch: ReturnType<typeof setInterval> | null = null;
+
+async function initAndroid() {
+  let st: AndroidUpdateState;
+  try {
+    st = await androidState();
+  } catch {
+    return; // a build without self-updates
+  }
+  set(st.staged ? { android: true, status: "ready", version: st.staged, progress: 1 } : { android: true, status: "idle" });
+  setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS);
+  setInterval(() => void checkForUpdates(), EVERY_MS);
+}
+
+async function checkAndroid(manual: boolean) {
+  set({ status: "checking", error: null });
+  try {
+    // Through the tunnel while connected, so it also works where GitHub is blocked
+    const r = await engine.httpGet(ANDROID_FEED, 15_000);
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    const found = parseAndroidFeed(r.body);
+    set({ checkedAt: Date.now() });
+    if (!found || !isNewerVersion(found.version, __APP_VERSION__)) {
+      set({ status: "idle" });
+      if (manual) toast({ kind: "success", title: "Umbra is up to date" });
+      return;
+    }
+    release = found;
+    set({ status: "available", version: found.version });
+    // Like Wave: by itself only on Wi-Fi; when you ask, on any connection
+    if (manual || (useSettings.getState().autoUpdate && (await androidState()).unmetered)) await downloadAndroid();
+  } catch (e) {
+    set({ status: "idle", error: String(e) });
+    if (manual) toast({ kind: "error", title: "Couldn't check for updates", body: "Check your connection and try again." });
+  }
+}
+
+async function downloadAndroid() {
+  const r = release;
+  if (!r) return;
+  set({ status: "downloading", progress: 0 });
+  const poll = setInterval(() => {
+    androidState()
+      .then((st) => st.progress != null && set({ progress: st.progress }))
+      .catch(() => {});
+  }, 1000);
+  try {
+    await invoke("plugin:vpn|update_download", {
+      options: { url: r.url, sha256: r.sha256, version: r.version, auto: useSettings.getState().autoUpdate },
+    });
+    set({ status: "ready", progress: 1 });
+    toast({
+      kind: "success",
+      title: `Umbra ${r.version} is ready`,
+      body: "It installs a few minutes after you leave Umbra while you're disconnected, or tap Update ready.",
+    });
+  } catch (e) {
+    set({ status: "available", error: String(e), progress: null });
+  } finally {
+    clearInterval(poll);
+  }
+}
+
+/** Install now: disconnects first (installing ends the app); the VPN comes back by itself after */
+async function installAndroid() {
+  if (get().status === "available") await downloadAndroid();
+  if (get().status !== "ready") return;
+  const was = useConnection.getState().state;
+  reconnectAfter = was === "connected" || was === "connecting";
+  set({ status: "installing" });
+  try {
+    if (reconnectAfter) await disconnect();
+    await invoke("plugin:vpn|update_install", { options: { reconnect: reconnectAfter } });
+    // Android asks "Update Umbra?" (the first time), then the new version replaces this one.
+    // If we're still here, it was cancelled or failed; the plugin says so.
+    let seconds = 0;
+    if (installWatch) clearInterval(installWatch);
+    installWatch = setInterval(() => {
+      seconds++;
+      androidState()
+        .then((st) => {
+          if (st.error) installFailed(st.error);
+          else if (seconds > 600) installFailed(null);
+        })
+        .catch(() => {});
+    }, 1000);
+  } catch (e) {
+    installFailed(String(e));
+  }
+}
+
+function installFailed(error: string | null) {
+  if (installWatch) clearInterval(installWatch);
+  installWatch = null;
+  set({ status: "ready", error });
+  toast({ kind: "error", title: "Umbra wasn't updated", body: "Tap Update ready to try again." });
+  if (reconnectAfter) {
+    reconnectAfter = false;
+    void connect();
+  }
 }
