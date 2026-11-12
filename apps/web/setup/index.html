@@ -583,16 +583,18 @@ sudo systemctl restart systemd-logind</code></pre>
               <h3>Extra protection: port hopping</h3>
               <p>
                 In blocking waves the firewall sometimes blocks a single port. Port hopping makes Turbo jump to a new port
-                every 10 to 30 seconds, across a range of 1,000, so blocking one port doesn't stop it.
+                every 10 to 30 seconds, across a range of 256 ports, so blocking one port doesn't stop it.
               </p>
               <ol class="sub">
                 <li data-only="pc pi">
                   On your router, add one more rule like the one in step 4, but for a <b>range</b>: protocol
-                  <b>UDP</b>, external ports <b>20000 to 20999</b>, internal ports <b>20000 to 20999</b> (the same), to
+                  <b>UDP</b>, external ports <b>20000 to 20255</b>, internal ports <b>20000 to 20255</b> (the same), to
                   <span class="fill" data-fill="ip">192.168.1.50</span>. Routers ask for a range as two boxes (start and
-                  end) or as <code>20000-20999</code> (ASUS: <code>20000:20999</code>).
+                  end) or as <code>20000-20255</code> (ASUS: <code>20000:20255</code>). On a FRITZ!Box, enter
+                  <i>Port to device</i> <b>20000</b> through <b>20255</b> and <i>Port requested externally</i>
+                  <b>20000</b>; it refuses ranges wider than 256 ports.
                 </li>
-                <li data-only="vps">In your provider's firewall, also allow <b>UDP 20000–20999</b>.</li>
+                <li data-only="vps">In your provider's firewall, also allow <b>UDP 20000–20255</b>.</li>
                 <li>
                   On the server:
                   <div class="code code--sm"><pre><code>sudo umbra hop on</code></pre><button class="code__copy" type="button">Copy</button></div>

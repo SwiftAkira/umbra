@@ -4,10 +4,16 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ## Unreleased
 
+### Getting through
+
+- **Port hopping fits on a FRITZ!Box:** `sudo umbra hop on` now uses UDP **20000–20255** (256 ports). A FRITZ!Box refuses to forward a range wider than 256 ports, so the old 20000–20999 couldn't be set up on one. Servers that already have hopping on keep their range; to switch, forward UDP 20000–20255 and run `sudo umbra hop on 20000-20255`, then re-add the links
+
 ### Apps
 
 - **Umbra keeps itself up to date** on macOS, Windows and Linux, like Wave: it checks for new versions in the background, downloads them quietly, then shows **Update ready** in the sidebar. Click it to restart into the new version (if you were connected, Umbra reconnects by itself), or let it install when you quit. Switch it off under *Settings → About*. Updates are signed, and the app only accepts ones signed with the project's key ([how it works](docs/updates.md))
 - Settings shows the app's real version (it said 0.1.0 in every release)
+- **Latency shows the real round trip.** The check every 15 seconds now reuses one connection through your server instead of setting up a new one each time, which also timed the connection setup and, on a phone, waking the mobile radio. On 5G it read about 600 ms where the real round trip was about 40 ms
+- **Steadier speeds:** download and upload are now averaged over a few seconds, so streaming video (which downloads in bursts) no longer flips between tens of MB/s and a few KB/s. The live traffic graph still shows every second
 
 ## [0.1.4] - 2026-11-07
 

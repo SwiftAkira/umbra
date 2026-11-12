@@ -40,8 +40,9 @@ NO_SYSTEM="${UMBRA_NO_SYSTEM:-0}"        # 1 = don't touch apt/systemd/firewall 
 XHTTP_SOCKET="${UMBRA_XHTTP_SOCKET:-@umbra-xhttp}"
 # Port hopping: Turbo also answers on this UDP range (redirected to $PORT), so blocking one
 # port doesn't stop it. Off until `umbra hop on`, because the router has to forward the range too.
+# The default is 256 ports: the most a FRITZ!Box forwards in one rule (most other routers take more).
 HOP_PORTS="${UMBRA_HOP_PORTS:-}"
-HOP_DEFAULT="20000-20999"
+HOP_DEFAULT="20000-20255"
 HOP_UNIT="$PREFIX/etc/systemd/system/umbra-hop.service"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
@@ -247,7 +248,7 @@ EOF
 # port hopping                                                       #
 # ------------------------------------------------------------------ #
 
-# A range like 20000-20999: unprivileged ports, not overlapping the main port
+# A range like 20000-20255: unprivileged ports, not overlapping the main port
 valid_hop_range() {
   [[ "$1" =~ ^([0-9]{4,5})-([0-9]{4,5})$ ]] || return 1
   local a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}"

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -150,6 +151,62 @@ func TestProtectorIsCalled(t *testing.T) {
 	}
 	if p.n != before {
 		t.Fatal("old protector still active after restart with nil")
+	}
+}
+
+// The latency probe should time a request on a kept connection, not a fresh
+// dial + handshakes every 15 s, and recover when that connection dies.
+func TestMeasureDelayReusesConnection(t *testing.T) {
+	var mu sync.Mutex
+	opened := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(204)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			mu.Lock()
+			opened++
+			mu.Unlock()
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	conns := func() int { mu.Lock(); defer mu.Unlock(); return opened }
+
+	if err := Start(testConfig(freePort(t)), t.TempDir(), -1, nil); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer Stop()
+
+	for i := 0; i < 3; i++ {
+		if d := MeasureDelay(srv.URL, 5000); d < 0 {
+			t.Fatalf("probe %d failed: %d", i, d)
+		}
+	}
+	if n := conns(); n != 1 {
+		t.Fatalf("expected 3 probes over 1 kept connection, server saw %d connections", n)
+	}
+
+	// The server drops it (like a network change): the next probes still work
+	srv.CloseClientConnections()
+	ok := false
+	for i := 0; i < 2 && !ok; i++ {
+		ok = MeasureDelay(srv.URL, 5000) >= 0
+	}
+	if !ok {
+		t.Fatal("probe did not recover after the kept connection was closed")
+	}
+
+	// A restart gets a fresh connection on the new instance
+	if err := Start(testConfig(freePort(t)), t.TempDir(), -1, nil); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	before := conns()
+	if d := MeasureDelay(srv.URL, 5000); d < 0 {
+		t.Fatalf("probe after restart failed: %d", d)
+	}
+	if conns() != before+1 {
+		t.Fatalf("expected one new connection after restart, got %d", conns()-before)
 	}
 }
 

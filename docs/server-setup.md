@@ -474,13 +474,15 @@ can't work then. `sudo umbra doctor` looks for it and tells you. To check by han
 ### Extra, before you travel: port hopping
 
 In blocking waves the firewall sometimes blocks a single port. **Port hopping** makes Turbo jump
-to a different port every 10 to 30 seconds, across a range of 1,000, so blocking one port doesn't
-stop it. It's optional, and takes one more router rule:
+to a different port every 10 to 30 seconds, across a range of 256 ports, so blocking one port
+doesn't stop it. It's optional, and takes one more router rule:
 
 1. On your router, add one more rule like the ones above, but for a **range**: protocol **UDP**,
-   external ports **20000 to 20999**, internal ports **20000 to 20999** (the same), to your
-   server's IP. Routers ask for a range as two boxes (start and end) or as `20000-20999`
-   (ASUS: `20000:20999`). On a cloud server, allow UDP 20000–20999 in the provider's firewall.
+   external ports **20000 to 20255**, internal ports **20000 to 20255** (the same), to your
+   server's IP. Routers ask for a range as two boxes (start and end) or as `20000-20255`
+   (ASUS: `20000:20255`). On a FRITZ!Box, enter *Port to device* **20000** through **20255** and
+   *Port requested externally* **20000**; it refuses ranges wider than 256 ports. On a cloud
+   server, allow UDP 20000–20255 in the provider's firewall.
 2. On the server:
 
    ```bash
