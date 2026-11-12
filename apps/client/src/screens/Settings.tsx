@@ -252,7 +252,7 @@ export function Settings() {
   );
 }
 
-/** Desktop: where updates stand, and whether they happen by themselves */
+/** Desktop and Android: where updates stand, and whether they happen by themselves */
 function UpdateRows() {
   const u = useUpdates();
   const auto = useSettings((s) => s.autoUpdate);
@@ -267,7 +267,9 @@ function UpdateRows() {
         : u.status === "downloading"
           ? `Downloading Umbra ${u.version} · ${pct}%`
           : u.status === "ready"
-            ? `Umbra ${u.version} is ready. It installs when you quit.`
+            ? u.android
+              ? `Umbra ${u.version} is ready. It installs a few minutes after you leave Umbra while you're disconnected.`
+              : `Umbra ${u.version} is ready. It installs when you quit.`
             : u.status === "installing"
               ? "Installing…"
               : u.checkedAt
@@ -276,7 +278,7 @@ function UpdateRows() {
   const action =
     u.status === "ready" ? (
       <button type="button" className="btn btn--primary btn--sm" onClick={() => void installNow()}>
-        Restart
+        {u.android ? "Install" : "Restart"}
       </button>
     ) : u.status === "available" ? (
       <button type="button" className="btn btn--primary btn--sm" onClick={() => void installNow()}>
@@ -292,7 +294,15 @@ function UpdateRows() {
       <Row icon={<RefreshCw size={17} />} title="Updates" hint={hint}>
         {action}
       </Row>
-      <Row icon={<Download size={17} />} title="Update automatically" hint="Downloads new versions in the background and installs them when you quit">
+      <Row
+        icon={<Download size={17} />}
+        title="Update automatically"
+        hint={
+          u.android
+            ? "Downloads new versions on Wi-Fi and installs them while you're away from Umbra, never while connected"
+            : "Downloads new versions in the background and installs them when you quit"
+        }
+      >
         <Toggle label="Update automatically" checked={auto} onChange={(autoUpdate) => set({ autoUpdate })} />
       </Row>
     </>

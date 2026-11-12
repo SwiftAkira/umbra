@@ -515,6 +515,19 @@ impl<R: Runtime> Vpn<R> {
     pub async fn haptic(&self, _o: HapticOptions) -> Result<()> {
         Ok(())
     }
+
+    /// Android's self-updates; desktop updates through Tauri's updater plugin instead.
+    pub async fn update_status(&self) -> Result<UpdateStatus> {
+        Err(Error::msg("Updates on desktop use the updater plugin"))
+    }
+
+    pub async fn update_download(&self, _o: UpdateDownloadOptions) -> Result<()> {
+        Err(Error::msg("Updates on desktop use the updater plugin"))
+    }
+
+    pub async fn update_install(&self, _o: UpdateInstallOptions) -> Result<()> {
+        Err(Error::msg("Updates on desktop use the updater plugin"))
+    }
 }
 
 /* ------------------------------------------------------------------ */

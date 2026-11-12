@@ -1,6 +1,6 @@
 ## Default Permission
 
-Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback on phones.
+Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback and self-updates on phones.
 
 #### This default permission set includes the following:
 
@@ -14,6 +14,9 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-tcp-ping`
 - `allow-logs`
 - `allow-haptic`
+- `allow-update-status`
+- `allow-update-download`
+- `allow-update-install`
 
 ## Permission Table
 
@@ -280,6 +283,84 @@ Enables the tcp_ping command without any pre-configured scope.
 <td>
 
 Denies the tcp_ping command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-update-download`
+
+</td>
+<td>
+
+Enables the update_download command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-update-download`
+
+</td>
+<td>
+
+Denies the update_download command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-update-install`
+
+</td>
+<td>
+
+Enables the update_install command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-update-install`
+
+</td>
+<td>
+
+Denies the update_install command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-update-status`
+
+</td>
+<td>
+
+Enables the update_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-update-status`
+
+</td>
+<td>
+
+Denies the update_status command without any pre-configured scope.
 
 </td>
 </tr>

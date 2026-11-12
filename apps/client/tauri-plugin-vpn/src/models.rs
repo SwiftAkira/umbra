@@ -106,3 +106,34 @@ pub fn now_ms() -> u64 {
 pub struct HapticOptions {
     pub kind: String,
 }
+
+/// Android self-updates: what's staged, how far a download is, a failed install, Wi-Fi or not
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    pub installed: String,
+    pub staged: Option<String>,
+    pub progress: Option<f64>,
+    pub error: Option<String>,
+    pub unmetered: bool,
+}
+
+/// Download a release's APK; it's kept only if its SHA-256 matches
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadOptions {
+    pub url: String,
+    pub sha256: String,
+    pub version: String,
+    /// Install by itself later (in the background while disconnected)
+    #[serde(default)]
+    pub auto: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInstallOptions {
+    /// The VPN was on: start it again once the new version is in
+    #[serde(default)]
+    pub reconnect: bool,
+}

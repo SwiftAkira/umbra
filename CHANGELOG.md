@@ -2,7 +2,9 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## [0.1.5] - 2026-11-12
+
+**This is the last version you install by hand.** From here on, Umbra updates itself on your computer and on Android.
 
 ### Getting through
 
@@ -11,6 +13,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 ### Apps
 
 - **Umbra keeps itself up to date** on macOS, Windows and Linux, like Wave: it checks for new versions in the background, downloads them quietly, then shows **Update ready** in the sidebar. Click it to restart into the new version (if you were connected, Umbra reconnects by itself), or let it install when you quit. Switch it off under *Settings → About*. Updates are signed, and the app only accepts ones signed with the project's key ([how it works](docs/updates.md))
+- **The Android app updates itself too,** like Wave's: it downloads new versions on Wi-Fi, checks them against the release's checksum, and installs them a few minutes after you leave Umbra. Installing restarts the app, so it **never happens while you're connected**; tap **Update ready** above the tabs to install right away (Umbra disconnects for it, and the VPN comes back by itself afterwards). Android asks once to allow Umbra to install apps
 - Settings shows the app's real version (it said 0.1.0 in every release)
 - **Latency shows the real round trip.** The check every 15 seconds now reuses one connection through your server instead of setting up a new one each time, which also timed the connection setup and, on a phone, waking the mobile radio. On 5G it read about 600 ms where the real round trip was about 40 ms
 - **Steadier speeds:** download and upload are now averaged over a few seconds, so streaming video (which downloads in bursts) no longer flips between tens of MB/s and a few KB/s. The live traffic graph still shows every second
@@ -105,6 +108,7 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.5]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.5
 [0.1.4]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.4
 [0.1.3]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.2

@@ -1,6 +1,7 @@
 # Updates
 
-On macOS, Windows and Linux, Umbra keeps itself up to date, the way Wave does:
+On macOS, Windows, Linux and Android, Umbra keeps itself up to date, the way Wave does. On a
+computer:
 
 1. A little while after it starts, and every six hours, it checks for a new release.
 2. If there is one, it downloads it quietly in the background.
@@ -15,9 +16,24 @@ when to download them.
 Every update is signed, and the app refuses anything that isn't signed with the project's own key,
 so a tampered download can't be installed even if someone swaps the file.
 
-**Phones:** Android and iPhone apps don't update themselves this way. On Android, download the new
-`Umbra-Android.apk` and install it over the old one (your servers and settings stay). The iPhone
-build is signed by you, so you re-sign the new version.
+**Android** (from 0.1.5) updates itself too, like Wave's phone app:
+
+1. It checks for a new release a little while after it starts and every six hours, and downloads
+   it by itself on Wi-Fi (on mobile data only when you tap *Check now*).
+2. The download is kept only if its SHA-256 matches the release's `android-update.json`, and
+   Android itself refuses an APK that isn't signed with the same key as the installed app.
+3. Installing a new version ends the app, so it **never installs while you're connected**. It
+   installs a few minutes after you leave Umbra while you're disconnected (quietly, on Android 12
+   and later), or when you tap **Update ready** above the tabs (or *Install* under *Settings →
+   About*). If you were connected, Umbra disconnects for the update and the VPN comes back by
+   itself once the new version is in.
+4. The first time, Android asks you to allow Umbra to install apps, and to confirm the update.
+   After that, updates that install while you're away don't ask again.
+
+Downloads and checks go through the tunnel while you're connected, so they work where GitHub is
+blocked. Versions before 0.1.5 can't update themselves: install 0.1.5 by hand once.
+
+**iPhone:** the build is signed by you, so you re-sign the new version.
 
 **Linux:** updates work for the AppImage. If you installed the `.deb`, install the new `.deb` instead.
 

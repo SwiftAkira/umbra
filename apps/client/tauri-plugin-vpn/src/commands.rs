@@ -53,3 +53,19 @@ pub(crate) async fn logs<R: Runtime>(app: AppHandle<R>) -> Result<LogsResult> {
 pub(crate) async fn haptic<R: Runtime>(app: AppHandle<R>, options: HapticOptions) -> Result<()> {
     app.vpn().haptic(options).await
 }
+
+/// Android self-updates (desktop uses Tauri's updater plugin instead)
+#[command]
+pub(crate) async fn update_status<R: Runtime>(app: AppHandle<R>) -> Result<UpdateStatus> {
+    app.vpn().update_status().await
+}
+
+#[command]
+pub(crate) async fn update_download<R: Runtime>(app: AppHandle<R>, options: UpdateDownloadOptions) -> Result<()> {
+    app.vpn().update_download(options).await
+}
+
+#[command]
+pub(crate) async fn update_install<R: Runtime>(app: AppHandle<R>, options: UpdateInstallOptions) -> Result<()> {
+    app.vpn().update_install(options).await
+}

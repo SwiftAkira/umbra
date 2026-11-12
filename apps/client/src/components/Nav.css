@@ -246,6 +246,27 @@
   font-size: 12.5px;
   cursor: default;
 }
+/* Phones: a ready update floats just above the tab bar */
+.update-banner {
+  position: fixed;
+  z-index: 30;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 12px);
+  width: auto;
+  background: var(--surface-raised);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.update-banner:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+@media (min-width: 900px) {
+  .update-banner {
+    display: none;
+  }
+}
 .nav__update-bar {
   height: 3px;
   overflow: hidden;

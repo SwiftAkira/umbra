@@ -7,8 +7,18 @@
     <!-- Android 14+: VPN apps run their service with the systemExempted type -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Self-updates (AppUpdates.kt): hand a verified new version to Android's installer -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application>
+        <!-- Self-updates: the install alarm, the installer's answer, and "Umbra was updated" -->
+        <receiver
+            android:name="app.umbra.vpn.UpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name="app.umbra.vpn.UmbraVpnService"
             android:exported="false"
