@@ -9,19 +9,24 @@
  *   5. a lost number: the receipt's invoice number and email get a new one
  *   6. a network that blocks Umbra Cloud: a sign-up server gets a new customer in, then their own
  *      servers take over
+ *   7. Umbra Cloud goes dark for a customer: a new server still reaches the app, through the signed
+ *      backup list on a mirror
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const APP = "http://127.0.0.1:18420";
 const API = `${APP}/demo/api`;
+const ADMIN = randomBytes(24).toString("hex");
 
 const demo = spawn("pnpm", ["demo", "--port", "18787", "--app-port", "18420"], {
   cwd: repo,
+  env: { ...process.env, UMBRA_DEMO_ADMIN_TOKEN: ADMIN },
   detached: true,
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -70,6 +75,11 @@ async function newPage(options = {}) {
 
 function noErrors(page, where) {
   expect(page.errors.length === 0, `${where}: errors in the page:\n${page.errors.join("\n")}`);
+}
+
+async function until(what, check, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) if (await check()) return;
+  throw new Error(`timed out: ${what}`);
 }
 
 const cloudServers = (page) =>
@@ -229,6 +239,52 @@ try {
   noErrors(china.page, "blocked network");
   await china.ctx.close();
   ok("Umbra Cloud unreachable → a sign-up server → sign up and pay → own servers take over");
+
+  /* 7 ------------------------------------------------------------------ */
+  step("Umbra Cloud goes dark: the backup list still brings new servers");
+  const dark = await newPage();
+  await dark.page.goto(APP);
+  await dark.page.getByRole("button", { name: "Get Umbra Cloud" }).click();
+  await dark.page.getByRole("button", { name: /Create an account/ }).click();
+  await dark.page.getByLabel("I've saved my account number").check();
+  await dark.page.getByRole("button", { name: "Continue", exact: true }).click();
+  const darkCheckout = dark.ctx.waitForEvent("page");
+  await dark.page.getByRole("button", { name: "Continue to payment" }).click();
+  const darkPay = await darkCheckout;
+  await darkPay.getByRole("button", { name: "Pay (test)" }).click();
+  await darkPay.getByText("Paid ✓").waitFor();
+  await darkPay.close();
+  await dark.page.locator(".cloud__done").waitFor({ timeout: 20_000 });
+  expect((await cloudServers(dark.page)) === 12, "no cloud servers after paying");
+  // While the app can't reach Umbra Cloud, a server joins its group (a rotation, say)
+  const added = await fetch(`${API}/internal/servers/osaka-1`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      group_id: "demo",
+      name: "🇯🇵 Osaka",
+      host: "198.51.100.77",
+      port: 443,
+      reality_sni: "www.microsoft.com",
+      reality_pbk: "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+      reality_sid: "0a1b2c3d",
+      xhttp_path: "/e2e",
+      hy2_obfs: randomBytes(16).toString("hex"),
+      hy2_pin: randomBytes(32).toString("hex"),
+      hop_ports: "20000-20255",
+    }),
+  });
+  expect(added.ok, `adding a server failed (${added.status})`);
+  await dark.page.goto(`${APP}/?blocked`);
+  await until("the backup list's servers", async () => (await cloudServers(dark.page)) === 16);
+  const links = await dark.page.evaluate(() =>
+    JSON.parse(localStorage.getItem("umbra.servers")).state.servers.filter((s) => s.subscriptionId === "umbra-cloud").map((s) => s.link),
+  );
+  expect(links.some((l) => l.includes("198.51.100.77")), "the new server isn't in the list");
+  expect(!links.some((l) => l.includes("UMBRA-DEVICE")), "the backup list's links weren't filled in with this device's credentials");
+  noErrors(dark.page, "dark");
+  await dark.ctx.close();
+  ok("Umbra Cloud unreachable → the signed list on a mirror → the new server, with this device's credentials");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

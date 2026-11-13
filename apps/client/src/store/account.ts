@@ -13,6 +13,7 @@ import {
   accountApi,
   ApiError,
   describeError,
+  NetworkError,
   formatAccountNumber,
   type AccountSummary,
   type Billing,
@@ -21,7 +22,8 @@ import {
 } from "../lib/account/api";
 import { unreachableCloudServers } from "../lib/account/blocked";
 import { engine, type HttpRequest, type Platform } from "../lib/engine";
-import { hasOnboarding, onboardingServers } from "../lib/account/onboarding";
+import { fetchLists, fillLinks, LIST_KEY, LIST_URLS, readGroup } from "../lib/account/backup";
+import { hasOnboarding, onboardingServers, setSignupLinks } from "../lib/account/onboarding";
 import { connect, disconnect, onConnected, onMetrics, useConnection } from "./connection";
 import { useServers } from "./servers";
 import { toast } from "./toast";
@@ -44,6 +46,13 @@ export interface AccountState {
   serversError: string | null;
   /** Cloud server id → when this device last reported it unreachable (ms) */
   reported: Record<string, number>;
+  /** Backup server lists: this group's key, this device's credentials (to fill into the list's links) */
+  backupKey: string | null;
+  device: { uuid: string; hy2_password: string } | null;
+  /** Mirrors learned from lists, the newest list seen (issued_at, s) and its sign-up links */
+  mirrors: string[];
+  listAt: number | null;
+  signupLinks: string[];
 }
 
 const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
@@ -55,6 +64,11 @@ const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
   refreshAfter: 1800,
   serversError: null,
   reported: {},
+  backupKey: null,
+  device: null,
+  mirrors: [],
+  listAt: null,
+  signupLinks: [],
 };
 
 export const useAccount = create<AccountState>()(
@@ -63,6 +77,12 @@ export const useAccount = create<AccountState>()(
 
 const set = useAccount.setState;
 const get = useAccount.getState;
+
+// Sign-up links from the last backup list beat the ones built into the app
+setSignupLinks(get().signupLinks);
+useAccount.subscribe((s, prev) => {
+  if (s.signupLinks !== prev.signupLinks) setSignupLinks(s.signupLinks);
+});
 
 export const signedIn = (s: AccountState = get()) => s.token !== null;
 
@@ -93,9 +113,10 @@ function thisDevice(): { name: string; platform: string } {
   return { name: DEVICE_NAMES[p] ?? "Device", platform: p === "web" ? "other" : p };
 }
 
-/** Forgets the account on this device (and its cloud servers) */
+/** Forgets the account on this device (and its cloud servers); what lists taught us stays */
 function forget() {
-  set({ ...SIGNED_OUT });
+  const { mirrors, signupLinks, listAt } = get();
+  set({ ...SIGNED_OUT, mirrors, signupLinks, listAt });
   useServers.getState().replaceCloudServers([]);
 }
 
@@ -154,7 +175,13 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
   try {
     const r = await api().servers();
     const { count } = useServers.getState().replaceCloudServers(r.servers);
-    set({ serversAt: Date.now(), refreshAfter: r.refresh_after || 1800, serversError: null });
+    set({
+      serversAt: Date.now(),
+      refreshAfter: r.refresh_after || 1800,
+      serversError: null,
+      ...(r.backup?.key ? { backupKey: r.backup.key } : {}),
+      ...(r.device ? { device: r.device } : {}),
+    });
     // On a sign-up server: the customer's own servers are here, so move over to them
     if (count > 0 && useConnection.getState().purpose === "onboarding") void switchToOwnServers();
     if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: `${count} way${count === 1 ? "" : "s"} to connect` });
@@ -174,15 +201,60 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
       set({ serversError: e.code });
     } else {
       set({ serversError: "network" });
+      // Umbra Cloud can't be reached: the backup lists may know where the servers are now
+      if (await refreshFromBackups()) {
+        if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: "Found through a backup list" });
+        return true;
+      }
     }
     if (!o.quiet) toast({ kind: "error", title: "Couldn't update servers", body: describeError(e) });
     return false;
   }
 }
 
+/**
+ * Checks every backup list it knows of (built in, learned from earlier lists, and the API's own
+ * copy). Always keeps what's new: mirrors and sign-up links. Takes the servers from it only when
+ * the list is newer than what the account API last gave us. True if servers came from it.
+ */
+export async function refreshFromBackups(): Promise<boolean> {
+  if (!LIST_KEY) return false;
+  const s0 = get();
+  const urls = [...LIST_URLS, ...s0.mirrors, ...(s0.apiUrl ? [`${s0.apiUrl.replace(/\/+$/, "")}/v1/list`] : [])];
+  if (!urls.length) return false;
+  const [best] = await fetchLists(urls, transport).catch(() => []);
+  if (!best) return false;
+  set({ mirrors: best.mirrors.slice(0, 20), signupLinks: best.onboarding.slice(0, 10) });
+  const s = get();
+  if (!signedIn(s) || !s.summary?.active || !s.backupKey || !s.device) return false;
+  // Older than what the account API last said: keep that (a list from the same second is as good)
+  if (s.serversAt !== null && best.issued_at < Math.floor(s.serversAt / 1000)) return false;
+  if (s.listAt !== null && best.issued_at <= s.listAt) return false; // seen it
+  const servers = await readGroup(best, s.backupKey);
+  if (!servers) return false;
+  const premium = s.summary?.plan?.id === "totality";
+  const usable = servers.filter((x) => premium || !x.premium).map((x) => ({ id: x.id, links: fillLinks(x.links, s.device!) }));
+  if (!usable.length) return false;
+  const { count } = useServers.getState().replaceCloudServers(usable);
+  set({ listAt: best.issued_at });
+  if (count > 0 && useConnection.getState().purpose === "onboarding") void switchToOwnServers();
+  return count > 0;
+}
+
 /** Plan first, then the servers if there's a plan (none without one: they'd refuse us anyway) */
 export async function refreshAll(o: { quiet?: boolean } = {}): Promise<void> {
-  const s = await refreshAccount();
+  let s: AccountSummary | null;
+  try {
+    s = await refreshAccount();
+  } catch (e) {
+    // Umbra Cloud can't be reached: try the backup lists for fresh servers instead
+    if (e instanceof NetworkError) {
+      set({ serversError: "network" });
+      await refreshFromBackups();
+      return;
+    }
+    throw e;
+  }
   if (!s) return;
   if (s.active) {
     await refreshServers(o);
@@ -313,6 +385,15 @@ export function initAccount(): void {
   const refresh = () => void refreshAll({ quiet: true }).catch(() => undefined);
   if (signedIn()) refresh();
   setInterval(() => due() && refresh(), 60_000);
+
+  // A fresh copy of the backup list every few hours, so there's one when it's needed
+  const BACKUP_EVERY_MS = 6 * 3600_000;
+  let backupsAt = 0;
+  setInterval(() => {
+    if (Date.now() - backupsAt < BACKUP_EVERY_MS) return;
+    backupsAt = Date.now();
+    void refreshFromBackups().catch(() => undefined);
+  }, 60_000);
 
   // A fresh tunnel: fetch through it if the list is more than a few minutes old
   onConnected(() => {

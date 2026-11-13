@@ -37,6 +37,22 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Signed backup server lists** ("never goes dark", part a; docs/fleet.md, "Backup lists"): the
+  API signs a list (Ed25519) with every group's servers, each group's part AES-256-GCM encrypted
+  with that group's own key (handed only to its accounts by `/v1/servers`, with the device's
+  credentials to fill into the links), plus every mirror and the current sign-up servers. Served
+  at `GET /v1/list`, rebuilt as soon as the servers change, and uploaded by a publisher to
+  S3-compatible buckets (Signature V4, checked against AWS's published examples) within a minute,
+  hourly anyway; a mirror that refuses for 6 hours alerts. The app checks the lists (built-in
+  addresses, learned mirrors, the API's own) when Umbra Cloud can't be reached and every 6 hours,
+  verifies the signature, decrypts its group, fills in its credentials, and takes the servers if
+  the list is newer than its last answer from the API; sign-up servers from the list replace the
+  built-in ones. `node src/list-cli.ts keygen` makes the key pair. The demo signs lists and serves
+  a mirror; e2e flow 7 adds a server while the app can't reach the API and sees it arrive through
+  the mirror. 112 API tests, 26 app tests.
+  **Needs from the owners:** buckets at 2–4 clouds (R2, B2, Spaces, S3…) with write-only keys,
+  the key pair (`UMBRA_LIST_SIGNING_KEY` on the API, repository variables `UMBRA_LIST_KEY` and
+  `UMBRA_LIST_URLS`, `_DEV` for staging).
 - **Simple and Expert mode** (Settings → Expert mode, off by default): Simple shows the eclipse,
   Protected / Not protected, where websites see you and the location; tabs Home, Locations,
   Settings; locations as one row each (all of a server's protocols, failing over inside it;
@@ -161,7 +177,22 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **App integration, the rest** (sign-up, billing, recovery and the sign-up servers are done):
+1. **Never goes dark** (owners' first choice: "it never dies mid-trip"):
+   a. ~~Signed backup server lists~~ (done, see above). Still to do: a "before you travel" check
+      that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.
+   b. **Crackdown mode:** before sensitive dates (March sessions, June 4, October 1) and during a
+      wave of blocks, the app stocks up on backups, refreshes more often and prefers the
+      stealthiest connections; one plain sentence tells the user.
+   c. **CDN fallback route** (XHTTP through a CDN), see the research note.
+   d. **The promise:** "if Umbra doesn't work for you for more than a day, that month is free".
+      The app notes hours where the network works but no Umbra route does, reports the total;
+      the owners see who qualifies and refund in Paddle.
+2. **Family on one plan:** add a partner's or kids' phones by scanning a QR code on your own
+   phone (device linking, no typing numbers); one payer; see and remove devices.
+3. **Trip passes:** a separate one-off product (no subscription, no renewal) for 1 week, 2 weeks
+   or a month; priced above the subscription per day (proposal: €7.99 / €11.99 / €19.99, owners
+   to decide), plus pausing a subscription between trips.
+4. **App integration, the rest** (sign-up, billing, recovery and the sign-up servers are done):
    - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
      sandbox: test on real phones, Android and iPhone. The Paddle API key needs
      `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.write`.
@@ -176,14 +207,11 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-2. **Standing out:** gift an account number (buy abroad, give the number), plain-language
-   connection status in the app, a public "works in China today" status page.
-3. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-4. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
-   **"before you travel" check** in the app (sign in, connect once, store everything).
-5. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+5. **Standing out, the rest:** plain-language connection status in the app, a public "works in
+   China today" page; gifting (less important: customers pay for themselves).
+6. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-6. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+7. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 

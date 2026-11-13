@@ -35,7 +35,18 @@ Things to try:
 | Change plan | Settings → Umbra Cloud → **Change plan** → e.g. Totality, yearly → it switches once "Paddle" confirms |
 | Cancel | Settings → **Manage subscription** → the test portal → Cancel → back in the app, Refresh: no plan, no servers |
 | Blocked network | Open <http://127.0.0.1:1420/?blocked> (the preview pretends Umbra Cloud can't be reached directly) → Get Umbra Cloud → Create an account → **Connect through a sign-up server** → sign up and pay → the app switches to the new servers by itself |
+| Umbra Cloud goes dark | Sign up and pay; add a server (below); then open <http://127.0.0.1:1420/?blocked>: the app can't reach Umbra Cloud and finds the new server in the signed backup list on the demo's mirror (Locations shows Osaka) |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
+
+Adding a server to the demo (as a rotation would), with the admin token the demo prints:
+
+```bash
+curl -X PUT -H "Authorization: Bearer <admin token>" -H 'content-type: application/json' \
+  http://127.0.0.1:8787/internal/servers/osaka-1 -d '{"group_id": "demo", "name": "🇯🇵 Osaka",
+  "host": "198.51.100.77", "port": 443, "reality_sni": "www.microsoft.com",
+  "reality_pbk": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM", "reality_sid": "0a1b2c3d",
+  "xhttp_path": "/x", "hy2_obfs": "0123456789abcdef", "hy2_pin": "abababababababababababababababababababababababababababababababab"}'
+```
 
 Everything goes through the app's own address (the API at `/demo/api`, the checkout at
 `/demo/pay`), so the demo also works when it runs on another machine and you look at it through

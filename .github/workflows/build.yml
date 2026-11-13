@@ -103,6 +103,9 @@ jobs:
       VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
       # Sign-up server links (docs/fleet.md, "Onboarding servers"), whitespace-separated
       VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
+      # Signed backup server lists (docs/fleet.md, "Backup lists"): the public key, and the mirrors
+      VITE_UMBRA_LIST_KEY: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_KEY_DEV || vars.UMBRA_LIST_KEY }}
+      VITE_UMBRA_LIST_URLS: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_URLS_DEV || vars.UMBRA_LIST_URLS }}
       DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -330,6 +333,8 @@ jobs:
           VITE_ANDROID_FEED: ${{ needs.version.outputs.dev == 'true' && 'https://github.com/SwiftAkira/umbra/releases/download/dev-build/android-update.json' || '' }}
           VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
           VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
+          VITE_UMBRA_LIST_KEY: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_KEY_DEV || vars.UMBRA_LIST_KEY }}
+          VITE_UMBRA_LIST_URLS: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_URLS_DEV || vars.UMBRA_LIST_URLS }}
         run: pnpm tauri android build --apk --target aarch64 armv7
       - name: Sign the APK
         working-directory: apps/client

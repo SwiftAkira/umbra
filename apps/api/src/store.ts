@@ -17,14 +17,16 @@
  *
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Billing } from "./config.ts";
 import type { PlanId } from "./plans.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS server_groups (
-  id    TEXT PRIMARY KEY,
-  label TEXT NOT NULL
+  id         TEXT PRIMARY KEY,
+  label      TEXT NOT NULL,
+  backup_key TEXT
 );
 CREATE TABLE IF NOT EXISTS accounts (
   id                     TEXT PRIMARY KEY,
@@ -284,6 +286,8 @@ export function ipv4Range(host: string): string | null {
 
 export class Store {
   readonly db: DatabaseSync;
+  /** Goes up whenever what the server lists hand out changes (so the backup list is rebuilt) */
+  private fleetChanges = 0;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -296,6 +300,7 @@ export class Store {
   private migrate(): void {
     const added: Record<string, [string, string][]> = {
       accounts: [["billing", "TEXT"]],
+      server_groups: [["backup_key", "TEXT"]],
       servers: [
         ["agent_token_hash", "TEXT"],
         ["last_seen", "INTEGER"],
@@ -430,7 +435,13 @@ export class Store {
 
   /* servers ----------------------------------------------------------- */
 
+  /** A number that changes whenever the servers handed out (or the sign-up servers) change */
+  fleetVersion(): number {
+    return this.fleetChanges;
+  }
+
   upsertServer(s: ServerInfo, groupLabel: string, nowSec: number): void {
+    this.fleetChanges++;
     this.run("INSERT INTO server_groups (id, label) VALUES (?, ?) ON CONFLICT(id) DO NOTHING", s.groupId, groupLabel);
     this.run(
       `INSERT INTO servers (id, group_id, name, host, port, reality_sni, reality_pbk, reality_sid, xhttp_path,
@@ -484,6 +495,7 @@ export class Store {
   /** A server's own new address (it changed IP in place) */
   setHost(serverId: string, host: string): void {
     this.run("UPDATE servers SET host = ? WHERE id = ?", host, serverId);
+    this.fleetChanges++;
   }
 
   /**
@@ -492,6 +504,7 @@ export class Store {
    * An earlier `retireAt` than one already set wins.
    */
   drainServer(serverId: string, retireAt: number): boolean {
+    this.fleetChanges++;
     return (
       this.run(
         "UPDATE servers SET retire_at = MIN(COALESCE(retire_at, ?), ?) WHERE id = ? AND active = 1",
@@ -504,7 +517,9 @@ export class Store {
 
   /** Retires drained servers whose time has come; returns how many */
   retireDrained(nowSec: number): number {
-    return this.run("UPDATE servers SET active = 0 WHERE active = 1 AND retire_at IS NOT NULL AND retire_at <= ?", nowSec);
+    const n = this.run("UPDATE servers SET active = 0 WHERE active = 1 AND retire_at IS NOT NULL AND retire_at <= ?", nowSec);
+    if (n > 0) this.fleetChanges++;
+    return n;
   }
 
   /** Marks a server as (likely) blocked and remembers its /24; true the first time */
@@ -659,6 +674,7 @@ export class Store {
   /* onboarding servers -------------------------------------------------- */
 
   upsertOnboarding(o: { id: string; name: string; host: string; links: string[]; active: boolean }): void {
+    this.fleetChanges++;
     this.run(
       `INSERT INTO onboarding_servers (id, name, host, links, active) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, links = excluded.links, active = excluded.active`,
@@ -671,6 +687,7 @@ export class Store {
   }
 
   retireOnboarding(id: string): boolean {
+    this.fleetChanges++;
     return this.run("UPDATE onboarding_servers SET active = 0 WHERE id = ?", id) > 0;
   }
 
@@ -684,6 +701,7 @@ export class Store {
   }
 
   retireServer(id: string): boolean {
+    this.fleetChanges++;
     return this.run("UPDATE servers SET active = 0 WHERE id = ?", id) > 0;
   }
 
@@ -693,6 +711,28 @@ export class Store {
       groupId,
       includePremium ? 1 : 0,
     ).map(toServer);
+  }
+
+  /**
+   * The key a group's part of the backup server lists is encrypted with (32 random bytes,
+   * base64): made on first use, handed only to that group's accounts.
+   */
+  groupBackupKey(groupId: string): string | null {
+    const r = this.get("SELECT backup_key FROM server_groups WHERE id = ?", groupId);
+    if (!r) return null;
+    if (r.backup_key) return str(r.backup_key);
+    const key = randomBytes(32).toString("base64");
+    this.run("UPDATE server_groups SET backup_key = ? WHERE id = ? AND backup_key IS NULL", key, groupId);
+    this.fleetChanges++;
+    return str(this.get("SELECT backup_key FROM server_groups WHERE id = ?", groupId)!.backup_key);
+  }
+
+  /** Every group with servers that are handed out now (not draining), for the backup lists */
+  listedGroups(): { id: string; servers: Server[] }[] {
+    const servers = this.all("SELECT * FROM servers WHERE active = 1 AND retire_at IS NULL ORDER BY group_id, name, id").map(toServer);
+    const groups = new Map<string, Server[]>();
+    for (const s of servers) groups.set(s.groupId, [...(groups.get(s.groupId) ?? []), s]);
+    return [...groups].map(([id, list]) => ({ id, servers: list }));
   }
 
   /** The group with active servers and the fewest accounts, for a new paying account */

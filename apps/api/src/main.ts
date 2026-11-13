@@ -5,10 +5,12 @@
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp, forwardedFor } from "./app.ts";
+import { backupListSource, signingKeyFromSeed } from "./backuplist.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { startHousekeeping } from "./housekeeping.ts";
 import { discordNotifier, logNotifier, startMonitor } from "./monitor.ts";
 import { providersFromEnv } from "./providers.ts";
+import { ListPublisher, startPublisher, targetName } from "./publish.ts";
 import { Rotator } from "./rotation.ts";
 import { Store } from "./store.ts";
 
@@ -40,11 +42,22 @@ const rotator =
     : null;
 if (rotator) console.log(`Rotation on: ${[...providers.keys()].join(", ")}`);
 startMonitor(store, notify, rotator);
+
+// The signed backup lists: served at /v1/list and copied to the mirrors
+const backupLists = config.listSigningKey
+  ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors })
+  : null;
+if (backupLists && config.listTargets.length) {
+  startPublisher(new ListPublisher(store, config.listTargets, backupLists, { notify }));
+  console.log(`Backup lists go to: ${config.listTargets.map(targetName).join(", ")}`);
+}
+
 const app = createApp({
   store,
   config,
   notify,
   rotator,
+  backupLists,
   clientIp: (c) => {
     if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
     try {

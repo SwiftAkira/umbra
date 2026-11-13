@@ -4,7 +4,9 @@
  *   POST   /v1/accounts          new account; returns its number (shown once)
  *   POST   /v1/login             account number → a token for this device
  *   GET    /v1/account           plan, access, devices, data used this month
- *   GET    /v1/servers           this device's server links (only the account's own group)
+ *   GET    /v1/servers           this device's server links (only the account's own group), and the
+ *                                 key to its part of the backup lists
+ *   GET    /v1/list              the signed backup server list (public; each group's part encrypted)
  *   POST   /v1/servers/:id/unreachable  "couldn't reach this one, got through another": blocked?
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
@@ -43,6 +45,7 @@ import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
 import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
+import { backupListSource, signingKeyFromSeed, type SignedList } from "./backuplist.ts";
 import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
 import { PROVIDER_NAMES } from "./providers.ts";
 import { RateLimiter } from "./ratelimit.ts";
@@ -77,6 +80,8 @@ export interface AppDeps {
   notify?: Notify;
   /** Replaces servers with fresh ones; null when no provider token is set */
   rotator?: Rotator | null;
+  /** The backup list (shared with the publisher); made from the config when not given */
+  backupLists?: (() => SignedList) | null;
 }
 
 /**
@@ -155,7 +160,7 @@ const rotationJson = (r: Rotation) => ({
   note: r.note,
 });
 
-export function createApp({ store, config, now = Date.now, clientIp, paddle, notify = logNotifier, rotator = null }: AppDeps): Hono {
+export function createApp({ store, config, now = Date.now, clientIp, paddle, notify = logNotifier, rotator = null, backupLists }: AppDeps): Hono {
   const app = new Hono();
   const paddleClient =
     paddle !== undefined
@@ -190,6 +195,14 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
   const reportsPerAccount = new RateLimiter(10, 3600_000, now);
   // Billing changes reach Paddle (and can charge a card): a few per account per hour
   const billingPerAccount = new RateLimiter(10, 3600_000, now);
+
+  // The signed backup list (null without a signing key)
+  const backupList: (() => SignedList) | null =
+    backupLists !== undefined
+      ? backupLists
+      : config.listSigningKey
+        ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors, now })
+        : null;
 
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
@@ -268,7 +281,8 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
   }
   app.use("*", async (c, next) => {
     await next();
-    c.header("Cache-Control", "no-store");
+    // Nothing is cached, except what says otherwise (the public backup list)
+    if (!c.res.headers.get("Cache-Control")) c.header("Cache-Control", "no-store");
   });
 
   app.onError((err, c) => {
@@ -470,7 +484,17 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
     return c.json({
       refresh_after: REFRESH_SECONDS,
       servers: servers.map((s) => ({ id: s.id, name: s.name, premium: s.premium, links: shareLinks(s, me.device) })),
+      // For the backup lists: this group's key, and the credentials to fill into their links
+      backup: backupList ? { key: store.groupBackupKey(groupId) } : null,
+      device: { uuid: me.device.uuid, hy2_password: me.device.hy2Password },
     });
+  });
+
+  app.get("/v1/list", (c) => {
+    if (!backupList) return c.json({ error: "not_available" }, 404);
+    const list = backupList();
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json(list);
   });
 
   // The app couldn't connect to this server but got through another one: from inside a

@@ -155,8 +155,8 @@ sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_
 
 - The server's own links become the onboarding links: they go into app builds (repository
   variables `UMBRA_ONBOARDING_LINKS_DEV` for test builds and `UMBRA_ONBOARDING_LINKS` for releases,
-  links separated by spaces or new lines) and, later, the signed backup server lists
-  (`GET /internal/onboarding` lists the active ones). When the app can't reach the account API
+  links separated by spaces or new lines) and the signed backup server lists (below), so apps
+  learn new ones without an update (`GET /internal/onboarding` lists the active ones). When the app can't reach the account API
   directly, it offers "Connect through a sign-up server", signs up or fetches servers through it,
   and switches to the customer's own servers once they arrive.
 - Allow every host the checkout page loads (Paddle's checkout pulls in its own domains and its
@@ -170,6 +170,42 @@ sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_
   replaced when blocked, and never carry customers. The account API treats their addresses as
   shared, so sign-ups through one aren't held to the per-address limit (only the overall ones).
 - A server is either a fleet server or an onboarding server, never both.
+
+## Backup lists
+
+How apps find their servers when the account API itself is blocked: a signed copy of every
+group's servers, published on a few big clouds (buckets on Cloudflare R2, Backblaze B2, AWS S3,
+DigitalOcean Spaces, …) that a censor can't block without breaking much else.
+
+- **Private to each group.** Each group's servers are encrypted with that group's own key, which
+  the API hands only to that group's accounts (with their servers). A censor's account learns
+  nothing it didn't already have; the file doesn't even name the groups. Links carry
+  placeholders that each app fills in with its own device's credentials.
+- **Signed.** The apps are built with the public key and drop anything not signed by it, so a
+  mirror (or whoever sits in front of one) can't hand out servers of its own.
+- **Self-spreading.** Every copy lists all the mirrors and the current sign-up servers; apps
+  remember them, so new mirrors reach old apps.
+- **Always fresh.** The API rebuilds the list as soon as the servers change and uploads it to every
+  mirror within a minute (and hourly anyway). A mirror that refuses uploads for 6 hours alerts.
+
+The app checks the lists whenever it can't reach the account API, and every few hours anyway (to
+learn new mirrors). A list newer than its last answer from the API replaces the servers.
+
+Setting it up:
+
+```bash
+node apps/api/src/list-cli.ts keygen
+# UMBRA_LIST_SIGNING_KEY=…   → /etc/umbra-api/env (secret)
+# UMBRA_LIST_KEY=…           → repository variable UMBRA_LIST_KEY (UMBRA_LIST_KEY_DEV for staging)
+```
+
+1. A bucket at each cloud, publicly readable, and an access key that can only write to it.
+2. On the API server: `UMBRA_LIST_TARGETS` with each bucket's upload address and key, and
+   `UMBRA_LIST_MIRRORS` with each copy's public address (see `apps/api/deploy/env.example`).
+3. Repository variables `UMBRA_LIST_URLS` (and `UMBRA_LIST_URLS_DEV`): the public addresses,
+   space-separated. App builds then know where to look before they've ever seen a list.
+
+Losing the signing key means new app builds; keep a copy offline. Rotating it is the same.
 
 ## Tests
 

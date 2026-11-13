@@ -3,6 +3,7 @@
  * to start without them rather than run with a guessable one.
  */
 import type { PlanId } from "./plans.ts";
+import type { ListTarget } from "./publish.ts";
 
 export type Billing = "month" | "year";
 
@@ -54,6 +55,12 @@ export interface Config {
    * The apps themselves don't need this: they send requests natively. Empty in production.
    */
   corsOrigins: string[];
+  /** Ed25519 seed (64 hex) that signs the backup server lists; null = no lists */
+  listSigningKey: string | null;
+  /** Every address the backup list is published at, put into the list so apps learn new ones */
+  listMirrors: string[];
+  /** Where the publisher uploads the list (S3-compatible buckets; see publish.ts) */
+  listTargets: ListTarget[];
 }
 
 export class ConfigError extends Error {}
@@ -131,6 +138,48 @@ function paddleBase(url: string | undefined): string | null {
   return url;
 }
 
+function listKey(raw: string | undefined): string | null {
+  if (!raw) return null;
+  if (!/^[0-9a-f]{64}$/i.test(raw.trim())) throw new ConfigError("UMBRA_LIST_SIGNING_KEY should be 64 hex characters (node src/list-cli.ts keygen makes one)");
+  return raw.trim();
+}
+
+function mirrors(raw: string | undefined): string[] {
+  const list = (raw ?? "").split(/[\s,]+/).filter(Boolean);
+  for (const u of list) if (!/^https:\/\/\S+$/.test(u)) throw new ConfigError(`UMBRA_LIST_MIRRORS: "${u}" should be an https:// address`);
+  return list;
+}
+
+/** UMBRA_LIST_TARGETS: [{"url", "region", "access_key_id", "secret_access_key"}, …] */
+export function parseListTargets(json: string | undefined): ListTarget[] {
+  if (!json?.trim()) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new ConfigError("UMBRA_LIST_TARGETS isn't valid JSON");
+  }
+  if (!Array.isArray(raw)) throw new ConfigError("UMBRA_LIST_TARGETS must be a JSON array of buckets");
+  return raw.map((t: Record<string, unknown>, i) => {
+    const where = `UMBRA_LIST_TARGETS[${i}]`;
+    const str = (k: string) => (typeof t?.[k] === "string" ? (t[k] as string).trim() : "");
+    const url = str("url");
+    if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[^\s?#]+$/.test(url)) throw new ConfigError(`${where}.url should be https://<endpoint>/<bucket>/<file>`);
+    const region = str("region");
+    if (!/^[a-z0-9-]{1,40}$/.test(region)) throw new ConfigError(`${where}.region should be the bucket's region, such as auto or us-east-1`);
+    const accessKeyId = str("access_key_id");
+    const secretAccessKey = str("secret_access_key");
+    if (!accessKeyId || !secretAccessKey) throw new ConfigError(`${where} needs access_key_id and secret_access_key`);
+    return { url, region, accessKeyId, secretAccessKey };
+  });
+}
+
+function listTargets(env: NodeJS.ProcessEnv): ListTarget[] {
+  const targets = parseListTargets(env.UMBRA_LIST_TARGETS);
+  if (targets.length && !env.UMBRA_LIST_SIGNING_KEY) throw new ConfigError("UMBRA_LIST_TARGETS needs UMBRA_LIST_SIGNING_KEY: there's no list to publish without it");
+  return targets;
+}
+
 function origins(raw: string | undefined): string[] {
   const list = (raw ?? "").split(",").map((o) => o.trim()).filter(Boolean);
   for (const o of list) {
@@ -163,5 +212,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     rotateOnBlock: env.UMBRA_ROTATE_ON_BLOCK !== "0",
     drainMinutes: wholeNumber(env, "UMBRA_DRAIN_MINUTES", 45, 0, 24 * 60),
     corsOrigins: origins(env.UMBRA_CORS_ORIGINS),
+    listSigningKey: listKey(env.UMBRA_LIST_SIGNING_KEY),
+    listMirrors: mirrors(env.UMBRA_LIST_MIRRORS),
+    listTargets: listTargets(env),
   };
 }

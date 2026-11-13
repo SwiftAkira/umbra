@@ -93,7 +93,13 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
         false,
       ),
     account: () => call<AccountSummary>("GET", "/v1/account"),
-    servers: () => call<{ refresh_after: number; servers: CloudServer[] }>("GET", "/v1/servers"),
+    servers: () =>
+      call<{
+        refresh_after: number;
+        servers: CloudServer[];
+        backup?: { key: string | null } | null;
+        device?: { uuid: string; hy2_password: string };
+      }>("GET", "/v1/servers"),
     removeDevice: (id: string) => call<null>("DELETE", `/v1/devices/${encodeURIComponent(id)}`),
     newNumber: () => call<{ account_number: string }>("POST", "/v1/account/number"),
     checkout: (plan: PlanId, billing: Billing) =>

@@ -101,7 +101,8 @@ curl https://api.example.com/health   # {"ok":true}
 | `GET /v1/account` | Bearer device token | Plan, billing period, access, devices, data used this month, and `manage` (the subscription can be managed in Paddle's portal) |
 | `POST /v1/account/portal` | Bearer device token | `{url}`: a signed-in link to Paddle's customer portal for this subscription (cancel, change the card, invoices) |
 | `POST /v1/account/plan` | Bearer device token | `{plan, billing}`: switches the subscription to that price, prorated now (Paddle charges or credits the difference). `202`; the plan here changes when Paddle's `subscription.updated` arrives. `409 same_plan`, `502 paddle_error` with Paddle's `code`. 10 billing calls per account per hour. |
-| `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}]}`: share links with this device's credentials, in the installer's format. `402` unpaid, `403` data limit reached. |
+| `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}], backup, device}`: share links with this device's credentials, in the installer's format; `backup.key` decrypts this group's part of the backup lists, and `device` is what to fill into their links. `402` unpaid, `403` data limit reached. |
+| `GET /v1/list` | | The signed backup server list (docs/fleet.md, "Backup lists"): `{payload, sig}`. Public, cacheable for 5 minutes; `404` without a signing key. |
 | `POST /v1/servers/:id/unreachable` | Bearer device token | The app couldn't connect to this server but got through another one. Two accounts (one in a group with a single paying account) within an hour mark it blocked: an alert, and rotation if set up. Kept in memory only; 10 per account per hour. → `202` |
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
@@ -159,5 +160,5 @@ newer one.
 ## Not done yet
 
 Servers run the fleet agent from the server tool (`umbra fleet …`, see
-[docs/fleet.md](../../docs/fleet.md)). What's still to do (the app's sign-in, signed backup server
-lists, IP rotation and more) is tracked in [docs/progress.md](../../docs/progress.md).
+[docs/fleet.md](../../docs/fleet.md)). What's still to do is tracked in
+[docs/progress.md](../../docs/progress.md).
