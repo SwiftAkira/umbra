@@ -9,6 +9,9 @@
  *   GET    /v1/list              the signed backup server list (public; each group's part encrypted)
  *   POST   /v1/servers/:id/unreachable  "couldn't reach this one, got through another": blocked?
  *   POST   /v1/account/outage           minutes per day Umbra didn't work for this device (the promise)
+ *   POST   /v1/account/link             a short code to add another device (family, a new phone)
+ *   POST   /v1/link                     add this device with such a code (no account number needed)
+ *   PATCH  /v1/devices/:id              rename a device ("Mum's iPhone")
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
@@ -60,15 +63,18 @@ import { ROTATION, type Rotator } from "./rotation.ts";
 import {
   formatAccountNumber,
   hashAccountNumber,
+  hashLinkCode,
   hashToken,
   newAccountNumber,
   newAgentToken,
   newDeviceToken,
   newEnrollToken,
   newId,
+  newLinkCode,
   newPassword,
   newUuid,
   normalizeAccountNumber,
+  normalizeLinkCode,
   safeEqual,
 } from "./secrets.ts";
 import type { Account, Device, Rotation, Server, ServerInfo, Store } from "./store.ts";
@@ -106,6 +112,9 @@ export function forwardedFor(header: string | undefined): string {
  * no Umbra route does), that month is free. Apps report the minutes; the owners refund in Paddle.
  */
 export const PROMISE_MINUTES = 24 * 60;
+
+/** How long a code for adding a device works */
+export const LINK_SECONDS = 10 * 60;
 
 /** How often the app should fetch its server list again */
 export const REFRESH_SECONDS = 30 * 60;
@@ -229,6 +238,8 @@ export function createApp({
   const billingPerAccount = new RateLimiter(10, 3600_000, now);
   // Outage reports: every 15 minutes or so per device
   const outagesPerAccount = new RateLimiter(30, 3600_000, now);
+  // Codes for adding a device: a few per account per hour
+  const linksPerAccount = new RateLimiter(10, 3600_000, now);
 
   // The signed backup list (null without a signing key)
   const backupList: (() => SignedList) | null =
@@ -364,6 +375,15 @@ export function createApp({
       return c.json({ error: "wrong_account_number" }, 401);
     }
 
+    return addDevice(c, account, body);
+  });
+
+  /**
+   * Signs a new device in to an account (after the account number or a link code checked out):
+   * at the plan's device limit it answers with the devices, so the person can pick one to sign
+   * out (replace_device_id) and try again.
+   */
+  function addDevice(c: Context, account: Account, body: Json | null, done?: () => void) {
     const name = typeof body?.device_name === "string" && body.device_name.trim() ? body.device_name.trim().slice(0, 40) : "Device";
     const platform = typeof body?.platform === "string" && PLATFORMS.has(body.platform) ? body.platform : "other";
     const replace = typeof body?.replace_device_id === "string" ? body.replace_device_id : null;
@@ -384,6 +404,7 @@ export function createApp({
         createdDay: day(),
       };
       store.createDevice(device, hashToken(token));
+      done?.();
       return { full: false as const, token, device };
     });
 
@@ -391,6 +412,47 @@ export function createApp({
       return c.json({ error: "device_limit", limit: out.limit, devices: out.devices.map((d) => deviceJson(d)) }, 409);
     }
     return c.json({ device_token: out.token, device: deviceJson(out.device), account: summary(account, out.device.id) }, 201);
+  }
+
+  // A code to add another device from this one (shown as text and as a QR code): 10 minutes,
+  // single use, and a new one replaces the last
+  app.post("/v1/account/link", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    if (!linksPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
+    const code = newLinkCode();
+    const expiresAt = nowSec() + LINK_SECONDS;
+    store.createLinkCode(hashLinkCode(config.pepper, code), me.account.id, expiresAt);
+    const shown = `${code.slice(0, 4)}-${code.slice(4)}`;
+    return c.json({ code: shown, expires_at: new Date(expiresAt * 1000).toISOString(), url: config.linkUrl ? `${config.linkUrl}#${code}` : null }, 201);
+  });
+
+  // The new device: the code instead of the account number (same limits as wrong numbers)
+  app.post("/v1/link", async (c) => {
+    const body = await readJson(c);
+    const code = normalizeLinkCode(body?.code);
+    if (!code) return c.json({ error: "invalid_code" }, 400);
+    const ip = ipOf(c);
+    const viaFleet = shared(ip);
+    if ((!viaFleet && !failPerIp.available(ip)) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
+    const hash = hashLinkCode(config.pepper, code);
+    const accountId = store.linkCodeAccount(hash, nowSec());
+    const account = accountId ? store.accountById(accountId) : null;
+    if (!account) {
+      if (!viaFleet) failPerIp.take(ip);
+      failAll.take("all");
+      return c.json({ error: "wrong_code" }, 401);
+    }
+    // Used up only once a device got in (at the device limit it can be tried again)
+    return addDevice(c, account, body, () => store.deleteLinkCode(hash));
+  });
+
+  app.patch("/v1/devices/:id", async (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    const name = (await readJson(c))?.name;
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 40) return c.json({ error: "bad_request", expected: "{name: 1–40 characters}" }, 400);
+    return store.renameDevice(c.req.param("id"), me.account.id, name.trim()) ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
   });
 
   app.get("/v1/account", (c) => {

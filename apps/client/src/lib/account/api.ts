@@ -104,6 +104,17 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
         device?: { uuid: string; hy2_password: string };
       }>("GET", "/v1/servers"),
     removeDevice: (id: string) => call<null>("DELETE", `/v1/devices/${encodeURIComponent(id)}`),
+    renameDevice: (id: string, name: string) => call<{ ok: boolean }>("PATCH", `/v1/devices/${encodeURIComponent(id)}`, { name }),
+    /** A short code another device can be added with (family, a new phone) */
+    linkCode: () => call<{ code: string; expires_at: string; url: string | null }>("POST", "/v1/account/link"),
+    /** Adds this device with such a code, instead of the account number */
+    link: (code: string, deviceName: string, platform: string, replaceDeviceId?: string) =>
+      call<{ device_token: string; device: DeviceInfo; account: AccountSummary }>(
+        "POST",
+        "/v1/link",
+        { code, device_name: deviceName, platform, ...(replaceDeviceId ? { replace_device_id: replaceDeviceId } : {}) },
+        false,
+      ),
     newNumber: () => call<{ account_number: string }>("POST", "/v1/account/number"),
     checkout: (plan: PlanId, billing: Billing) =>
       call<{ price_id: string; url: string }>("GET", `/v1/checkout?plan=${encodeURIComponent(plan)}&billing=${encodeURIComponent(billing)}`),
@@ -140,6 +151,10 @@ export function describeError(e: unknown): string {
     switch (e.code) {
       case "wrong_account_number":
         return "There's no account with that number. Check the digits and try again.";
+      case "wrong_code":
+        return "That code doesn't work. Codes last 10 minutes and work once: get a new one on the other device.";
+      case "invalid_code":
+        return "A code is 8 letters and digits, like K7PQ-4XMZ.";
       case "invalid_account_number":
         return "An account number has 16 digits.";
       case "slow_down":

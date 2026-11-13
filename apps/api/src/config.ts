@@ -36,6 +36,8 @@ export interface Config {
   paddleApiBase: string | null;
   /** The website's checkout page (apps/web/checkout), which opens Paddle's checkout */
   checkoutUrl: string;
+  /** The website's page for adding a device with a code (its QR code leads there) */
+  linkUrl: string | null;
   /** Optional Discord incoming webhook for fleet alerts (a server that stopped checking in) */
   discordWebhookUrl: string | null;
   /** This API's public https address; new servers enroll with it (needed for rotation) */
@@ -219,6 +221,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     paddleSandbox: env.PADDLE_SANDBOX === "1",
     paddleApiBase: paddleBase(env.PADDLE_API_BASE_URL),
     checkoutUrl: env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/",
+    // Next to the checkout page on the website, unless set
+    linkUrl: env.UMBRA_LINK_URL || (env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/").replace(/checkout\/?(\?.*)?$/, "link/") || null,
     discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
     publicUrl: publicUrl(env),
     installerUrl: env.UMBRA_INSTALLER_URL || "https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh",

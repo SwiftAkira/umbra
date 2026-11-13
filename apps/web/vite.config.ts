@@ -12,6 +12,7 @@ export default defineConfig({
         home: resolve(import.meta.dirname, "index.html"),
         setup: resolve(import.meta.dirname, "setup/index.html"),
         checkout: resolve(import.meta.dirname, "checkout/index.html"),
+        link: resolve(import.meta.dirname, "link/index.html"),
       },
     },
   },

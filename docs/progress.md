@@ -37,6 +37,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Family on one plan**: Settings → Umbra Cloud → Devices → Manage shows everyone on the plan
+  (rename, sign out) and **Add a phone or computer**: a one-time code (8 characters without
+  look-alikes, 10 minutes, `POST /v1/account/link`) plus a QR code that opens the website's
+  `link/` page (the code stays in the #fragment; download links, this device's first). On the new
+  device: Get Umbra Cloud → I have a code from another device → it's in, with its own servers and
+  credentials, without ever seeing the account number (`POST /v1/link`, same device limits and
+  wrong-guess limits as signing in). The payer's sheet notices the new device by itself.
+  `PATCH /v1/devices/:id` renames. e2e flow 10 adds a phone, renames it and signs it out.
+  136 API tests, 7 website tests.
 - **The promise** ("never goes dark", part d): "if Umbra doesn't work for you for more than a
   day in a month, that month is free". The app counts minutes when it wants to protect you
   through Umbra Cloud and nothing gets through (tunnel up but dead, or a failed connect in the last
@@ -222,8 +231,8 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    b. ~~Crackdown mode~~ (done, see above).
    c. ~~CDN fallback route~~ (done, see above).
    d. ~~The promise~~ (done, see above). Later: refund automatically through Paddle's API.
-2. **Family on one plan:** add a partner's or kids' phones by scanning a QR code on your own
-   phone (device linking, no typing numbers); one payer; see and remove devices.
+2. ~~Family on one plan~~ (done, see above). Later: scanning the QR code from inside the app
+   (needs a camera plugin per platform), and per-device data limits for kids.
 3. **Trip passes:** a separate one-off product (no subscription, no renewal) for 1 week, 2 weeks
    or a month; priced above the subscription per day (proposal: €7.99 / €11.99 / €19.99, owners
    to decide), plus pausing a subscription between trips.

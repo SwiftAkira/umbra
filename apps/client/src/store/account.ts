@@ -160,6 +160,36 @@ export async function signIn(number: string, replaceDeviceId?: string): Promise<
   }
 }
 
+/**
+ * Adds this device to an account with a code from a device that's signed in (family, a new
+ * phone). Like signIn, but without the account number, which this device then doesn't know.
+ */
+export async function signInWithCode(code: string, replaceDeviceId?: string): Promise<SignInResult> {
+  const me = thisDevice();
+  try {
+    const r = await api().link(code, me.name, me.platform, replaceDeviceId);
+    set({ token: r.device_token, number: null, deviceId: r.device.id, summary: r.account, serversError: null });
+    if (r.account.active) await refreshServers({ quiet: true });
+    return { ok: true, active: r.account.active };
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "device_limit") {
+      return { ok: false, limit: Number(e.data?.limit ?? 0), devices: (e.data?.devices as DeviceInfo[] | undefined) ?? [] };
+    }
+    throw e;
+  }
+}
+
+/** A code to add another device with (valid 10 minutes, once) */
+export async function createLinkCode(): Promise<{ code: string; expiresAt: number; url: string | null }> {
+  const r = await api().linkCode();
+  return { code: r.code, expiresAt: Date.parse(r.expires_at), url: r.url };
+}
+
+export async function renameDevice(id: string, name: string): Promise<void> {
+  await api().renameDevice(id, name);
+  await refreshAccount();
+}
+
 /** Plan, access, devices and data used */
 export async function refreshAccount(): Promise<AccountSummary | null> {
   if (!signedIn()) return null;

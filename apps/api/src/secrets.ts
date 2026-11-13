@@ -30,6 +30,20 @@ export const hashAccountNumber = (pepper: string, digits: string): string =>
   createHmac("sha256", pepper).update(`account:${digits}`).digest("hex");
 
 /** Device tokens: 256 random bits, shown once, stored as a SHA-256 (they're too random to guess) */
+/**
+ * Codes for adding a device to an account from one that's signed in (family, a new phone):
+ * 8 characters without look-alikes (no 0/O, 1/I/L), about 40 bits, valid for minutes, single use.
+ */
+const LINK_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const newLinkCode = (): string => Array.from({ length: 8 }, () => LINK_ALPHABET[randomInt(LINK_ALPHABET.length)]).join("");
+/** "k7pq 4xmz" or "K7PQ-4XMZ" → "K7PQ4XMZ" */
+export function normalizeLinkCode(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+  const code = input.toUpperCase().replace(/[\s-]/g, "");
+  return /^[A-HJKMNP-Z2-9]{8}$/.test(code) ? code : null;
+}
+export const hashLinkCode = (pepper: string, code: string): string => createHmac("sha256", pepper).update(`link:${code}`).digest("hex");
+
 export const newDeviceToken = (): string => `umb_${randomBytes(32).toString("base64url")}`;
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 

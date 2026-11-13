@@ -15,6 +15,8 @@
  *      app says so in one sentence and connects through the stealthiest ways in only
  *   9. the promise: connected, nothing gets through, the network works: the app counts the time,
  *      reports it, and the account card says so; past a day, "this month is on us"
+ *  10. family on one plan: a code (and QR code) from a signed-in device adds a phone without the
+ *      account number; it gets its own servers; the payer renames it and can sign it out
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -122,7 +124,7 @@ try {
   await page.getByRole("button", { name: "Settings" }).first().click();
   // Simple mode (the default): plain words, no device list
   await page.locator(".cloudcard").getByText(/Monthly · renews/).waitFor();
-  await page.locator(".cloudcard").getByText("1 of 5 devices", { exact: false }).waitFor();
+  await page.locator(".cloudcard").getByText("1 of 5 · family and your other devices").waitFor();
   noErrors(page, "new customer");
   ok(`signed up (${number}), paid (receipt ${invoice}), connected, 12 server entries, account card`);
 
@@ -342,8 +344,48 @@ try {
   await down.page.getByText("This month is on us").waitFor({ timeout: 15_000 });
   await down.page.getByText("That's more than a day, so we'll refund this month.", { exact: false }).waitFor();
   noErrors(down.page, "promise");
-  await down.ctx.close();
   ok("the promise on the plans; dead tunnel + working network → minutes counted and reported → the card; past a day → on us");
+
+  /* 10 ----------------------------------------------------------------- */
+  step("family on one plan");
+  // The payer: flow 9's paying account (a sixth new account would hit the real sign-up limit)
+  const payer = down;
+  await payer.page.goto(APP);
+  await payer.page.getByRole("button", { name: "Settings" }).first().click();
+  await payer.page.locator(".cloudcard").getByText("1 of 5 · family and your other devices").waitFor();
+  await payer.page.locator(".cloudcard").getByRole("button", { name: "Manage", exact: true }).click();
+  await payer.page.getByRole("button", { name: "Add a phone or computer" }).click();
+  const familyCode = (await payer.page.locator(".linkcode__code").textContent()).trim();
+  expect(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/.test(familyCode), `odd code: ${familyCode}`);
+  expect((await payer.page.locator(".linkcode__qr svg").count()) === 1, "no QR code");
+
+  const mum = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  await mum.page.goto(`${APP}/?cloud=welcome`);
+  await mum.page.getByRole("button", { name: /I have a code from another device/ }).click();
+  await mum.page.getByLabel("Code").fill("ABCD-EFGH");
+  await mum.page.getByRole("button", { name: "Add this device" }).click();
+  await mum.page.getByText("That code doesn't work").waitFor();
+  await mum.page.getByLabel("Code").fill(familyCode.toLowerCase().replace("-", ""));
+  await mum.page.getByRole("button", { name: "Add this device" }).click();
+  await mum.page.locator(".cloud__done").waitFor({ timeout: 15_000 });
+  const mumServers = await cloudServers(mum.page);
+  expect(mumServers > 0 && mumServers === (await cloudServers(payer.page)), `the added phone got ${mumServers} server entries`);
+  const mumState = await mum.page.evaluate(() => JSON.parse(localStorage.getItem("umbra.account")).state);
+  expect(mumState.number === null, "the added phone knows the account number");
+
+  // The payer's sheet notices the new device by itself; rename it, then sign it out
+  await payer.page.locator(".toast", { hasText: "Browser is in" }).waitFor({ timeout: 15_000 });
+  await payer.page.getByRole("button", { name: "Rename Browser", exact: true }).last().click();
+  await payer.page.getByLabel("Device name").fill("Mum's phone");
+  await payer.page.getByRole("button", { name: "Save" }).click();
+  await payer.page.locator(".cloud__devices").getByText("Mum's phone").waitFor();
+  await payer.page.getByRole("button", { name: "Sign Mum's phone out" }).click();
+  await payer.page.locator(".cloud__devices").getByText("Mum's phone").waitFor({ state: "detached" });
+  noErrors(payer.page, "family (payer)");
+  noErrors(mum.page, "family (added phone)");
+  await payer.ctx.close();
+  await mum.ctx.close();
+  ok("a code adds a phone without the account number; own servers; renamed and signed out by the payer");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

@@ -16,10 +16,14 @@ import {
   KeyRound,
   LogOut,
   MonitorSmartphone,
+  Pencil,
+  Plus,
   RefreshCw,
   Sparkles,
   Trash2,
+  Users,
 } from "lucide-react";
+import { renderSVG } from "uqr";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, NetworkError, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
@@ -33,14 +37,17 @@ import {
   changePlan,
   connectForSignup,
   createAccount,
+  createLinkCode,
   newAccountNumber,
   openPortal,
   recoverAccount,
   refreshAccount,
   refreshAll,
   removeDevice,
+  renameDevice,
   signedIn,
   signIn,
+  signInWithCode,
   signOut,
   startCheckout,
   useAccount,
@@ -79,13 +86,15 @@ async function copy(text: string, what: string) {
 /* The sheet: welcome → new number / sign in → plan → payment → done   */
 /* ------------------------------------------------------------------ */
 
-type Step = "welcome" | "created" | "signin" | "recover" | "devices" | "plans" | "paying" | "changing" | "done";
+type Step = "welcome" | "created" | "signin" | "code" | "recover" | "devices" | "family" | "plans" | "paying" | "changing" | "done";
 
 const TITLES: Record<Step, string> = {
   welcome: "Umbra Cloud",
   created: "Your account number",
   signin: "Sign in",
+  code: "Add this device",
   recover: "Lost your number?",
+  family: "Your devices",
   devices: "Too many devices",
   plans: "Choose a plan",
   paying: "Finish paying",
@@ -94,6 +103,12 @@ const TITLES: Record<Step, string> = {
 };
 
 const BILLING_LABEL: Record<Billing, string> = { month: "monthly", year: "yearly" };
+
+/** "k7pq4x" → "K7PQ-4X": what people type, shaped like the code on the other screen */
+export function formatLinkCode(input: string): string {
+  const raw = input.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  return raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
+}
 
 export function CloudSheet() {
   const open = useUi((s) => s.cloud);
@@ -108,6 +123,9 @@ export function CloudSheet() {
   const [plan, setPlan] = useState<PlanId>("umbra");
   const [email, setEmail] = useState("");
   const [invoice, setInvoice] = useState("");
+  // Signing in with the account number, or with a code from another device
+  const [via, setVia] = useState<"number" | "code">("number");
+  const [linkInput, setLinkInput] = useState("");
   const waiting = useRef<AbortController | null>(null);
   // Umbra Cloud unreachable from this network: offer a sign-up server, then try the same step again
   const [blocked, setBlocked] = useState(false);
@@ -125,7 +143,9 @@ export function CloudSheet() {
   // Each time it opens, start where it was asked to
   useEffect(() => {
     if (!open) return;
-    setStep(open === "plans" ? "plans" : open === "signin" ? "signin" : "welcome");
+    setStep(open === "plans" || open === "signin" || open === "code" || open === "family" ? open : "welcome");
+    setVia(open === "code" ? "code" : "number");
+    setLinkInput("");
     setError(null);
     setNumber(open === "signin" ? (useAccount.getState().number ?? "") : "");
     setSaved(false);
@@ -184,7 +204,7 @@ export function CloudSheet() {
 
   const doSignIn = (replace?: string) =>
     run(async () => {
-      const r = await signIn(number, replace);
+      const r = via === "code" ? await signInWithCode(linkInput, replace) : await signIn(number, replace);
       if (r.ok) return afterSignIn(r.active);
       setLimit({ limit: r.limit, devices: r.devices });
       setStep("devices");
@@ -260,7 +280,19 @@ export function CloudSheet() {
                 hint="Sign in on this device"
                 onClick={() => {
                   setError(null);
+                  setVia("number");
                   setStep("signin");
+                }}
+                disabled={busy}
+              />
+              <Choice
+                icon={<Users size={22} />}
+                title="I have a code from another device"
+                hint="Join a plan someone already pays for"
+                onClick={() => {
+                  setError(null);
+                  setVia("code");
+                  setStep("code");
                 }}
                 disabled={busy}
               />
@@ -366,6 +398,40 @@ export function CloudSheet() {
               </button>
             </form>
           )}
+
+          {step === "code" && (
+            <form
+              className="cloud__form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (linkInput.length === 9) attempt(() => doSignIn());
+              }}
+            >
+              <p className="cloud__lead">
+                On the device that's already signed in: Settings → Umbra Cloud → Devices → Add a phone or computer. Type the
+                code it shows.
+              </p>
+              <input
+                className="field cloud__input mono"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                placeholder="XXXX-XXXX"
+                aria-label="Code"
+                value={linkInput}
+                onChange={(e) => {
+                  setLinkInput(formatLinkCode(e.target.value));
+                  setError(null);
+                }}
+                autoFocus
+              />
+              <button type="submit" className="btn btn--primary btn--block" disabled={linkInput.length !== 9 || busy}>
+                {busy ? "Adding…" : "Add this device"}
+              </button>
+            </form>
+          )}
+
+          {step === "family" && <Family onClose={close} />}
 
           {step === "devices" && limit && (
             <>
@@ -534,6 +600,141 @@ function Choice({ icon, title, hint, onClick, disabled }: { icon: ReactNode; tit
   );
 }
 
+/** Everyone on the plan: their devices, renaming and signing out, and a code to add one more */
+function Family({ onClose }: { onClose: () => void }) {
+  const summary = useAccount((s) => s.summary);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [code, setCode] = useState<{ code: string; expiresAt: number; url: string | null } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const count = summary?.devices.length ?? 0;
+  const limit = summary?.device_limit ?? 0;
+
+  // While a code is out: watch for the new device, and count down
+  useEffect(() => {
+    if (!code) return;
+    const before = new Set(useAccount.getState().summary?.devices.map((d) => d.id));
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const poll = setInterval(() => {
+      void refreshAccount()
+        .then((s) => {
+          const added = s?.devices.find((d) => !before.has(d.id));
+          if (!added) return;
+          haptic("success");
+          toast({ kind: "success", title: `${added.name} is in`, body: "It has its own servers now." });
+          setCode(null);
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, [code]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast({ kind: "error", title: "That didn't work", body: describeError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!summary) return null;
+  const left = code ? Math.max(0, Math.ceil((code.expiresAt - now) / 60_000)) : 0;
+  return (
+    <>
+      <p className="cloud__lead">
+        Everyone on your plan gets their own connection and servers; you pay for all of them. Your plan has room for {limit} device
+        {limit === 1 ? "" : "s"}.
+      </p>
+      <ul className="cloud__devices">
+        {summary.devices.map((d) => (
+          <li key={d.id}>
+            <MonitorSmartphone size={18} />
+            {editing?.id === d.id ? (
+              <form
+                className="family__rename"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = editing.name.trim();
+                  if (name) void act(() => renameDevice(d.id, name)).then(() => setEditing(null));
+                }}
+              >
+                <input
+                  className="field"
+                  aria-label="Device name"
+                  maxLength={40}
+                  value={editing.name}
+                  onChange={(e) => setEditing({ id: d.id, name: e.target.value })}
+                  autoFocus
+                />
+                <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !editing.name.trim()}>
+                  Save
+                </button>
+              </form>
+            ) : (
+              <>
+                <span>
+                  <b>
+                    {d.name} {d.this_device && <Pill>This device</Pill>}
+                  </b>
+                  <small className="faint">
+                    {PLATFORM_LABEL[d.platform] ?? d.platform} · since {d.created_day}
+                  </small>
+                </span>
+                <button type="button" className="icon-btn" aria-label={`Rename ${d.name}`} onClick={() => setEditing({ id: d.id, name: d.name })}>
+                  <Pencil size={15} />
+                </button>
+                {!d.this_device && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Sign ${d.name} out`}
+                    disabled={busy}
+                    onClick={() => void act(() => removeDevice(d.id))}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {code && left > 0 ? (
+        <div className="linkcode">
+          {code.url && (
+            <div className="linkcode__qr" aria-hidden dangerouslySetInnerHTML={{ __html: renderSVG(code.url, { pixelSize: 4, whiteColor: "#ffffff", blackColor: "#141312" }) }} />
+          )}
+          <div className="linkcode__text">
+            <span className="faint">On the other device: Umbra → Get Umbra Cloud → I have a code from another device</span>
+            <b className="linkcode__code mono" aria-label="Code">
+              {code.code}
+            </b>
+            <span className="faint">
+              Works once, for {left} more minute{left === 1 ? "" : "s"}.{code.url ? " No Umbra there yet? Scanning the square shows where to get it." : ""}
+            </span>
+          </div>
+        </div>
+      ) : count >= limit ? (
+        <p className="faint">Your plan is full. Sign a device out to add another, or choose a plan with more devices.</p>
+      ) : (
+        <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={() => void act(async () => setCode(await createLinkCode()))}>
+          <Plus size={16} /> {code ? "That code ran out: get a new one" : "Add a phone or computer"}
+        </button>
+      )}
+      <button type="button" className="btn btn--ghost btn--block" onClick={onClose}>
+        Done
+      </button>
+    </>
+  );
+}
+
 function Done({ onClose }: { onClose: () => void }) {
   const summary = useAccount((s) => s.summary);
   const go = useUi((s) => s.go);
@@ -669,7 +870,6 @@ export function CloudCard() {
           )}
           <span className="faint cloudcard__reset">
             Resets on {s.data.resets_on}
-            {!expert && ` · ${s.devices.length} of ${s.device_limit} devices`}
           </span>
         </div>
       )}
@@ -722,6 +922,14 @@ export function CloudCard() {
           </>
         )}
       </Row>
+
+      {s && (
+        <Row icon={<Users size={17} />} title="Devices" hint={`${s.devices.length} of ${s.device_limit} · family and your other devices`}>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("family")}>
+            Manage
+          </button>
+        </Row>
+      )}
 
       {s && expert && (
         <div className="cloudcard__devices">

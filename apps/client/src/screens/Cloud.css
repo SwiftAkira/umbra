@@ -293,6 +293,53 @@
 .cloudcard__reset {
   font-size: 12px;
 }
+/* Adding a device: the QR code (for someone without the app yet) and the code to type */
+.linkcode {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+.linkcode__qr {
+  flex: none;
+  width: 132px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+  line-height: 0;
+}
+.linkcode__qr svg {
+  width: 100%;
+  height: auto;
+}
+.linkcode__text {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.linkcode__code {
+  font-size: 28px;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+@media (max-width: 420px) {
+  .linkcode {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+.family__rename {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+.family__rename .field {
+  flex: 1;
+  min-width: 0;
+}
 .cloudcard__promise {
   margin: 0;
   font-size: 12px;
