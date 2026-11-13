@@ -71,6 +71,16 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    **"before you travel" check** in the app (sign in, connect once, store everything).
 7. **App integration** — sign-in screen with the account number, fetch the server list
    through the tunnel every 15–30 min, show plan/data used, device list.
+   - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
+     signed in: the new device shows a short code/QR, the old one approves with Face ID or a
+     fingerprint (like Signal/WhatsApp linking); works everywhere incl. Linux and from China.
+     (b) Optional biometric lock for opening the app / showing the account number.
+     (c) Real passkeys later, once there's a BV + Apple Developer account: needs native bridges
+     (iOS/macOS AuthenticationServices, Android Credential Manager, Windows WebAuthn API) because
+     the webviews don't expose WebAuthn; our own domain with apple-app-site-association and
+     assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
+     relies on Apple/Google relays, unverified in China. The account number always stays as the
+     master key.
 8. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
 9. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
