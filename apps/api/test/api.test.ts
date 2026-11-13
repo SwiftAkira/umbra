@@ -470,6 +470,41 @@ describe("housekeeping", () => {
   });
 });
 
+describe("onboarding servers", () => {
+  const links = [
+    "vless://11111111-2222-3333-4444-555555555555@203.0.113.50:443?type=tcp&security=reality#Onboarding%20%C2%B7%20Stealth",
+    "hysteria2://abcdef0123456789@203.0.113.50:443/?obfs=salamander#Onboarding%20%C2%B7%20Turbo",
+  ];
+
+  it("are kept apart from the customers' servers", async () => {
+    const put = await call("PUT", "/internal/onboarding/ob1", { token: ADMIN, body: { name: "Onboarding 1", host: "203.0.113.50", links } });
+    expect(put.status).toBe(200);
+    expect((await call("GET", "/internal/onboarding", { token: ADMIN })).json.servers).toEqual([
+      { id: "ob1", name: "Onboarding 1", host: "203.0.113.50", links },
+    ]);
+    // a paying account never gets an onboarding server
+    const { token } = await paidAccount();
+    expect((await call("GET", "/v1/servers", { token })).json).toEqual({ error: "no_servers" });
+    expect((await call("DELETE", "/internal/onboarding/ob1", { token: ADMIN })).status).toBe(204);
+    expect((await call("GET", "/internal/onboarding", { token: ADMIN })).json.servers).toEqual([]);
+  });
+
+  it("only take real share links, from the admin", async () => {
+    const bad = (body: unknown) => call("PUT", "/internal/onboarding/ob1", { token: ADMIN, body });
+    expect((await bad({ name: "x", host: "h", links: [] })).status).toBe(400);
+    expect((await bad({ name: "x", host: "h", links: ["https://evil.example"] })).status).toBe(400);
+    expect((await bad({ name: "x", host: "h", links: ["vless://a b c d e f g h i j"] })).status).toBe(400);
+    expect((await call("PUT", "/internal/onboarding/ob1", { body: { name: "x", host: "h", links } })).status).toBe(403);
+    expect((await call("GET", "/internal/onboarding")).status).toBe(403);
+  });
+
+  it("count as shared addresses for rate limits", async () => {
+    await call("PUT", "/internal/onboarding/ob1", { token: ADMIN, body: { name: "Onboarding 1", host: "203.0.113.50", links } });
+    ip = "203.0.113.50";
+    for (let i = 0; i < 8; i++) expect((await call("POST", "/v1/accounts")).status).toBe(201);
+  });
+});
+
 describe("data limits", () => {
   it("cuts off at the plan's monthly data and comes back next month", async () => {
     await server("s1");

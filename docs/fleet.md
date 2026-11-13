@@ -62,7 +62,38 @@ yourself, see [the server guide](server-setup.md) instead; nothing here applies 
   `"new_agent_token": true`; the old token stops working at once. Then `umbra fleet join` again.
 - **Leave the fleet:** `sudo umbra fleet leave` on the server.
 
+## Onboarding servers
+
+A few servers that are built into the app and **only reach the account API, the checkout page and
+Paddle**. Someone who already has the app but no working server (a new customer who installed it
+abroad and subscribes after landing, or one whose servers all just got blocked) connects through
+one of these to sign up, pay, or fetch fresh servers. They aren't a free VPN: everything else is
+blocked.
+
+```bash
+sudo umbra onboarding on api.example.com swiftakira.github.io '*.paddle.com'
+sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" \
+  -H 'content-type: application/json' -d @- https://api.example.com/internal/onboarding/onboarding-1
+```
+
+- The server's own links become the onboarding links: they go into app builds and, later, the
+  signed backup server lists (`GET /internal/onboarding` lists the active ones).
+- It routes by the name being visited **and connects to that name** (Xray sniffing with
+  `routeOnly: false`), so an allowed name on a connection to some other address leads to the
+  allowed host, never the other address. Ports are limited too (`UMBRA_ONBOARDING_PORTS`, default
+  443). The public DoH resolvers apps use for DNS (1.1.1.1, 8.8.8.8 and their partners) are
+  reachable on 443.
+- Assume a censor knows these servers (they're in every copy of the app): they're cheap, few,
+  replaced when blocked, and never carry customers. The account API treats their addresses as
+  shared, so sign-ups through one aren't held to the per-address limit (only the overall ones).
+- A server is either a fleet server or an onboarding server, never both.
+
 ## Tests
+
+`apps/server/test/onboarding.sh` checks an onboarding server through every protocol: the API and
+the checkout host are reachable (and signing up works), while other names on the same machine,
+bare IPs, other ports and domain fronting (with an attacker's client that doesn't rewrite
+connections the way the app does) are not.
 
 `apps/server/test/fleet.sh` runs the whole thing on one machine: the account API, a server in
 fleet mode, a customer who pays (a signed Paddle webhook), downloads through every protocol, data

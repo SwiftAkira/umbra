@@ -52,6 +52,10 @@ FLEET_TOKEN="$ETC/fleet.token"
 FLEET_USAGE="$ETC/fleet-usage.json"
 FLEET_UNIT="$PREFIX/etc/systemd/system/umbra-fleet.service"
 FLEET_TIMER="$PREFIX/etc/systemd/system/umbra-fleet.timer"
+# Onboarding mode: the server only reaches these hosts (the account API, the checkout page,
+# Paddle), on these ports. Its links go into the app, for signing up and getting fresh servers
+# when nothing else gets through.
+ONBOARDING_HOSTS="" ONBOARDING_PORTS="${UMBRA_ONBOARDING_PORTS:-443}"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
 # The installer tries them in random order so not every Umbra server looks the same.
@@ -434,6 +438,8 @@ FLEET_API='$FLEET_API'
 FLEET_SERVER='$FLEET_SERVER'
 FLEET_SID='$FLEET_SID'
 XRAY_API='$XRAY_API'
+ONBOARDING_HOSTS='$ONBOARDING_HOSTS'
+ONBOARDING_PORTS='$ONBOARDING_PORTS'
 EOF
   umask 022
 }
@@ -542,6 +548,24 @@ render_config() {
     fleet_stats=", \"statsUserUplink\": true, \"statsUserDownlink\": true"
   fi
 
+  # Onboarding mode: route by the name being visited AND connect to that name (routeOnly false),
+  # so a made-up name on a connection to some other address can't get through; allow only the
+  # listed hosts and ports (plus the public DoH resolvers apps use), block everything else.
+  local route_only=true onboarding_rules="" h doms="" dsep=""
+  local -a ob_hosts=()
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    route_only=false
+    read -ra ob_hosts <<<"$ONBOARDING_HOSTS" # an array, so "*.paddle.com" is never a file pattern
+    for h in "${ob_hosts[@]}"; do
+      if [[ "$h" == \*.* ]]; then doms+="$dsep\"domain:${h#\*.}\""; else doms+="$dsep\"full:$h\""; fi
+      dsep=", "
+    done
+    onboarding_rules=",
+      { \"domain\": [$doms], \"port\": \"$ONBOARDING_PORTS\", \"outboundTag\": \"direct\" },
+      { \"ip\": [\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\", \"8.8.4.4\"], \"port\": \"443\", \"outboundTag\": \"direct\" },
+      { \"network\": \"tcp,udp\", \"outboundTag\": \"block\" }"
+  fi
+
   cat > "$ETC/config.next.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
@@ -567,7 +591,7 @@ render_config() {
           "shortIds": [$sids]
         }
       },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
     },
     {
       "tag": "stealth-http",
@@ -575,7 +599,7 @@ render_config() {
       "protocol": "vless",
       "settings": { "clients": [$xhttp], "decryption": "none" },
       "streamSettings": { "network": "xhttp", "xhttpSettings": { "path": "$XHTTP_PATH", "mode": "auto" } },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
     },
     {
       "tag": "turbo",
@@ -593,7 +617,7 @@ render_config() {
         "hysteriaSettings": { "version": 2 },
         "finalmask": { "udp": [{ "type": "salamander", "settings": { "password": "$HY2_OBFS" } }] }
       },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
     }
   ],
   "outbounds": [
@@ -605,7 +629,7 @@ render_config() {
     "rules": [
       { "ip": ["geoip:private"], "outboundTag": "block" },
       { "ip": ["geoip:cn"], "outboundTag": "block" },
-      { "protocol": ["bittorrent"], "outboundTag": "block" }
+      { "protocol": ["bittorrent"], "outboundTag": "block" }$onboarding_rules
     ]
   },
   "policy": {
@@ -986,6 +1010,7 @@ fleet_join() {
   [[ -n "$api" && -n "$id" && "$token" == umbs_* ]] || die "Usage: sudo umbra fleet join <api url> <server id> <agent token>"
   [[ "$api" == https://* || "$api" == http://127.0.0.1* || "$api" == http://localhost* ]] || die "The account API must be https://"
   [[ -n "$FLEET_SID" ]] || die "Run \"sudo umbra fleet info\" first and register this server with what it prints."
+  [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server. Run \"sudo umbra onboarding off\" first."
   api="${api%/}"
   curl -fsS -m 20 -o /dev/null -H "Authorization: Bearer $token" "$api/agent/users" ||
     die "The account API didn't accept that token (or isn't reachable from here)."
@@ -1179,6 +1204,81 @@ cmd_fleet() {
   esac
 }
 
+# ------------------------------------------------------------------ #
+# onboarding: a server that only reaches the account API             #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra onboarding on <host> [host…]   only these hosts (and ports UMBRA_ONBOARDING_PORTS,
+#                                             default 443) are reachable; "*.example.com" for
+#                                             a domain and everything under it
+#   sudo umbra onboarding info                name, address and links as JSON, to register the
+#                                             server (PUT /internal/onboarding/<id>, admin token)
+#   sudo umbra onboarding off | status
+
+valid_host() { [[ "$1" =~ ^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]; }
+
+onboarding_on() {
+  need_root onboarding on
+  load_state
+  [[ -z "$FLEET_API" ]] || die "This is a fleet server for customers. Run \"sudo umbra fleet leave\" first."
+  [[ $# -gt 0 ]] || die "Which hosts? e.g.:  sudo umbra onboarding on api.example.com swiftakira.github.io '*.paddle.com'"
+  local h
+  for h in "$@"; do valid_host "$h" || die "\"$h\" isn't a host name."; done
+  # Ports given now win over the ones saved before (the state file always holds some)
+  if [[ -n "${UMBRA_ONBOARDING_PORTS:-}" ]]; then ONBOARDING_PORTS="$UMBRA_ONBOARDING_PORTS"; fi
+  [[ "$ONBOARDING_PORTS" =~ ^[0-9]{1,5}(,[0-9]{1,5})*$ ]] || die "UMBRA_ONBOARDING_PORTS should look like 443 or 443,8443."
+  ONBOARDING_HOSTS="$*"
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Onboarding mode: this server only reaches $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS)"
+  info "Register it:  sudo umbra onboarding info | curl -X PUT -H \"Authorization: Bearer \$UMBRA_ADMIN_TOKEN\" -H 'content-type: application/json' -d @- https://<api>/internal/onboarding/<id>"
+}
+
+onboarding_off() {
+  need_root onboarding off
+  load_state
+  [[ -n "$ONBOARDING_HOSTS" ]] || { info "Onboarding mode is already off."; return 0; }
+  ONBOARDING_HOSTS=""
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Onboarding mode is off: this is a normal server again"
+}
+
+onboarding_info() {
+  need_root onboarding info
+  load_state
+  need_jq
+  [[ -n "$ONBOARDING_HOSTS" ]] || die "Turn onboarding mode on first:  sudo umbra onboarding on <api host> …"
+  links_for me | jq -R -s --arg name "$SERVER_NAME" --arg host "$ADDRESS" \
+    '{name: $name, host: $host, links: (split("\n") | map(select(length > 0)))}'
+}
+
+onboarding_status() {
+  need_root onboarding status
+  load_state
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    say "  Onboarding mode: only reaches $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS)"
+  else
+    say "  Onboarding mode is off."
+  fi
+}
+
+cmd_onboarding() {
+  local sub="${1:-status}"
+  shift || true
+  case "$sub" in
+    on) onboarding_on "$@" ;;
+    off) onboarding_off ;;
+    info) onboarding_info ;;
+    status) onboarding_status ;;
+    *) die "Unknown onboarding command. Try: sudo umbra onboarding on|off|info|status" ;;
+  esac
+}
+
 cmd_help() {
   banner
   cat <<EOF
@@ -1194,6 +1294,7 @@ cmd_help() {
     address <host>     change the address used in links (IP or domain, or "auto")
     hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
     fleet …            run as an Umbra Cloud server: info, join, sync, status, leave
+    onboarding …       only reach the account API (for signing up from blocked places): on, off, info
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
     update             update Xray and this tool
@@ -1223,6 +1324,7 @@ main() {
     address) cmd_address "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
     fleet) cmd_fleet "$@" ;;
+    onboarding) cmd_onboarding "$@" ;;
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;
