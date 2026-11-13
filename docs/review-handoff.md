@@ -1,5 +1,9 @@
 # Code review and hardening: handoff
 
+**A first review has been done (November 2026).** What it found, what it fixed and what is still
+open is at the end: [After the review](#after-the-review). The rest of this page is the original
+brief, kept for the next reviewer; where the review changed something, the brief says so.
+
 For the reviewer hardening Umbra before launch. It covers what the system is, how to run and
 test it, where the trust boundaries are, and the areas we most want looked at, in priority order.
 The history and the reasons behind decisions are in [progress.md](progress.md) ("Decisions" and
@@ -36,10 +40,11 @@ customers, no production servers, Paddle not set up.
 
 ```bash
 pnpm install
-pnpm test                                   # unit tests: API (~150), app, website, xray-config
+pnpm test                                   # unit tests: API (~180), app, website, xray-config
 pnpm -r typecheck
 pnpm demo                                   # the whole flow locally: API, test checkout, Paddle stand-in, app in the browser
-pnpm --filter @umbra/client e2e             # 11 browser flows against the demo (Playwright)
+pnpm --filter @umbra/client e2e             # 12 browser flows against the demo (Playwright)
+cargo test --locked --manifest-path apps/client/src-tauri/Cargo.toml -p tauri-plugin-vpn   # the desktop engine's guard and root runner
 apps/server/test/e2e.sh                     # real Xray: every protocol, incl. the CDN relay through a stand-in edge
 apps/server/test/fleet.sh                   # real API + real server in fleet mode: pay, access, usage, cancel, relay naming
 apps/server/test/onboarding.sh              # sign-up servers only reach the allowed hosts
@@ -62,13 +67,16 @@ The account API keeps everything in one SQLite file (`apps/api/src/store.ts` lis
 | Plan, access until, Paddle subscription and customer ids | Plain | Paddle holds the email and payment details |
 | Data used per month, outage minutes per day, "exposures" (which account saw which server) | Plain | Deleted after 3 months |
 | Servers: address, REALITY public key, short id, paths, Hysteria2 obfs password and cert pin | Plain | Private keys stay on the servers |
+| Trip-pass payments (Paddle transaction id, account, days) | Plain | So a refund takes back what that payment gave; deleted after 6 months |
+| Admin log: what was changed through `/internal`, when, from which address | Plain | The owners' addresses, never a customer's; deleted after 6 months |
 
 **Secrets on the API server** (`/etc/umbra-api/env`, see `apps/api/deploy/env.example`):
 
 - `UMBRA_PEPPER`, `UMBRA_ADMIN_TOKEN`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY`.
 - Cloud provider tokens (rotation creates and deletes servers).
 - `CLOUDFLARE_API_TOKEN` (relay DNS).
-- `UMBRA_LIST_SIGNING_KEY` (Ed25519, signs the backup lists).
+- `UMBRA_LIST_SIGNING_KEY` (Ed25519, signs the backup lists), and with a root key kept off the
+  server, its certificate `UMBRA_LIST_CERT` (not secret).
 - Upload keys for the list mirrors.
 
 **Elsewhere:**
@@ -208,3 +216,54 @@ These are written up under "Decisions" in progress.md:
   the real ones.
 - **Phones:** nothing has run on a real phone against a real fleet; staging comes first
   ([testing.md](testing.md), part 3).
+
+## After the review
+
+Done in November 2026 on the items above, in the same order, then what turned up beside them.
+"Open" means not done: a decision for the owners, or work that didn't fit. Details are in the
+code's own comments and tests, in [apps/api/README.md](../apps/api/README.md) and
+[fleet.md](fleet.md); progress.md has the decisions.
+
+| # | Item | Done | Open |
+| --- | --- | --- | --- |
+| 1 | The promise | A day's minutes only count as far as the day has passed and the account had paid for it (a new account could claim the last 40 days; a trip pass grew by 2 days per made-up day at once). At most `UMBRA_PROMISE_MAX_DOWN_DAYS` (5) down days a month are made up for automatically; more is flagged once, and given or refused per account and month (`PUT /internal/promise/:account`). | The number is the owners' call. Not checked against servers' traffic: that needs per-day activity per account, which isn't kept. |
+| 2 | The admin surface | `/internal` answers only addresses on `UMBRA_ADMIN_ALLOW` (this machine by default: use an SSH tunnel). `UMBRA_ADMIN_READ_TOKEN` can only `GET`. After ten wrong tokens an address gets one more try every six minutes, and the owners an alert. Changes are written down (`GET /internal/audit`). `X-Forwarded-For` is only believed from our own proxy. The Caddyfile has the same address check ready. | No mTLS; one token for all changes. |
+| 3 | The list signing key | The app accepts several keys (so one can be replaced), or a root key that stays off the server and vouches for the server's key with a certificate that runs out (`list-cli.ts delegate`, `UMBRA_LIST_CERT`). The app enforces `expires_at`, refuses lists dated in the future and lists older than one it has taken, and only learns https mirrors. | Owners: choose one key or two before the first public build. No HSM. |
+| 4 | Bootstrap and installer | The API can pin the installer new servers run (`UMBRA_INSTALLER_SHA256`, with `UMBRA_INSTALLER_URL` at a commit) and warns while it isn't. The installer carries Xray's checksums itself instead of trusting the release's own file, checks its own download, validates everything that reaches a shell, a state file or `xray api` (end-anchored), keeps tokens off command lines, writes credentials with a private umask, and applies the relay's firewall so that a failure leaves the port shut (one refused range used to leave it open to everyone). `umbra cdn on` no longer breaks the service (Xray couldn't read the relay's key). | A removed customer keeps service over a connection that's already open (multiplexed connections, a running download): the agent only restarts Turbo. Restarting the other inbounds on every removal would drop everyone each time; it needs a debounce. `umbra.service` isn't hardened further (it couldn't be booted under systemd here, and a bad option would take every server down). The relay's ranges refresh only at boot; its IPv6 rules are untested; hosts with ufw or firewalld weren't tried. `umbra update` fetches the new tool but installs the Xray version the old one names. |
+| 5 | Secrets in the app | Native HTTP: http(s) only, 1 MiB read at most, few redirects, never https→http, a body is never re-sent. `open_url` was already https only. | Token still in `localStorage`; `http_request` still takes any address (it must reach user-added subscriptions and learned mirrors). The fix is a native "account request" with the API's address fixed natively plus the OS keychain. iPhone's native HTTP isn't capped yet. |
+| 6 | Guessing and limits | IPv6 counted per /64 (each address was its own bucket: no limit at all, and an easy way to use up the shared ceiling). Umbra's own servers' addresses get five times the room instead of none (anyone can connect through a sign-up server). The shared ceilings alert when hit; wrong device codes are counted apart from wrong numbers. Recovery: 5 tries a day per email and per invoice. | Still in memory only. A state-level sender with many addresses can still hold the shared ceiling down and stop sign-ins; lifting it isn't worth what it protects. |
+| 7 | Billing | Refunds and chargebacks (`adjustment.*`). A payment from another Paddle customer no longer changes an account that's paid for (it could be "recovered" by whoever paid last, or cut off by a subscription attached and then canceled). Recovery needs a receipt from the customer on record, and alerts. A customer's second subscription takes over cleanly instead of the two fighting. | Add `adjustment.created` and `adjustment.updated` to Paddle's notification destination. Still only tested against the stand-in. |
+| 8 | Third-party reach | Demo-only settings are refused without `UMBRA_DEMO=1`, and that is refused with `TRUST_PROXY=1`. | Token scopes at Cloudflare and the providers are set by the owners. |
+| 9 | Sign-up servers | **No UDP out.** Routing only sees a UDP session's first address: after one datagram to an allowed resolver the same session reached any address, so the sign-up links in every copy of the app worked as a free UDP VPN (`onboarding.sh` now tries it). A name off the list is refused whatever it resolves to; resolvers only by bare address over TCP 443. | DoH to the resolvers can carry a slow tunnel: closing that means the app not needing public resolvers on a sign-up connection. An allowed name on a shared host (`swiftakira.github.io`) likely reaches the host's other sites: move the checkout page to a domain of its own. |
+| 10 | CI and releases | Only `main`, `dev` and `v*` tags get the signing keys (every branch push used to); the keys reach only the signing steps. Read-only token for build jobs. Actions pinned to commits. The version string is checked before it reaches job outputs. gomobile at the pinned version. | Rules for who may push to `main`, `dev` and tags (docs/updates.md). Test builds share the release key. Windows unsigned. Geo data files downloaded at build time aren't pinned by checksum. |
+| 11 | Privacy | Caddy no longer logs client addresses on errors. Checkout links carry the account id in the `#fragment`, which never reaches the website's host. | Alerts (Discord, and the journal) name account ids with what happened to them; keep the Discord server small, and cap the journal's retention on the API server. |
+
+Beside the list:
+
+- **A server link could make Xray write files on the device** (in whole-device mode, as root):
+  an XHTTP link's free-form `extra` settings were handed to Xray as they were. Fixed in the config
+  builder, and the desktop engine now checks every config before it runs (no file settings, no
+  remote control, only the app's kinds of inbound, nothing listening beyond the computer). The
+  mobile bridge has no such check yet (it's sandboxed).
+- **The script that runs as root for whole-device mode** (macOS, Linux) lived in the app's folder
+  and wrote its log there: another program of the same user could swap it while the password
+  prompt was open. Now passed inline, with a log folder root makes itself. Open: root still runs
+  the app's own Xray binary and reads a config the user owns; a signed helper would close that.
+- **A device added with a code could take the account**: get a new account number, open the
+  billing portal, change the plan, sign the owner out. Linked devices now can't (API and app).
+- **Every new account went to the emptiest group**, which shows a run of new accounts the whole
+  fleet, one group each; with the money-back guarantee, nearly for free. `UMBRA_GROUP_FILL` fills
+  one group before the next. Off by default: the owners pick the number (progress.md, Next).
+- **Private addresses through a server** (its own Xray API on a fleet server, the cloud's
+  metadata service): the routing rule alone can be beaten by a name that resolves to a public
+  address when it's routed and a private one when it's connected to. Xray 26.10.31 refuses that
+  at connect time by default; that's now written into the config rather than left to a default,
+  and `e2e.sh` tests it with the routing rule switched off.
+- **Signing a device in and out in a loop** made the group's servers restart Turbo every 30
+  seconds, dropping everyone on it. New devices are now limited per account (10 an hour, 30 a day).
+- The API's address was stored like a setting, so an update that moved Umbra Cloud never reached
+  installed apps; it follows the build now unless set by hand.
+
+Open, and worth doing before many customers: credentials per server instead of per group (a
+seized server knows what the group's other servers accept); deleting accounts that never paid;
+encrypting database copies before they leave the server; `allowBackup="false"` on Android.

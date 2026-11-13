@@ -19,19 +19,41 @@ yourself, see [the server guide](server-setup.md) instead; nothing here applies 
 - Each server has **its own agent token**. It can only see its own group's customers and report
   their data. The admin token, which adds servers to the lists, never goes on a server.
 
+## Admin calls
+
+Everything under `/internal` (adding servers, rotation, crackdown mode) needs the admin token
+**and** has to come from an address the account API accepts: by default only the API server
+itself, so a leaked token alone is worth nothing. From your own computer, where the admin token
+lives, go through SSH and call it as if you were on the server:
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 you@api.example.com &   # leave it running while you work
+API=http://127.0.0.1:8080
+curl -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" $API/internal/servers
+```
+
+Or list the addresses you work from in `UMBRA_ADMIN_ALLOW` on the API server (for example
+`loopback, 203.0.113.7`) and use `API=https://api.example.com`. The examples below say `$API`.
+`UMBRA_ADMIN_READ_TOKEN`, if you set one, can only look (`GET`); every change is written down
+(`GET /internal/audit`). More in the [API's README](../apps/api/README.md#the-admin-endpoints).
+
 ## Adding a server
 
 The quick way: an enrollment token. From your own computer (where the admin token lives):
 
 ```bash
 curl -X POST -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
-  -d '{"server_id": "tokyo-3", "group_id": "tokyo-a"}' https://api.example.com/internal/enrollments
+  -d '{"server_id": "tokyo-3", "group_id": "tokyo-a"}' $API/internal/enrollments
 # → {"enroll_token": "umbe_…", "command": "sudo umbra fleet enroll https://api.example.com umbe_…"}
 ```
 
 Then install Umbra on the server and run that command there within 2 hours. The server sends
 its settings, gets its agent token and joins, all in one go; the token works once. Add
 `"premium": true` for a server on premium routes (Totality only).
+
+The token can also come in the environment, which keeps it out of the list of running programs:
+`sudo UMBRA_ENROLL_TOKEN=umbe_… umbra fleet enroll https://api.example.com`. The agent's own
+token never appears on a command line either: the tool hands it to `curl` through a pipe.
 
 The long way, step by step:
 
@@ -53,7 +75,7 @@ The long way, step by step:
 
    ```bash
    curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
-     --data @tokyo-3.json https://api.example.com/internal/servers/tokyo-3
+     --data @tokyo-3.json $API/internal/servers/tokyo-3
    # → {"ok": true, "agent_token": "umbs_…"}
    ```
 
@@ -116,12 +138,18 @@ Setting it up:
    ```bash
    curl -X PATCH -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
      -d '{"placement": {"provider": "vultr", "provider_id": "cb676a46-…", "region": "nrt", "size": "vc2-1c-1gb"}}' \
-     https://api.example.com/internal/servers/tokyo-3
+     $API/internal/servers/tokyo-3
    ```
 
    **Rotation deletes the old server at the provider** once its replacement is live: only set a
    placement for servers that are Umbra fleet servers and nothing else.
 3. Keep a few servers per group at different providers or regions, so a group never depends on one.
+4. Pin the installer. Every server rotation creates downloads the installer and runs it as root;
+   by default that's whatever the `main` branch holds at that moment. Point `UMBRA_INSTALLER_URL`
+   at a commit you've reviewed and set `UMBRA_INSTALLER_SHA256` to that file's checksum: the new
+   server then runs exactly that file or nothing
+   ([how](../apps/api/README.md#the-installer-new-servers-run)). The API warns at start while
+   it isn't set.
 
 **Providers without an API** (premium-route hosts such as those with CN2 GIA/CMI lines, whose
 panels offer an "IP change"): when one is blocked, change its IP in the panel, then run
@@ -148,9 +176,12 @@ one of these to sign up, pay, or fetch fresh servers. They aren't a free VPN: ev
 blocked.
 
 ```bash
+# On the server:
 sudo umbra onboarding on api.example.com swiftakira.github.io '*.paddle.com'
-sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" \
-  -H 'content-type: application/json' -d @- https://api.example.com/internal/onboarding/onboarding-1
+sudo umbra onboarding info > onboarding-1.json
+# From your own computer, with that file (the admin token never goes on a server):
+curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
+  --data @onboarding-1.json $API/internal/onboarding/onboarding-1
 ```
 
 - The server's own links become the onboarding links: they go into app builds (repository
@@ -165,7 +196,15 @@ sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_
   `routeOnly: false`), so an allowed name on a connection to some other address leads to the
   allowed host, never the other address. Ports are limited too (`UMBRA_ONBOARDING_PORTS`, default
   443). The public DoH resolvers apps use for DNS (1.1.1.1, 8.8.8.8 and their partners) are
-  reachable on 443.
+  reachable on TCP 443, by their bare address only (a name that points at one doesn't count).
+- **No UDP gets out.** Routing only sees the first address of a UDP session; after one datagram
+  to an allowed address, the same session could send to any other. Sign-up, the checkout and
+  DoH all work over TCP (a browser that tries HTTP/3 falls back by itself). Turbo itself still
+  works as a way *in*: this is about where the server connects to.
+- What's left, and why these servers stay cheap and few: DoH itself can carry a slow tunnel
+  (DNS tunnelling through the resolvers), and anything that answers on a resolver's address
+  without a name can be reached. Closing that means the app no longer needing public resolvers
+  on a sign-up connection.
 - Assume a censor knows these servers (they're in every copy of the app): they're cheap, few,
   replaced when blocked, and never carry customers. The account API treats their addresses as
   shared, so sign-ups through one aren't held to the per-address limit (only the overall ones).
@@ -191,7 +230,11 @@ DigitalOcean Spaces, …) that a censor can't block without breaking much else.
 The app checks the lists whenever it can't reach the account API, and every few hours anyway (to
 learn new mirrors). A list newer than its last answer from the API replaces the servers.
 
-Setting it up:
+- **Short-lived.** A list is good for a week (the API signs a fresh one every few minutes). Apps
+  refuse one that has expired or is dated in the future (a day's slack for a wrong clock), and
+  never go back to an older list than one they've already taken.
+
+Setting it up, the simple way (one key):
 
 ```bash
 node apps/api/src/list-cli.ts keygen
@@ -199,13 +242,46 @@ node apps/api/src/list-cli.ts keygen
 # UMBRA_LIST_KEY=…           → repository variable UMBRA_LIST_KEY (UMBRA_LIST_KEY_DEV for staging)
 ```
 
+The better way (two keys). The key that signs the lists has to sit on the API server, and apps
+trust the key they were built with for as long as they're installed: with one key, whoever gets
+into the API server can sign lists every app accepts, for good. So build the apps with a **root
+key that never touches a server**, and let it vouch for the server's key for a limited time:
+
+```bash
+# On your own computer:
+node apps/api/src/list-cli.ts keygen   # the ROOT key. The seed goes in your password manager;
+                                       # its UMBRA_LIST_KEY=… goes into the repository variable
+node apps/api/src/list-cli.ts keygen   # the SIGNING key. Its seed goes in /etc/umbra-api/env
+                                       # as UMBRA_LIST_SIGNING_KEY
+UMBRA_LIST_ROOT_SEED=<the root's seed> node apps/api/src/list-cli.ts delegate <the signing key's UMBRA_LIST_KEY> 90
+# UMBRA_LIST_CERT={…}   → /etc/umbra-api/env, next to the signing key
+```
+
+Every list then carries that certificate; apps check that the root vouches for the signing key
+and that the certificate hasn't run out. The API alerts two weeks before it does: run `delegate`
+again. After a break-in, make a new signing key and a certificate for it; the stolen one stops
+working when its certificate runs out (so keep them short: 90 days, or less).
+
+`UMBRA_LIST_KEY` can hold several keys (separated by spaces): apps trust each of them. That's how
+a key is replaced without cutting off installed apps: ship builds that know the new one next to
+the old one, switch the API over, and drop the old one from later builds.
+
 1. A bucket at each cloud, publicly readable, and an access key that can only write to it.
 2. On the API server: `UMBRA_LIST_TARGETS` with each bucket's upload address and key, and
    `UMBRA_LIST_MIRRORS` with each copy's public address (see `apps/api/deploy/env.example`).
 3. Repository variables `UMBRA_LIST_URLS` (and `UMBRA_LIST_URLS_DEV`): the public addresses,
    space-separated. App builds then know where to look before they've ever seen a list.
 
-Losing the signing key means new app builds; keep a copy offline. Rotating it is the same.
+Losing the key the apps are built with means new app builds; keep a copy offline.
+
+## What customers can't reach through a server
+
+Every server refuses connections to private addresses: its own (`127.0.0.1`, where Xray's API
+listens on a fleet server), the provider's internal network and the cloud's metadata service
+(`169.254.169.254`). It's checked twice: by the routing rules, and again where the connection is
+made (`finalRules` on the outbound), because a name can show a public address when it's routed
+and a private one a moment later when it's connected to. `apps/server/test/e2e.sh` checks the
+second one with the first switched off.
 
 ## CDN relays
 
@@ -214,8 +290,10 @@ Cloudflare. When a server's address gets blocked, its customers keep going throu
 until rotation has replaced it.
 
 - **On the server:** `sudo umbra cdn on` (port 2053 by default; 2083, 2087, 2096 or 8443 too). Its
-  port only answers Cloudflare's address ranges, refreshed at every boot. Servers that rotation
-  orders get it when the server they replace had it.
+  port only answers Cloudflare's address ranges, refreshed at every boot: the port is shut for
+  everyone first and then opened range by range, so if anything fails it stays shut, and a list
+  that can't be fetched or doesn't look right is replaced by the ranges built into the tool.
+  Servers that rotation orders get it when the server they replace had it.
 - **Names:** the account API gives each relay a random name under `UMBRA_CDN_DOMAIN` (so a
   customer's name says nothing about anyone else's), creates a proxied DNS record for it through
   Cloudflare's API, moves it when the server's address changes, and deletes it once the server is
