@@ -1,9 +1,9 @@
 /**
- * The promise: "if Umbra doesn't work for you for more than a day in a month, that month is
- * free". The app counts the minutes when it wants to protect you through Umbra Cloud and nothing
- * gets through, while the network itself works (a direct request to a big website succeeds:
- * otherwise it's the Wi-Fi, not Umbra). It reports the minutes per day; the account API keeps the
- * most any of your devices saw, and the owners refund the month.
+ * The promise: "for every day Umbra doesn't work for you, extra data on us". The app counts the
+ * minutes when it wants to protect you through Umbra Cloud and nothing gets through, while the
+ * network itself works (a direct request to a big website succeeds: otherwise it's the Wi-Fi, not
+ * Umbra). It reports the minutes per day; the account API keeps the most any of your devices saw,
+ * and every full 24 hours in a month adds a tenth of the plan's monthly data to that month.
  */
 
 /** Asked directly (outside the tunnel) to tell "Umbra doesn't work" from "no internet at all" */

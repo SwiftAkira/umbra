@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { PROMISE_MINUTES } from "../src/app.ts";
+import { DOWN_DAY_MINUTES } from "../src/app.ts";
 import { ADMIN, harness } from "./harness.ts";
 
-describe("the promise (a day down = that month free)", () => {
-  async function setup() {
+const GB = 1_000_000_000;
+
+describe("the promise (extra data for every day Umbra doesn't work)", () => {
+  async function setup(price = "pri_umbra_m") {
     const t = harness();
     await t.server("s1");
-    const c = await t.customer();
+    const c = await t.customer(price);
+    await t.listed(c.token); // joins its server group
     const report = (days: Record<string, unknown>, token = c.token) => t.call("POST", "/v1/account/outage", { token, body: { days } });
-    return { t, c, report };
+    const account = async () => (await t.call("GET", "/v1/account", { token: c.token })).json;
+    return { t, c, report, account };
   }
 
   it("keeps each day's minutes (the most any device saw) and shows the month on the account", async () => {
-    const { t, c, report } = await setup();
-    expect((await t.call("GET", "/v1/account", { token: c.token })).json.outage).toEqual({ month_minutes: 0, promise_minutes: PROMISE_MINUTES, qualifies: false });
+    const { t, c, report, account } = await setup();
+    expect((await account()).outage).toEqual({ month_minutes: 0, down_days: 0, extra_bytes_per_day: 20 * GB });
     expect((await report({ "2026-11-12": 90, "2026-11-13": 30 })).json).toEqual({ ok: true, month_minutes: 120 });
     // Another device of the same account saw less of the 12th, more of the 13th
     const l = await t.call("POST", "/v1/login", { body: { account_number: c.number, device_name: "Laptop", platform: "macos" } });
@@ -21,7 +25,35 @@ describe("the promise (a day down = that month free)", () => {
     expect((await report({ "2026-11-12": 60, "2026-11-13": 45 }, l.json.device_token)).json.month_minutes).toBe(135);
     // Last month counts for last month
     await report({ "2026-10-31": 200 });
-    expect((await t.call("GET", "/v1/account", { token: c.token })).json.outage.month_minutes).toBe(135);
+    expect((await account()).outage.month_minutes).toBe(135);
+  });
+
+  it("adds a tenth of the month's data for every full day down, to this month", async () => {
+    const { report, account } = await setup();
+    await report({ "2026-11-10": 900 });
+    expect((await account()).data).toMatchObject({ limit_bytes: 200 * GB, extra_bytes: 0 }); // 15 h: not a day yet
+    await report({ "2026-11-11": 600 });
+    expect((await account()).data).toMatchObject({ limit_bytes: 220 * GB, extra_bytes: 20 * GB });
+    expect((await account()).outage).toMatchObject({ month_minutes: 1500, down_days: 1 });
+    await report({ "2026-11-12": 1440, "2026-11-13": 1440 });
+    expect((await account()).data).toMatchObject({ limit_bytes: 260 * GB, extra_bytes: 60 * GB });
+  });
+
+  it("lets servers carry on past the plan's data while the extra lasts", async () => {
+    const { t, c, report } = await setup("pri_penumbra_m"); // 30 GB, +3 GB a down day
+    t.store.addUsage("2026-11", new Map([[(await t.call("GET", "/v1/account", { token: c.token })).json.devices[0].id, 31 * GB]]), "g1");
+    expect((await t.call("GET", "/v1/servers", { token: c.token })).json.error).toBe("data_limit_reached");
+    expect(await t.users("s1")).toEqual([]);
+    await report({ "2026-11-12": 1440 });
+    expect((await t.call("GET", "/v1/servers", { token: c.token })).status).toBe(200);
+    expect(await t.users("s1")).toHaveLength(1);
+  });
+
+  it("gives no extra data where there's no limit (Totality)", async () => {
+    const { report, account } = await setup("pri_totality_y");
+    await report({ "2026-11-12": 1440 });
+    expect((await account()).data).toMatchObject({ limit_bytes: null, extra_bytes: 0 });
+    expect((await account()).outage).toMatchObject({ down_days: 1, extra_bytes_per_day: null });
   });
 
   it("refuses nonsense", async () => {
@@ -33,27 +65,25 @@ describe("the promise (a day down = that month free)", () => {
     expect((await t.call("GET", "/v1/account", { token: (await t.customer()).token })).json.outage.month_minutes).toBe(0);
   });
 
-  it("tells the owners once when an account passes a day, and lists who qualifies", async () => {
+  it("tells the owners about each new down day, and lists whom it happened to", async () => {
     const { t, c, report } = await setup();
     await report({ "2026-11-10": 900 });
-    expect(t.sent.filter((m) => m.startsWith("🤝"))).toEqual([]);
+    expect(t.sent.filter((m) => m.startsWith("⚠️ Umbra hasn't worked"))).toEqual([]);
     await report({ "2026-11-11": 600 });
     await report({ "2026-11-12": 60 });
-    expect(t.sent.filter((m) => m.startsWith("🤝"))).toEqual([
-      `🤝 Account ${c.accountId} has had Umbra down for 25 h in 2026-11: the promise says that month is free (GET /internal/promise?month=2026-11)`,
+    expect(t.sent.filter((m) => m.startsWith("⚠️ Umbra hasn't worked"))).toEqual([
+      `⚠️ Umbra hasn't worked for account ${c.accountId} for 1 day in 2026-11 (+20 GB extra data given): something may be blocked for them (GET /internal/promise?month=2026-11)`,
     ]);
-    expect((await t.call("GET", "/v1/account", { token: c.token })).json.outage).toMatchObject({ month_minutes: 1560, qualifies: true });
 
     const other = await t.customer();
     await report({ "2026-11-12": 100 }, other.token);
     const r = await t.call("GET", "/internal/promise?month=2026-11", { token: ADMIN });
     expect(r.json).toEqual({
       month: "2026-11",
-      promise_minutes: PROMISE_MINUTES,
-      accounts: [{ account_id: c.accountId, minutes: 1560, days: 3, plan: "umbra", billing: "month", paddle_subscription_id: expect.stringMatching(/^sub_/), paddle_customer_id: expect.any(String) }],
+      down_day_minutes: DOWN_DAY_MINUTES,
+      accounts: [{ account_id: c.accountId, minutes: 1560, days_reported: 3, down_days: 1, extra_bytes: 20 * GB, plan: "umbra", group_id: "g1" }],
     });
     expect((await t.call("GET", "/internal/promise?month=2026-13", { token: ADMIN })).status).toBe(400);
-    expect((await t.call("GET", "/internal/promise", { token: ADMIN })).json.month).toBe("2026-11");
   });
 
   it("forgets old months with the data use", async () => {

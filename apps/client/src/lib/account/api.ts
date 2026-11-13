@@ -29,9 +29,13 @@ export interface AccountSummary {
   access_until: string | null;
   device_limit: number;
   devices: DeviceInfo[];
-  data: { month: string; used_bytes: number; limit_bytes: number | null; limit_reached: boolean; resets_on: string };
-  /** The promise: how long Umbra didn't work for this account this month (minutes) */
-  outage?: { month_minutes: number; promise_minutes: number; qualifies: boolean };
+  /** limit_bytes includes extra_bytes: the promise's extra data this month */
+  data: { month: string; used_bytes: number; limit_bytes: number | null; extra_bytes?: number; limit_reached: boolean; resets_on: string };
+  /**
+   * The promise: how long Umbra didn't work for this account this month (minutes), the full days
+   * of it, and the extra data each such day adds (null: the plan has no data limit to raise)
+   */
+  outage?: { month_minutes: number; down_days: number; extra_bytes_per_day: number | null };
 }
 
 export interface CloudServer {
