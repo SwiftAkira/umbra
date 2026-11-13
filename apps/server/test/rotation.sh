@@ -51,7 +51,7 @@ start_xray() { # start_xray <a|b>
 import json, sys
 p = sys.argv[1]; c = json.load(open(p))
 c["routing"]["rules"] = [r for r in c["routing"]["rules"] if "geoip:private" not in r.get("ip", [])]
-c["outbounds"][0]["settings"]["finalRules"] = [{"action": "allow", "ip": ["127.0.0.1/32"]}]
+c["outbounds"][0]["settings"]["finalRules"].insert(0, {"action": "allow", "ip": ["127.0.0.1/32"]})  # the rest stays as generated
 json.dump(c, open(p, "w"))
 PY
   XRAY_LOCATION_ASSET="$lib" setsid "$lib/xray" run -c "$etc/config.json" > "$work/$n/server.log" 2>&1 < /dev/null &
@@ -82,7 +82,8 @@ admin() { curl -fsS -H "Authorization: Bearer $ADMIN" -H 'content-type: applicat
 
 echo "▸ A joins with an enrollment token"
 enroll="$(admin -X POST --data '{"server_id": "tokyo-1", "group_id": "g1"}' "$API/internal/enrollments" | jq -r .enroll_token)"
-umbra a fleet enroll "$API" "$enroll" > "$work/a/enroll.log" 2>&1 || { cat "$work/a/enroll.log"; fail "enrolling A failed"; }
+# The token through the environment (it stays off the command line); B's comes from the API's script
+UMBRA_ENROLL_TOKEN="$enroll" umbra a fleet enroll "$API" > "$work/a/enroll.log" 2>&1 || { cat "$work/a/enroll.log"; fail "enrolling A failed"; }
 grep -q 'Enrolled as "tokyo-1"' "$work/a/enroll.log" || fail "A didn't enroll as tokyo-1"
 umbra a fleet enroll "$API" "$enroll" > /dev/null 2>&1 && fail "A enrolled twice"
 start_xray a

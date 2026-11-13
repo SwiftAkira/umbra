@@ -74,7 +74,7 @@ echo "▸ starting the account API"
 (cd "$repo/apps/api" && UMBRA_PEPPER="$(openssl rand -hex 24)" UMBRA_ADMIN_TOKEN="$ADMIN" \
   PADDLE_WEBHOOK_SECRET="$PADDLE_SECRET" UMBRA_PADDLE_PRICES='{"pri_test": "umbra:month"}' \
   CLOUDFLARE_API_TOKEN=cf-test-token UMBRA_CDN_ZONE_ID="$CF_ZONE" UMBRA_CDN_DOMAIN=r.example.test \
-  CLOUDFLARE_API_BASE_URL="http://127.0.0.1:$CF_PORT/client/v4" \
+  CLOUDFLARE_API_BASE_URL="http://127.0.0.1:$CF_PORT/client/v4" UMBRA_DEMO=1 \
   UMBRA_DB="$work/api.db" PORT=$API_PORT exec node --disable-warning=ExperimentalWarning src/main.ts) > "$work/api.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 0.2; done
 curl -fsS "$API/health" >/dev/null || fail "the API didn't start"
@@ -97,7 +97,7 @@ python3 - "$etc/config.json" <<'PY'
 import json, sys
 p = sys.argv[1]; c = json.load(open(p))
 c["routing"]["rules"] = [r for r in c["routing"]["rules"] if "geoip:private" not in r.get("ip", [])]
-c["outbounds"][0]["settings"]["finalRules"] = [{"action": "allow", "ip": ["127.0.0.1/32"]}]
+c["outbounds"][0]["settings"]["finalRules"].insert(0, {"action": "allow", "ip": ["127.0.0.1/32"]})  # the rest stays as generated
 json.dump(c, open(p, "w"))
 PY
 
