@@ -33,6 +33,17 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Account API follow-ups:** account recovery (`POST /v1/recover`: invoice number + email from
+  the Paddle receipt, checked against Paddle's API, so no email is stored; same answer for every
+  mismatch); daily cleanup (webhook ids 30 days, exposures and data use 3 months); the website's
+  checkout page (apps/web/checkout, opens Paddle's overlay with custom_data {account_id};
+  `/v1/checkout` returns its link); deployment (apps/api/deploy: hardened systemd unit, daily
+  `VACUUM INTO` backup timer, Caddy without access log, step-by-step in apps/api/README.md);
+  client address = last X-Forwarded-For entry; per-address limits skip the fleet's own
+  addresses. 38 API tests, 5 website tests.
+  **Needs from the owners before launch:** a domain for the API, a small EU server, a Paddle
+  account (6 prices, webhook destination, read-only API key, client-side token as repository
+  variable `PADDLE_CLIENT_TOKEN`, domain approval for the website).
 - **Fleet agent** (`umbra fleet info|join|sync|status|leave` in apps/server/install.sh, guide in
   docs/fleet.md): a server joins with its own agent token; a systemd timer syncs every 30 s,
   adding/removing customers live through Xray's API, restarting the Turbo inbound after removals
@@ -58,25 +69,18 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **Account API, follow-ups:**
-   - Account recovery from the Paddle receipt (check what the receipt actually shows: transaction
-     id? subscription id?)
-   - Paddle checkout page on our own domain (or server-created transactions)
-   - Deployment: small EU server, Caddy in front with no access log, backups of the DB and,
-     separately, the pepper
-   - Pruning: exposures older than ~90 days, paddle_events older than ~30 days
-2. **Onboarding servers** — a few servers built into the app, running the same disguises, that
+1. **Onboarding servers** — a few servers built into the app, running the same disguises, that
    only reach the account API (and the payment page): Xray routing on a separate inbound,
    everything else blackholed. Used for sign-up, payment and fresh servers from inside China.
-3. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
+2. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
    a monitoring/alert when a server's agent hasn't synced for a while. Notes from the Xray
    experiments are in "Research notes" below.
-4. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
+3. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
    in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
-5. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-6. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+4. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+5. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
    **"before you travel" check** in the app (sign in, connect once, store everything).
-7. **App integration** — sign-in screen with the account number, fetch the server list
+6. **App integration** — sign-in screen with the account number, fetch the server list
    through the tunnel every 15–30 min, show plan/data used, device list.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
@@ -88,9 +92,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-8. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+7. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-9. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+8. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 
