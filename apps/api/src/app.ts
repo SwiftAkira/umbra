@@ -8,6 +8,7 @@
  *                                 key to its part of the backup lists
  *   GET    /v1/list              the signed backup server list (public; each group's part encrypted)
  *   POST   /v1/servers/:id/unreachable  "couldn't reach this one, got through another": blocked?
+ *   POST   /v1/account/outage           minutes per day Umbra didn't work for this device (the promise)
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
@@ -34,6 +35,7 @@
  *   DELETE /internal/onboarding/:id     retire one
  *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
  *   GET    /internal/crackdown          crackdown mode now, and the owners' switch
+ *   GET    /internal/promise?month=     accounts that had Umbra down for more than a day that month
  *   PUT    /internal/crackdown          {on, hours, note?}: turn it on (or off) by hand for a while
  *   DELETE /internal/crackdown          back to automatic (sensitive dates, waves of blocks)
  *   GET    /internal/servers            every server and when its agent last checked in
@@ -98,6 +100,12 @@ export function forwardedFor(header: string | undefined): string {
   const parts = (header ?? "").split(",").map((p) => p.trim()).filter(Boolean);
   return parts[parts.length - 1] ?? "unknown";
 }
+
+/**
+ * The promise: if Umbra doesn't work for you for more than a day in a month (the network works,
+ * no Umbra route does), that month is free. Apps report the minutes; the owners refund in Paddle.
+ */
+export const PROMISE_MINUTES = 24 * 60;
 
 /** How often the app should fetch its server list again */
 export const REFRESH_SECONDS = 30 * 60;
@@ -219,6 +227,8 @@ export function createApp({
   const reportsPerAccount = new RateLimiter(10, 3600_000, now);
   // Billing changes reach Paddle (and can charge a card): a few per account per hour
   const billingPerAccount = new RateLimiter(10, 3600_000, now);
+  // Outage reports: every 15 minutes or so per device
+  const outagesPerAccount = new RateLimiter(30, 3600_000, now);
 
   // The signed backup list (null without a signing key)
   const backupList: (() => SignedList) | null =
@@ -263,6 +273,11 @@ export function createApp({
         limit_reached: overDataLimit(a, used),
         resets_on: nextMonthStart(),
       },
+      // The promise, this month: how long Umbra didn't work for this account
+      outage: (() => {
+        const minutes = store.outageMinutes(a.id, month());
+        return { month_minutes: minutes, promise_minutes: PROMISE_MINUTES, qualifies: minutes >= PROMISE_MINUTES };
+      })(),
     };
   }
 
@@ -526,6 +541,39 @@ export function createApp({
 
   // The app couldn't connect to this server but got through another one: from inside a
   // censored network that almost always means the server's address is blocked there.
+  // The promise: this device's minutes per day when it wanted Umbra and nothing got through while
+  // the network itself worked. {days: {"2026-11-13": 95, …}}, each a running total for that day.
+  app.post("/v1/account/outage", async (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "unauthorized" }, 401);
+    if (!outagesPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
+    const days = (await readJson(c))?.days;
+    if (!days || typeof days !== "object" || Array.isArray(days)) return c.json({ error: "bad_request" }, 400);
+    const entries = Object.entries(days as Json);
+    const today = Math.floor(now() / 86400_000) * 86400; // midnight UTC
+    const valid = (day: string, minutes: unknown) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 0 || minutes > PROMISE_MINUTES) return false;
+      const t = Date.parse(`${day}T00:00:00Z`) / 1000;
+      return Number.isFinite(t) && new Date(t * 1000).toISOString().startsWith(day) && t >= today - 40 * 86400 && t <= today + 86400;
+    };
+    if (entries.length > 45 || !entries.every(([d, m]) => valid(d, m))) return c.json({ error: "bad_request" }, 400);
+    const months = [...new Set(entries.map(([d]) => d.slice(0, 7)))];
+    const before = new Map(months.map((m) => [m, store.outageMinutes(me.account.id, m)]));
+    store.tx(() => {
+      for (const [day, minutes] of entries) if ((minutes as number) > 0) store.recordOutage(me.account.id, day, minutes as number);
+    });
+    // Tell the owners once, when an account goes past a day in a month
+    for (const m of months) {
+      const after = store.outageMinutes(me.account.id, m);
+      if (before.get(m)! < PROMISE_MINUTES && after >= PROMISE_MINUTES) {
+        await notify(
+          `🤝 Account ${me.account.id} has had Umbra down for ${Math.round(after / 60)} h in ${m}: the promise says that month is free (GET /internal/promise?month=${m})`,
+        ).catch(() => undefined);
+      }
+    }
+    return c.json({ ok: true, month_minutes: store.outageMinutes(me.account.id, month()) });
+  });
+
   app.post("/v1/servers/:id/unreachable", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
@@ -757,6 +805,25 @@ export function createApp({
   });
 
   app.get("/internal/rotations", (c) => c.json({ rotations: store.recentRotations(50).map(rotationJson) }));
+
+  // The promise: who had Umbra down for more than a day in a month, to refund in Paddle
+  app.get("/internal/promise", (c) => {
+    const m = c.req.query("month") ?? month();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) return c.json({ error: "bad_request", expected: "month=YYYY-MM" }, 400);
+    return c.json({
+      month: m,
+      promise_minutes: PROMISE_MINUTES,
+      accounts: store.outagesOver(m, PROMISE_MINUTES).map(({ account, minutes, days }) => ({
+        account_id: account.id,
+        minutes,
+        days,
+        plan: account.plan,
+        billing: account.billing,
+        paddle_subscription_id: account.paddleSubscriptionId,
+        paddle_customer_id: account.paddleCustomerId,
+      })),
+    });
+  });
 
   // Crackdown mode: what it is now, and the owners' switch (on, or off, for some hours)
   app.get("/internal/crackdown", (c) => c.json({ current: currentCrackdown(store, nowSec()), manual: manualCrackdown(store) }));

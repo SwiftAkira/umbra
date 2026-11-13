@@ -51,6 +51,8 @@ interface ConnectionState {
   purpose: "normal" | "onboarding";
   /** Crackdown mode left the less stealthy ways in out of this connection (see lib/account/crackdown) */
   narrowed: boolean;
+  /** When the person last tried to connect (ms): the promise counts failed tries for a while */
+  attemptAt: number | null;
 }
 
 export const HISTORY_SECONDS = 90;
@@ -78,6 +80,7 @@ export const useConnection = create<ConnectionState>()(() => ({
   sessionServers: [],
   purpose: "normal",
   narrowed: false,
+  attemptAt: null,
   ...initialLive,
 }));
 
@@ -421,6 +424,7 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
     purpose,
     narrowed: list.length < chosen.length,
+    attemptAt: Date.now(),
   });
   noneAliveSince = null;
 

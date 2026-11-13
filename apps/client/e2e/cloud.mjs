@@ -13,6 +13,8 @@
  *      backup list on a mirror
  *   8. crackdown mode, turned on while the app still can't reach Umbra Cloud: the list brings it, the
  *      app says so in one sentence and connects through the stealthiest ways in only
+ *   9. the promise: connected, nothing gets through, the network works: the app counts the time,
+ *      reports it, and the account card says so; past a day, "this month is on us"
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -304,6 +306,44 @@ try {
   noErrors(dark.page, "crackdown");
   await dark.ctx.close();
   ok("the list carries crackdown mode; one sentence on Home; 8 stealthy ways in, no Turbo");
+
+  /* 9 ------------------------------------------------------------------ */
+  step("the promise");
+  // ?unreachable: the tunnel comes up but nothing gets through; ?minute=150: the clock runs fast
+  const down = await newPage();
+  await down.page.goto(`${APP}/?unreachable&minute=150`);
+  await down.page.getByRole("button", { name: "Get Umbra Cloud" }).click();
+  await down.page.getByRole("button", { name: /Create an account/ }).click();
+  await down.page.getByLabel("I've saved my account number").check();
+  await down.page.getByRole("button", { name: "Continue", exact: true }).click();
+  await down.page.locator(".plan__perks").first().waitFor();
+  await down.page.getByText("Our promise: if Umbra doesn't work for you for more than a day in a month, that month is free.").waitFor();
+  const downCheckout = down.ctx.waitForEvent("page");
+  await down.page.getByRole("button", { name: "Continue to payment" }).click();
+  const downPay = await downCheckout;
+  await downPay.getByRole("button", { name: "Pay (test)" }).click();
+  await downPay.getByText("Paid ✓").waitFor();
+  await downPay.close();
+  await down.page.locator(".cloud__done").waitFor({ timeout: 20_000 });
+  await down.page.getByRole("button", { name: "Connect now" }).click();
+  await down.page.locator(".hero__title", { hasText: "Server not answering" }).waitFor({ timeout: 40_000 });
+  await down.page.getByRole("button", { name: "Settings" }).first().click();
+  await down.page.locator(".cloudcard__promise", { hasText: /Umbra didn't work for you for \d+ min this month/ }).waitFor({ timeout: 60_000 });
+  // Past a day (another device of the account saw more): this month is on us
+  const deviceToken = await down.page.evaluate(() => JSON.parse(localStorage.getItem("umbra.account")).state.token);
+  const today = new Date().toISOString().slice(0, 10);
+  const big = await fetch(`${API}/v1/account/outage`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${deviceToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ days: { [today]: 1440 } }),
+  });
+  expect(big.ok, `reporting failed (${big.status})`);
+  await down.page.getByRole("button", { name: "Refresh" }).click();
+  await down.page.getByText("This month is on us").waitFor({ timeout: 15_000 });
+  await down.page.getByText("That's more than a day, so we'll refund this month.", { exact: false }).waitFor();
+  noErrors(down.page, "promise");
+  await down.ctx.close();
+  ok("the promise on the plans; dead tunnel + working network → minutes counted and reported → the card; past a day → on us");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

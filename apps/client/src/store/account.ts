@@ -25,6 +25,7 @@ import { engine, type HttpRequest, type Platform } from "../lib/engine";
 import { fetchLists, fillLinks, LIST_KEY, LIST_URLS, readGroup } from "../lib/account/backup";
 import { hasOnboarding, onboardingServers, setSignupLinks } from "../lib/account/onboarding";
 import { crackdownOn, parseCrackdown } from "../lib/account/crackdown";
+import { addMinute, countsAsDown, dayOf, NETWORK_PROBES, unsent } from "../lib/account/outage";
 import { setCrackdown, useCrackdown } from "./crackdown";
 import { connect, disconnect, onConnected, onMetrics, useConnection } from "./connection";
 import { useServers } from "./servers";
@@ -55,6 +56,9 @@ export interface AccountState {
   mirrors: string[];
   listAt: number | null;
   signupLinks: string[];
+  /** The promise: minutes per day Umbra didn't work here, and what the API has heard of them */
+  outage: Record<string, number>;
+  outageSent: Record<string, number>;
 }
 
 const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
@@ -71,6 +75,8 @@ const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
   mirrors: [],
   listAt: null,
   signupLinks: [],
+  outage: {},
+  outageSent: {},
 };
 
 export const useAccount = create<AccountState>()(
@@ -213,6 +219,38 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
     if (!o.quiet) toast({ kind: "error", title: "Couldn't update servers", body: describeError(e) });
     return false;
   }
+}
+
+/** Can this device reach a big website directly? (Then a dead tunnel is Umbra's fault, not the network's) */
+async function networkWorks(): Promise<boolean> {
+  const tries = NETWORK_PROBES.map((url) =>
+    engine.httpRequest({ url, method: "GET", headers: {}, timeoutMs: 8000, direct: true }).then((r) => (r.status > 0 && r.status < 500 ? true : Promise.reject())),
+  );
+  return Promise.any(tries).catch(() => false);
+}
+
+/** One minute of the promise's clock: counted if Umbra Cloud should work right now and doesn't */
+export async function countOutageMinute(now = Date.now()): Promise<boolean> {
+  const s = get();
+  if (!signedIn(s) || !s.summary?.active) return false;
+  const c = useConnection.getState();
+  const servers = useServers.getState().servers;
+  const cloud = c.sessionServers.some((x) => servers.find((e) => e.id === x.serverId)?.cloudServerId);
+  if (c.purpose !== "normal" || !countsAsDown({ state: c.state, reachable: c.reachable, attemptAt: c.attemptAt, cloud, now })) return false;
+  if (!(await networkWorks())) return false;
+  set({ outage: addMinute(get().outage, dayOf(now)) });
+  return true;
+}
+
+/** Tells the account API about minutes it hasn't heard of yet (it keeps the most per day) */
+export async function reportOutage(): Promise<void> {
+  const s = get();
+  if (!signedIn(s)) return;
+  const days = unsent(s.outage, s.outageSent);
+  if (!Object.keys(days).length) return;
+  await api().reportOutage(days);
+  set({ outageSent: { ...get().outageSent, ...days } });
+  void refreshAccount().catch(() => undefined);
 }
 
 /**
@@ -400,6 +438,17 @@ export function initAccount(): void {
     backupsAt = Date.now();
     void refreshFromBackups().catch(() => undefined);
   }, 60_000);
+
+  // The promise: count the minutes Umbra Cloud should work and doesn't, report them now and then.
+  // The browser preview can run this clock faster for its tests (dev builds only: ?minute=200).
+  const minute = (import.meta.env.DEV && Number(new URLSearchParams(globalThis.location?.search ?? "").get("minute"))) || 60_000;
+  setInterval(() => void countOutageMinute().catch(() => undefined), minute);
+  let outageReportAt = 0;
+  setInterval(() => {
+    if (Date.now() - outageReportAt < 15 * minute) return;
+    outageReportAt = Date.now();
+    void reportOutage().catch(() => undefined);
+  }, minute);
 
   // A fresh tunnel: fetch through it if the list is more than a few minutes old
   onConnected(() => {

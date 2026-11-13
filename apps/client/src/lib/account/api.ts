@@ -28,6 +28,8 @@ export interface AccountSummary {
   device_limit: number;
   devices: DeviceInfo[];
   data: { month: string; used_bytes: number; limit_bytes: number | null; limit_reached: boolean; resets_on: string };
+  /** The promise: how long Umbra didn't work for this account this month (minutes) */
+  outage?: { month_minutes: number; promise_minutes: number; qualifies: boolean };
 }
 
 export interface CloudServer {
@@ -110,6 +112,7 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
     portal: () => call<{ url: string }>("POST", "/v1/account/portal"),
     changePlan: (plan: PlanId, billing: Billing) => call<{ ok: boolean }>("POST", "/v1/account/plan", { plan, billing }),
     reportUnreachable: (serverId: string) => call<{ ok: boolean }>("POST", `/v1/servers/${encodeURIComponent(serverId)}/unreachable`),
+    reportOutage: (days: Record<string, number>) => call<{ ok: boolean; month_minutes: number }>("POST", "/v1/account/outage", { days }),
   };
 }
 

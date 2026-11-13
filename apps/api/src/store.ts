@@ -15,6 +15,8 @@
  *   rotations      servers being replaced by new ones (new address), step by step
  *   blocked_ranges /24s where one of our servers got blocked, so a new server avoids them
  *   settings       switches the owners set at runtime (crackdown mode by hand)
+ *   outages        minutes per account per day when Umbra didn't work for it (the promise:
+ *                  more than a day in a month, and that month is free)
  *
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
@@ -136,6 +138,12 @@ CREATE TABLE IF NOT EXISTS paddle_events (
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outages (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  day        TEXT NOT NULL,
+  minutes    INTEGER NOT NULL,
+  PRIMARY KEY (account_id, day)
 );
 `;
 
@@ -569,6 +577,37 @@ export class Store {
     return Number(this.get("SELECT COUNT(*) AS n FROM servers WHERE active = 1 AND retire_at IS NULL")!.n);
   }
 
+  /* the promise: minutes Umbra didn't work, per account and day ----------- */
+
+  /** Keeps the most any device reported for that day (each device reports its own running total) */
+  recordOutage(accountId: string, day: string, minutes: number): void {
+    this.run(
+      `INSERT INTO outages (account_id, day, minutes) VALUES (?, ?, ?)
+       ON CONFLICT(account_id, day) DO UPDATE SET minutes = MAX(minutes, excluded.minutes)`,
+      accountId,
+      day,
+      minutes,
+    );
+  }
+
+  /** Minutes in a month ("2026-11") */
+  outageMinutes(accountId: string, month: string): number {
+    return Number(this.get("SELECT COALESCE(SUM(minutes), 0) AS m FROM outages WHERE account_id = ? AND day LIKE ?", accountId, `${month}-%`)!.m);
+  }
+
+  /** Accounts with at least `minMinutes` in a month, most first */
+  outagesOver(month: string, minMinutes: number): { account: Account; minutes: number; days: number }[] {
+    return this.all(
+      `SELECT account_id, SUM(minutes) AS m, COUNT(*) AS d FROM outages WHERE day LIKE ?
+       GROUP BY account_id HAVING SUM(minutes) >= ? ORDER BY m DESC`,
+      `${month}-%`,
+      minMinutes,
+    ).flatMap((r) => {
+      const account = this.accountById(str(r.account_id));
+      return account ? [{ account, minutes: Number(r.m), days: Number(r.d) }] : [];
+    });
+  }
+
   /* settings ------------------------------------------------------------ */
 
   setting(key: string): string | null {
@@ -882,6 +921,8 @@ export class Store {
     usage: number;
     fleet: number;
   } {
+    // Outage days go with the data use of their month
+    this.run("DELETE FROM outages WHERE day < ?", `${o.usageBefore}-01`);
     const day = 86400;
     return {
       events: this.run("DELETE FROM paddle_events WHERE received_day < ?", o.eventsBefore),

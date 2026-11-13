@@ -3,12 +3,29 @@
  * choosing a plan and paying (in the browser), and the account card in Settings.
  */
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeftRight, Check, Cloud, Copy, CreditCard, DoorOpen, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Check,
+  Cloud,
+  Copy,
+  CreditCard,
+  DoorOpen,
+  Eye,
+  EyeOff,
+  HeartHandshake,
+  KeyRound,
+  LogOut,
+  MonitorSmartphone,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, NetworkError, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
 import { hasOnboarding } from "../lib/account/onboarding";
 import { euro, formatData, PLANS, yearlySaving } from "../lib/account/plans";
+import { formatOutage } from "../lib/account/outage";
 import { writeClipboard } from "../lib/clipboard";
 import { relativeTime } from "../lib/format";
 import { haptic } from "../lib/haptics";
@@ -423,6 +440,10 @@ export function CloudSheet() {
                   </button>
                 ))}
               </div>
+              <p className="cloud__promise">
+                <HeartHandshake size={15} aria-hidden /> Our promise: if Umbra doesn't work for you for more than a day in a month, that
+                month is free.
+              </p>
               {current ? (
                 <>
                   <button type="button" className="btn btn--primary btn--block" disabled={busy || isCurrent} onClick={() => void doChange()}>
@@ -651,6 +672,20 @@ export function CloudCard() {
             {!expert && ` · ${s.devices.length} of ${s.device_limit} devices`}
           </span>
         </div>
+      )}
+      {s?.outage && s.outage.qualifies ? (
+        <Row
+          icon={<HeartHandshake size={17} />}
+          title="This month is on us"
+          hint={`Umbra didn't work for you for ${formatOutage(s.outage.month_minutes)} this month. That's more than a day, so we'll refund this month.`}
+        />
+      ) : (
+        s?.outage &&
+        s.outage.month_minutes >= 30 && (
+          <p className="faint cloudcard__promise">
+            Umbra didn't work for you for {formatOutage(s.outage.month_minutes)} this month. More than a day, and this month is free.
+          </p>
+        )
       )}
       {a.serversError === "data_limit_reached" && <p className="cloud__error">This month's data is used up. It resets on {s?.data.resets_on}.</p>}
       {a.serversError === "network" && hasOnboarding() && (

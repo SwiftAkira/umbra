@@ -37,6 +37,7 @@ Things to try:
 | Blocked network | Open <http://127.0.0.1:1420/?blocked> (the preview pretends Umbra Cloud can't be reached directly) → Get Umbra Cloud → Create an account → **Connect through a sign-up server** → sign up and pay → the app switches to the new servers by itself |
 | Umbra Cloud goes dark | Sign up and pay; add a server (below); then open <http://127.0.0.1:1420/?blocked>: the app can't reach Umbra Cloud and finds the new server in the signed backup list on the demo's mirror (Locations shows Osaka) |
 | Crackdown mode | `curl -X PUT -H "Authorization: Bearer <admin token>" -H 'content-type: application/json' http://127.0.0.1:8787/internal/crackdown -d '{"on": true, "hours": 6}'`, then Settings → Umbra Cloud → Refresh: Home says censors are stricter than usual, and connecting leaves Turbo out |
+| The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
 
 Adding a server to the demo (as a rotation would), with the admin token the demo prints:

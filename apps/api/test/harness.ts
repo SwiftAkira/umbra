@@ -167,7 +167,7 @@ export function harness(o: { config?: Partial<Config>; providers?: Provider[]; s
     expect(l.status).toBe(201);
     const accountId = l.json.account.account_id as string;
     await pay(accountId, `sub_${++subN}`, price);
-    return { token: l.json.device_token as string, accountId };
+    return { token: l.json.device_token as string, accountId, number: number as string };
   }
 
   /** Registers a server the manual way (admin PUT) */
