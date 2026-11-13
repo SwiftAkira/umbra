@@ -41,7 +41,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
   3-day grace), data limits from fleet usage reports, fleet endpoints, rate limits in memory,
   no request logs. 25 tests in apps/api/test. See apps/api/README.md.
 - **Test builds from `dev`** (commits 2c07519, 52236e4): first run failed only on Linux (RPM
-  refuses `-` in versions); fixed by building just .deb + AppImage for test builds.
+  refuses `-` in versions); fixed by building just .deb + AppImage for test builds. Verified:
+  `dev-build` pre-release "Umbra test build 0.1.6-52" has every installer plus latest.json and
+  android-update.json, and the public "latest" release is still v0.1.5.
 - **Research** (summarised below).
 - **Business case** with costs and revenue for 1k–1M users, as a shared page (outside the repo).
 
