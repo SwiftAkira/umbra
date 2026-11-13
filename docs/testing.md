@@ -33,6 +33,11 @@ Things to try:
 | Mistakes | A wrong number; 6 new accounts within an hour (the limit is the real one: restart the demo to reset it) |
 | Not paid yet | Close the "Finish paying" screen before paying: Settings shows "No active plan" with **Choose a plan** |
 
+Everything goes through the app's own address (the API at `/demo/api`, the checkout at
+`/demo/pay`), so the demo also works when it runs on another machine and you look at it through
+a preview or a tunnel: start it with `pnpm demo --expose` there (it then answers on every network
+interface, so only do that on a machine you trust).
+
 In the browser the connection itself is simulated (the "Protected" screens, speeds and
 locations are made up), and the demo servers have made-up addresses.
 

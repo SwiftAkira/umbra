@@ -8,6 +8,13 @@ const { version } = JSON.parse(readFileSync(new URL("./package.json", import.met
 // Tauri sets TAURI_DEV_HOST when running on a phone/emulator so the device can reach the dev server
 const host = process.env.TAURI_DEV_HOST;
 
+// `pnpm demo` (apps/api/scripts/demo.ts): the account API and the test checkout are served
+// through this dev server, so the demo works from one address (also behind a preview proxy)
+const demo = process.env.UMBRA_DEMO_API_PORT
+  ? { api: Number(process.env.UMBRA_DEMO_API_PORT), pay: Number(process.env.UMBRA_DEMO_PAY_PORT), expose: process.env.UMBRA_DEMO_EXPOSE === "1" }
+  : null;
+const strip = (prefix: string) => (path: string) => path.slice(prefix.length) || "/";
+
 export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(version) },
@@ -15,9 +22,16 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    host: host || (demo?.expose ? "0.0.0.0" : false),
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
+    ...(demo && {
+      allowedHosts: demo.expose ? true : undefined,
+      proxy: {
+        "/demo/api": { target: `http://127.0.0.1:${demo.api}`, rewrite: strip("/demo/api") },
+        "/demo/pay": { target: `http://127.0.0.1:${demo.pay}`, rewrite: strip("/demo/pay"), headers: { "x-umbra-demo": "1" } },
+      },
+    }),
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {

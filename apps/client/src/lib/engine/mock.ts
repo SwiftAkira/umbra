@@ -167,7 +167,17 @@ export class MockEngine implements VpnEngine {
   }
 
   async openUrl(url: string) {
-    window.open(url, "_blank", "noopener");
+    // `pnpm demo` serves its test checkout through this page's own server: open it from here
+    // (which also works when the preview is reached through a proxy under another address)
+    let target = url;
+    try {
+      const u = new URL(url);
+      if (u.pathname.startsWith("/demo/pay/")) target = new URL(u.pathname + u.search, location.origin).toString();
+    } catch {
+      /* not a URL: let the browser complain */
+    }
+    // Where new tabs can't open (some embedded previews), go there in this one: the paid page links back
+    if (!window.open(target, "_blank")) location.assign(target);
   }
 
   async tcpPing() {
