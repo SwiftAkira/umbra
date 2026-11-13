@@ -68,6 +68,16 @@ export interface HttpResult {
   body: string;
 }
 
+/** Any HTTP request (the account API). Through the tunnel unless `direct`. */
+export interface HttpRequest {
+  url: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs: number;
+  direct?: boolean;
+}
+
 export interface VpnEngine {
   capabilities(): Promise<EngineCapabilities>;
   connect(req: ConnectRequest): Promise<void>;
@@ -82,6 +92,10 @@ export interface VpnEngine {
    * (used to fetch subscriptions before connecting).
    */
   httpGet(url: string, timeoutMs: number, direct?: boolean): Promise<HttpResult>;
+  /** Any request with a method, headers and a body; the response body is capped at 1 MiB */
+  httpRequest(req: HttpRequest): Promise<HttpResult>;
+  /** Opens a web page in the system's browser (https only), e.g. the checkout */
+  openUrl(url: string): Promise<void>;
   /** Plain TCP handshake time to a server (not through the tunnel); -1 on failure */
   tcpPing(host: string, port: number, timeoutMs: number): Promise<number>;
   /** Recent core log lines (newest last) */

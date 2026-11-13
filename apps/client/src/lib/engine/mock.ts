@@ -2,6 +2,7 @@ import type {
   ConnectRequest,
   EngineCapabilities,
   EngineStatus,
+  HttpRequest,
   HttpResult,
   VpnEngine,
   XrayMetrics,
@@ -147,6 +148,26 @@ export class MockEngine implements VpnEngine {
       };
     }
     return { status: 204, body: "" };
+  }
+
+  /**
+   * The browser preview makes real requests: with `pnpm demo` they reach the account API running
+   * on this computer (which allows the preview's origin), so signing up and paying can be clicked
+   * through for real while the tunnel itself stays simulated.
+   */
+  async httpRequest(req: HttpRequest): Promise<HttpResult> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), req.timeoutMs);
+    try {
+      const res = await fetch(req.url, { method: req.method ?? "GET", headers: req.headers, body: req.body, signal: ctrl.signal });
+      return { status: res.status, body: (await res.text()).slice(0, 1 << 20) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async openUrl(url: string) {
+    window.open(url, "_blank", "noopener");
   }
 
   async tcpPing() {

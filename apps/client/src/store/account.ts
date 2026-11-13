@@ -1,0 +1,273 @@
+/**
+ * Umbra Cloud on this device: the account number, this device's token, the plan and data
+ * used, and the cloud servers (kept in the server list like a subscription, refreshed every
+ * 30 minutes and whenever the tunnel comes up).
+ *
+ * Talking to the account API goes through the tunnel while connected (from inside a censored
+ * network that's the only way through), and directly otherwise; if one way fails, the other is
+ * tried once.
+ */
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import {
+  accountApi,
+  ApiError,
+  describeError,
+  formatAccountNumber,
+  type AccountSummary,
+  type Billing,
+  type DeviceInfo,
+  type PlanId,
+} from "../lib/account/api";
+import { unreachableCloudServers } from "../lib/account/blocked";
+import { engine, type HttpRequest, type Platform } from "../lib/engine";
+import { onConnected, onMetrics, useConnection } from "./connection";
+import { CLOUD, useServers } from "./servers";
+import { toast } from "./toast";
+
+/** The account API's address: set at build time; Settings → Advanced can change it (testing, staging) */
+export const DEFAULT_API: string = import.meta.env.VITE_UMBRA_API ?? "";
+
+export interface AccountState {
+  apiUrl: string;
+  /** This device's token (umb_…), while signed in */
+  token: string | null;
+  /** "1234 5678 9012 3456": the only way into the account, shown in the app so it can be saved */
+  number: string | null;
+  deviceId: string | null;
+  summary: AccountSummary | null;
+  /** When the cloud server list was last fetched, and how often to fetch it (seconds) */
+  serversAt: number | null;
+  refreshAfter: number;
+  /** Why the last server list fetch failed, if it did (payment_required, data_limit_reached, network…) */
+  serversError: string | null;
+  /** Cloud server id → when this device last reported it unreachable (ms) */
+  reported: Record<string, number>;
+}
+
+const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
+  token: null,
+  number: null,
+  deviceId: null,
+  summary: null,
+  serversAt: null,
+  refreshAfter: 1800,
+  serversError: null,
+  reported: {},
+};
+
+export const useAccount = create<AccountState>()(
+  persist((): AccountState => ({ apiUrl: DEFAULT_API, ...SIGNED_OUT }), { name: "umbra.account", version: 1 }),
+);
+
+const set = useAccount.setState;
+const get = useAccount.getState;
+
+export const signedIn = (s: AccountState = get()) => s.token !== null;
+
+/** Through the tunnel while connected, else directly; the other way once if the first fails */
+async function transport(req: HttpRequest) {
+  const viaTunnel = useConnection.getState().state === "connected";
+  try {
+    return await engine.httpRequest({ ...req, direct: !viaTunnel });
+  } catch (e) {
+    if (!viaTunnel) throw e;
+    return engine.httpRequest({ ...req, direct: true });
+  }
+}
+
+const api = () => accountApi(get().apiUrl, transport, () => get().token);
+
+const DEVICE_NAMES: Record<Platform, string> = {
+  macos: "Mac",
+  windows: "Windows PC",
+  linux: "Linux computer",
+  android: "Android phone",
+  ios: "iPhone",
+  web: "Browser",
+};
+
+function thisDevice(): { name: string; platform: string } {
+  const p = useConnection.getState().caps?.platform ?? "web";
+  return { name: DEVICE_NAMES[p] ?? "Device", platform: p === "web" ? "other" : p };
+}
+
+/** Forgets the account on this device (and its cloud servers) */
+function forget() {
+  set({ ...SIGNED_OUT });
+  useServers.getState().replaceCloudServers([]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Actions                                                             */
+/* ------------------------------------------------------------------ */
+
+/** A new account; its number is shown once and kept here. Not signed in yet. */
+export async function createAccount(): Promise<string> {
+  const { account_number } = await api().createAccount();
+  set({ ...SIGNED_OUT, number: account_number });
+  return account_number;
+}
+
+export type SignInResult = { ok: true; active: boolean } | { ok: false; limit: number; devices: DeviceInfo[] };
+
+/**
+ * Signs this device in. At the plan's device limit it answers with the devices instead, and
+ * calling again with `replaceDeviceId` signs that one out to make room.
+ */
+export async function signIn(number: string, replaceDeviceId?: string): Promise<SignInResult> {
+  const me = thisDevice();
+  try {
+    const r = await api().login(number.replace(/\D/g, ""), me.name, me.platform, replaceDeviceId);
+    set({ token: r.device_token, number: formatAccountNumber(number), deviceId: r.device.id, summary: r.account, serversError: null });
+    if (r.account.active) await refreshServers({ quiet: true });
+    return { ok: true, active: r.account.active };
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "device_limit") {
+      return { ok: false, limit: Number(e.data?.limit ?? 0), devices: (e.data?.devices as DeviceInfo[] | undefined) ?? [] };
+    }
+    throw e;
+  }
+}
+
+/** Plan, access, devices and data used */
+export async function refreshAccount(): Promise<AccountSummary | null> {
+  if (!signedIn()) return null;
+  try {
+    const summary = await api().account();
+    set({ summary });
+    return summary;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      forget();
+      toast({ kind: "info", title: "Signed out", body: "This device was signed out of Umbra Cloud." });
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Fetches the cloud servers into the server list; keeps the old ones if the API can't be reached */
+export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boolean> {
+  if (!signedIn()) return false;
+  try {
+    const r = await api().servers();
+    const { count } = useServers.getState().replaceCloudServers(r.servers);
+    set({ serversAt: Date.now(), refreshAfter: r.refresh_after || 1800, serversError: null });
+    if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: `${count} way${count === 1 ? "" : "s"} to connect` });
+    return count > 0;
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 401) {
+        forget();
+        toast({ kind: "info", title: "Signed out", body: "This device was signed out of Umbra Cloud." });
+        return false;
+      }
+      // No plan, or the data is used up: these servers would refuse us anyway
+      if (e.code === "payment_required" || e.code === "data_limit_reached") useServers.getState().replaceCloudServers([]);
+      set({ serversError: e.code });
+    } else {
+      set({ serversError: "network" });
+    }
+    if (!o.quiet) toast({ kind: "error", title: "Couldn't update servers", body: describeError(e) });
+    return false;
+  }
+}
+
+/** Signs this device out (and tells the API, if it can be reached) */
+export async function signOut(): Promise<void> {
+  const id = get().deviceId;
+  if (id) await api().removeDevice(id).catch(() => undefined);
+  forget();
+}
+
+/** Signs another device out */
+export async function removeDevice(id: string): Promise<void> {
+  if (id === get().deviceId) return signOut();
+  await api().removeDevice(id);
+  await refreshAccount();
+}
+
+/** A new account number (if the old one leaked); the old one stops working, devices stay signed in */
+export async function newAccountNumber(): Promise<string> {
+  const { account_number } = await api().newNumber();
+  set({ number: account_number });
+  return account_number;
+}
+
+/** Opens the checkout for a plan in the browser */
+export async function startCheckout(plan: PlanId, billing: Billing): Promise<void> {
+  const { url } = await api().checkout(plan, billing);
+  await engine.openUrl(url);
+}
+
+/**
+ * After the checkout opened: checks every few seconds until the payment arrives (Paddle tells
+ * the API within seconds), then fetches the servers. False if stopped or after 20 minutes.
+ */
+export async function waitForPayment(signal: AbortSignal): Promise<boolean> {
+  const until = Date.now() + 20 * 60_000;
+  while (!signal.aborted && Date.now() < until) {
+    try {
+      const s = await refreshAccount();
+      if (!s) return false;
+      if (s.active) {
+        await refreshServers({ quiet: true });
+        return true;
+      }
+    } catch {
+      /* keep trying */
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* Keeping it fresh                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Cloud server id → since when every way into it has failed (memory only) */
+const deadSince = new Map<string, number>();
+const REPORT_AFTER_MS = 2 * 60_000;
+let started = false;
+
+/** At app start: refresh now, every minute check whether it's time again, and watch the tunnel */
+export function initAccount(): void {
+  if (started) return;
+  started = true;
+
+  const due = () => {
+    const s = get();
+    return signedIn(s) && (s.serversAt === null || Date.now() - s.serversAt > s.refreshAfter * 1000);
+  };
+  const refresh = () => {
+    void refreshAccount()
+      .then((summary) => (summary?.active || useServers.getState().servers.some((x) => x.subscriptionId === CLOUD) ? refreshServers({ quiet: true }) : false))
+      .catch(() => undefined);
+  };
+  if (signedIn()) refresh();
+  setInterval(() => due() && refresh(), 60_000);
+
+  // A fresh tunnel: fetch through it if the list is more than a few minutes old
+  onConnected(() => {
+    const s = get();
+    if (signedIn(s) && (s.serversAt === null || Date.now() - s.serversAt > 5 * 60_000)) refresh();
+  });
+
+  // A cloud server that can't be reached while others work, for 2 minutes: tell the API (once an hour)
+  onMetrics((m, session) => {
+    const s = get();
+    if (!signedIn(s)) return;
+    const now = Date.now();
+    const dead = new Set(unreachableCloudServers(m?.observatory, session, useServers.getState().servers));
+    for (const id of [...deadSince.keys()]) if (!dead.has(id)) deadSince.delete(id);
+    for (const id of dead) {
+      const since = deadSince.get(id) ?? now;
+      deadSince.set(id, since);
+      if (now - since < REPORT_AFTER_MS || now - (s.reported[id] ?? 0) < 3600_000) continue;
+      set({ reported: { ...get().reported, [id]: now } });
+      void api().reportUnreachable(id).catch(() => undefined);
+    }
+  });
+}

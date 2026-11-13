@@ -37,6 +37,7 @@ const config: Config = {
   rotateHours: 0,
   rotateOnBlock: true,
   drainMinutes: 45,
+  corsOrigins: [],
 };
 
 const DAY = 24 * 3600;

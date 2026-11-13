@@ -6,5 +6,5 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["src", "test", "../server/test/*.mts"]
+  "include": ["src", "test", "scripts", "../server/test/*.mts"]
 }

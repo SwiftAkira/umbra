@@ -20,7 +20,8 @@ import { readClipboard, writeClipboard } from "../lib/clipboard";
 import { engine } from "../lib/engine";
 import { gradeLatency, relativeTime } from "../lib/format";
 import { reconnectIfConnected, useConnection } from "../store/connection";
-import { useServers, type ServerEntry } from "../store/servers";
+import { CLOUD, useServers, type ServerEntry } from "../store/servers";
+import { useAccount } from "../store/account";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
 import "./Servers.css";
@@ -186,6 +187,7 @@ export function Servers() {
                             <Pill tone={d.label === "Turbo" ? "warn" : d.label.startsWith("Stealth") ? "accent" : "neutral"}>
                               {d.label}
                             </Pill>
+                            {s.subscriptionId === CLOUD && <Pill>Cloud</Pill>}
                             {s.city && <span className="faint">{s.city}</span>}
                           </span>
                         </span>
@@ -217,6 +219,9 @@ export function Servers() {
 
 function EmptyServers() {
   const openAdd = useUi((s) => s.openAdd);
+  const openCloud = useUi((s) => s.openCloud);
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signedIn = useAccount((s) => s.token !== null);
   return (
     <motion.div
       className="empty glass"
@@ -239,12 +244,20 @@ function EmptyServers() {
       </div>
       <h2>Add your first server</h2>
       <p className="muted">
-        Run the Umbra installer on your home computer or server. When it finishes it shows a link and a QR code — paste
-        the link here.
+        {cloud
+          ? "Get Umbra Cloud and your servers appear here by themselves. Or run the Umbra installer on your own computer or server and paste the link it shows."
+          : "Run the Umbra installer on your home computer or server. When it finishes it shows a link and a QR code — paste the link here."}
       </p>
-      <button type="button" className="btn btn--primary" onClick={() => openAdd()}>
-        <ClipboardPaste size={18} /> Paste a link
-      </button>
+      <div className="empty__actions">
+        {cloud && (
+          <button type="button" className="btn btn--primary" onClick={() => openCloud(signedIn ? "plans" : "welcome")}>
+            <Sparkles size={18} /> {signedIn ? "Choose a plan" : "Get Umbra Cloud"}
+          </button>
+        )}
+        <button type="button" className={`btn ${cloud ? "btn--ghost" : "btn--primary"}`} onClick={() => openAdd()}>
+          <ClipboardPaste size={18} /> Paste a link
+        </button>
+      </div>
     </motion.div>
   );
 }

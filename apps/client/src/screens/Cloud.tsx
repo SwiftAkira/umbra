@@ -1,0 +1,582 @@
+/**
+ * Umbra Cloud in the app: getting an account (a number, no email, no password), signing in,
+ * choosing a plan and paying (in the browser), and the account card in Settings.
+ */
+import { AnimatePresence, motion } from "motion/react";
+import { Check, Cloud, Copy, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
+import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
+import { euro, formatData, PLANS, yearlySaving } from "../lib/account/plans";
+import { writeClipboard } from "../lib/clipboard";
+import { relativeTime } from "../lib/format";
+import { haptic } from "../lib/haptics";
+import {
+  createAccount,
+  newAccountNumber,
+  refreshAccount,
+  refreshServers,
+  removeDevice,
+  signedIn,
+  signIn,
+  signOut,
+  startCheckout,
+  useAccount,
+  waitForPayment,
+} from "../store/account";
+import { connect, useConnection } from "../store/connection";
+import { toast } from "../store/toast";
+import { useUi } from "../store/ui";
+import "./Cloud.css";
+
+/** True when this build (or Settings → Advanced) knows where Umbra Cloud is */
+export const useCloudAvailable = () => useAccount((s) => s.apiUrl.trim() !== "");
+
+const PLATFORM_LABEL: Record<string, string> = {
+  macos: "Mac",
+  windows: "Windows",
+  linux: "Linux",
+  android: "Android",
+  ios: "iPhone",
+  box: "Umbra Home",
+  other: "Other",
+};
+
+async function copy(text: string, what: string) {
+  try {
+    await writeClipboard(text);
+    haptic("light");
+    toast({ kind: "success", title: `${what} copied` });
+  } catch {
+    toast({ kind: "error", title: "Couldn't copy", body: "Select it and copy it by hand." });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The sheet: welcome → new number / sign in → plan → payment → done   */
+/* ------------------------------------------------------------------ */
+
+type Step = "welcome" | "created" | "signin" | "devices" | "plans" | "paying" | "done";
+
+const TITLES: Record<Step, string> = {
+  welcome: "Umbra Cloud",
+  created: "Your account number",
+  signin: "Sign in",
+  devices: "Too many devices",
+  plans: "Choose a plan",
+  paying: "Finish paying",
+  done: "You're in",
+};
+
+export function CloudSheet() {
+  const open = useUi((s) => s.cloud);
+  const openCloud = useUi((s) => s.openCloud);
+  const [step, setStep] = useState<Step>("welcome");
+  const [number, setNumber] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState<{ limit: number; devices: DeviceInfo[] } | null>(null);
+  const [billing, setBilling] = useState<Billing>("year");
+  const [plan, setPlan] = useState<PlanId>("umbra");
+  const waiting = useRef<AbortController | null>(null);
+
+  // Each time it opens, start where it was asked to
+  useEffect(() => {
+    if (!open) return;
+    setStep(open === "plans" ? "plans" : open === "signin" ? "signin" : "welcome");
+    setError(null);
+    setNumber(open === "signin" ? (useAccount.getState().number ?? "") : "");
+    setSaved(false);
+  }, [open]);
+
+  const close = () => {
+    waiting.current?.abort();
+    waiting.current = null;
+    openCloud(null);
+  };
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const afterSignIn = (active: boolean) => {
+    haptic("success");
+    if (active) {
+      setStep("done");
+    } else {
+      setStep("plans");
+    }
+  };
+
+  const doCreate = () =>
+    run(async () => {
+      setNumber(await createAccount());
+      setStep("created");
+    });
+
+  const doSignIn = (replace?: string) =>
+    run(async () => {
+      const r = await signIn(number, replace);
+      if (r.ok) return afterSignIn(r.active);
+      setLimit({ limit: r.limit, devices: r.devices });
+      setStep("devices");
+    });
+
+  const doPay = async () => {
+    let opened = false;
+    await run(async () => {
+      await startCheckout(plan, billing);
+      opened = true;
+    });
+    if (!opened) return;
+    setStep("paying");
+    // Not "busy" while waiting: the page can be opened again, or the sheet closed
+    const ctrl = new AbortController();
+    waiting.current = ctrl;
+    const paid = await waitForPayment(ctrl.signal);
+    if (ctrl.signal.aborted) return;
+    waiting.current = null;
+    if (paid) {
+      haptic("success");
+      setStep("done");
+    } else {
+      setError("No payment yet. If you paid, it can take a minute: check again from Settings.");
+    }
+  };
+
+  return (
+    <Sheet open={open !== null} onClose={close} title={TITLES[step]}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={step}
+          className="cloud"
+          initial={{ opacity: 0, x: 16 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -16 }}
+          transition={{ duration: 0.22, ease: EASE_OUT }}
+        >
+          {step === "welcome" && (
+            <>
+              <p className="cloud__lead">
+                Servers that keep working where VPNs are blocked, kept up to date for you. No email, no password: your
+                account is a number only you have.
+              </p>
+              <Choice icon={<Sparkles size={22} />} title="Create an account" hint="Takes a second. Then pick a plan." onClick={doCreate} disabled={busy} />
+              <Choice
+                icon={<KeyRound size={22} />}
+                title="I have an account number"
+                hint="Sign in on this device"
+                onClick={() => {
+                  setError(null);
+                  setStep("signin");
+                }}
+                disabled={busy}
+              />
+            </>
+          )}
+
+          {step === "created" && (
+            <>
+              <p className="cloud__lead">
+                This number <b>is</b> your account. Write it down or keep it in a password manager: it's the only way to
+                sign in, and nobody can look it up for you.
+              </p>
+              <button type="button" className="cloud__number mono" onClick={() => void copy(number, "Account number")}>
+                {number}
+                <Copy size={16} />
+              </button>
+              <label className="cloud__check">
+                <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+                <span>I've saved my account number</span>
+              </label>
+              <button type="button" className="btn btn--primary btn--block" disabled={!saved || busy} onClick={() => doSignIn()}>
+                {busy ? "One moment…" : "Continue"}
+              </button>
+            </>
+          )}
+
+          {step === "signin" && (
+            <form
+              className="cloud__form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (isCompleteNumber(number)) void doSignIn();
+              }}
+            >
+              <p className="cloud__lead">Enter the 16-digit account number you got when you created the account.</p>
+              <input
+                className="field cloud__input mono"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="0000 0000 0000 0000"
+                aria-label="Account number"
+                value={number}
+                onChange={(e) => {
+                  setNumber(formatAccountNumber(e.target.value));
+                  setError(null);
+                }}
+                autoFocus
+              />
+              <button type="submit" className="btn btn--primary btn--block" disabled={!isCompleteNumber(number) || busy}>
+                {busy ? "Signing in…" : "Sign in"}
+              </button>
+            </form>
+          )}
+
+          {step === "devices" && limit && (
+            <>
+              <p className="cloud__lead">
+                Your plan allows {limit.limit} device{limit.limit === 1 ? "" : "s"} at once. Sign one out to use this one
+                instead.
+              </p>
+              <ul className="cloud__devices">
+                {limit.devices.map((d) => (
+                  <li key={d.id}>
+                    <MonitorSmartphone size={18} />
+                    <span>
+                      <b>{d.name}</b>
+                      <small className="faint">
+                        {PLATFORM_LABEL[d.platform] ?? d.platform} · since {d.created_day}
+                      </small>
+                    </span>
+                    <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void doSignIn(d.id)}>
+                      Sign out
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {step === "plans" && (
+            <>
+              <Segmented
+                value={billing}
+                onChange={setBilling}
+                options={[
+                  { value: "month", label: "Monthly" },
+                  { value: "year", label: "Yearly" },
+                ]}
+              />
+              <div className="plans">
+                {PLANS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`plan ${plan === p.id ? "plan--on" : ""} ${p.featured ? "plan--featured" : ""}`}
+                    onClick={() => {
+                      haptic("selection");
+                      setPlan(p.id);
+                    }}
+                    aria-pressed={plan === p.id}
+                  >
+                    <span className="plan__head">
+                      <span className="plan__name">{p.name}</span>
+                      {p.featured && <Pill tone="accent">Recommended</Pill>}
+                    </span>
+                    <span className="plan__tagline">{p.tagline}</span>
+                    <span className="plan__price">
+                      <b className="num">{euro(billing === "year" ? p.price.year : p.price.month)}</b>
+                      <small>{billing === "year" ? "/ year" : "/ month"}</small>
+                    </span>
+                    <span className="plan__save">
+                      {billing === "year" ? `${euro(p.price.year / 12)} a month · save ${yearlySaving(p)}%` : `or ${euro(p.price.year)} a year`}
+                    </span>
+                    <ul className="plan__perks">
+                      {p.perks.map((perk) => (
+                        <li key={perk}>
+                          <Check size={14} /> {perk}
+                        </li>
+                      ))}
+                    </ul>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={doPay}>
+                {busy ? "Opening the payment page…" : "Continue to payment"}
+              </button>
+              <p className="cloud__fine faint">
+                Payment opens in your browser (Paddle, card or PayPal). 14-day money-back guarantee. Cancel any time from
+                the receipt email.
+              </p>
+            </>
+          )}
+
+          {step === "paying" && (
+            <div className="cloud__paying">
+              <motion.span
+                className="cloud__pulse"
+                animate={{ scale: [0.85, 1.15, 0.85], opacity: [0.5, 1, 0.5] }}
+                transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+              >
+                <Cloud size={28} />
+              </motion.span>
+              <p className="cloud__lead">Finish paying in your browser. This screen moves on by itself once it's done.</p>
+              <button type="button" className="btn btn--ghost btn--block" disabled={busy} onClick={() => void startCheckout(plan, billing).catch((e) => setError(describeError(e)))}>
+                Open the payment page again
+              </button>
+            </div>
+          )}
+
+          {step === "done" && <Done onClose={close} />}
+
+          <AnimatePresence>
+            {error && (
+              <motion.p className="cloud__error" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                {error}
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      </AnimatePresence>
+    </Sheet>
+  );
+}
+
+function Choice({ icon, title, hint, onClick, disabled }: { icon: ReactNode; title: string; hint: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" className="paste" onClick={onClick} disabled={disabled}>
+      <span className="paste__icon">{icon}</span>
+      <span>
+        <span className="paste__title">{title}</span>
+        <span className="paste__hint">{hint}</span>
+      </span>
+    </button>
+  );
+}
+
+function Done({ onClose }: { onClose: () => void }) {
+  const summary = useAccount((s) => s.summary);
+  const go = useUi((s) => s.go);
+  const state = useConnection((s) => s.state);
+  return (
+    <div className="cloud__done">
+      <span className="cloud__tick">
+        <Check size={30} />
+      </span>
+      <p className="cloud__lead">
+        {summary?.plan ? `${summary.plan.name} is active` : "Your plan is active"}
+        {summary?.access_until ? ` until ${new Date(summary.access_until).toLocaleDateString()}` : ""}. Your servers are in
+        the list; automatic mode picks the fastest one that works.
+      </p>
+      <button
+        type="button"
+        className="btn btn--primary btn--block"
+        onClick={() => {
+          onClose();
+          go("home");
+          if (state !== "connected") void connect();
+        }}
+      >
+        {state === "connected" ? "Done" : "Connect now"}
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings: the account card                                          */
+/* ------------------------------------------------------------------ */
+
+export function CloudCard() {
+  const available = useCloudAvailable();
+  const a = useAccount();
+  const openCloud = useUi((s) => s.openCloud);
+  const [reveal, setReveal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<"signout" | "number" | null>(null);
+  const isSignedIn = a.token !== null;
+
+  // Fresh plan, devices and data whenever the card is shown
+  useEffect(() => {
+    if (isSignedIn) void refreshAccount().catch(() => undefined);
+  }, [isSignedIn]);
+
+  if (!available) return null;
+
+  if (!signedIn(a)) {
+    return (
+      <Card title="Umbra Cloud" className="cloudcard">
+        <p className="muted cloudcard__pitch">
+          Servers that keep working where VPNs are blocked, kept up to date for you. No email, no password.
+        </p>
+        <div className="cloudcard__actions">
+          <button type="button" className="btn btn--primary" onClick={() => openCloud("welcome")}>
+            Get started
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => openCloud("signin")}>
+            Sign in
+          </button>
+        </div>
+      </Card>
+    );
+  }
+
+  const s = a.summary;
+  const used = s?.data.used_bytes ?? 0;
+  const limit = s?.data.limit_bytes ?? null;
+  const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) toast({ kind: "success", title: ok });
+    } catch (e) {
+      toast({ kind: "error", title: "That didn't work", body: describeError(e) });
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  };
+
+  return (
+    <Card
+      title="Umbra Cloud"
+      className="cloudcard"
+      action={
+        <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={() => void act(() => refreshServers())}>
+          <RefreshCw size={16} />
+        </button>
+      }
+    >
+      <Row
+        icon={<Cloud size={17} />}
+        title={
+          <>
+            {s?.plan && s.active ? s.plan.name : "No active plan"}{" "}
+            {s?.active ? <Pill tone="accent">Active</Pill> : <Pill tone="warn">Not paid</Pill>}
+          </>
+        }
+        hint={
+          s?.active && s.access_until
+            ? `Until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
+            : "Choose a plan to get your servers"
+        }
+      >
+        {!s?.active && (
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => openCloud("plans")}>
+            Choose a plan
+          </button>
+        )}
+      </Row>
+
+      {s?.active && (
+        <div className="cloudcard__data">
+          <div className="cloudcard__data-top">
+            <span>Data this month</span>
+            <span className="num">
+              {formatData(used)}
+              {limit ? ` of ${formatData(limit)}` : " · no limit"}
+            </span>
+          </div>
+          {limit && (
+            <div className={`cloudcard__bar ${s.data.limit_reached ? "cloudcard__bar--full" : ""}`}>
+              <motion.i initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6, ease: EASE_OUT }} />
+            </div>
+          )}
+          <span className="faint cloudcard__reset">Resets on {s.data.resets_on}</span>
+        </div>
+      )}
+      {a.serversError === "data_limit_reached" && <p className="cloud__error">This month's data is used up. It resets on {s?.data.resets_on}.</p>}
+
+      <Row icon={<KeyRound size={17} />} title="Account number" hint={a.number ? (reveal ? a.number : maskAccountNumber(a.number)) : "—"}>
+        {a.number && (
+          <>
+            <button type="button" className="icon-btn" aria-label={reveal ? "Hide" : "Show"} onClick={() => setReveal((v) => !v)}>
+              {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+            <button type="button" className="icon-btn" aria-label="Copy" onClick={() => void copy(a.number!, "Account number")}>
+              <Copy size={16} />
+            </button>
+          </>
+        )}
+      </Row>
+
+      {s && (
+        <div className="cloudcard__devices">
+          <span className="row__title">
+            Devices <span className="faint">· {s.devices.length} of {s.device_limit}</span>
+          </span>
+          <ul className="cloud__devices">
+            {s.devices.map((d) => (
+              <li key={d.id}>
+                <MonitorSmartphone size={18} />
+                <span>
+                  <b>
+                    {d.name} {d.this_device && <Pill>This device</Pill>}
+                  </b>
+                  <small className="faint">
+                    {PLATFORM_LABEL[d.platform] ?? d.platform} · since {d.created_day}
+                  </small>
+                </span>
+                {!d.this_device && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Sign ${d.name} out`}
+                    disabled={busy}
+                    onClick={() => void act(() => removeDevice(d.id), `${d.name} signed out`)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <AnimatePresence mode="wait" initial={false}>
+        {confirm === null ? (
+          <motion.div key="actions" className="cloudcard__actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("number")}>
+              <KeyRound size={15} /> New number
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("signout")}>
+              <LogOut size={15} /> Sign out
+            </button>
+          </motion.div>
+        ) : (
+          <motion.div key="confirm" className="cloudcard__confirm" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+            <p className="muted">
+              {confirm === "signout"
+                ? "Sign this device out? Its Umbra Cloud servers leave the list; sign in again with your account number."
+                : "Get a new account number? The old one stops working at once (use this if someone else saw it). Your devices stay signed in."}
+            </p>
+            <div className="cloudcard__actions">
+              <button
+                type="button"
+                className={`btn btn--sm ${confirm === "signout" ? "btn--danger" : "btn--primary"}`}
+                disabled={busy}
+                onClick={() =>
+                  void (confirm === "signout"
+                    ? act(signOut, "Signed out")
+                    : act(async () => {
+                        await newAccountNumber();
+                        setReveal(true);
+                      }, "New account number: save it now"))
+                }
+              >
+                {confirm === "signout" ? "Sign out" : "Get a new number"}
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {s?.active && <p className="cloud__fine faint">To change or cancel your plan, use the link in your Paddle receipt email.</p>}
+    </Card>
+  );
+}

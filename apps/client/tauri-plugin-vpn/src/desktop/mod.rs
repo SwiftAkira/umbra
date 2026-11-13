@@ -483,6 +483,43 @@ impl<R: Runtime> Vpn<R> {
         Ok(HttpResult { status, body })
     }
 
+    pub async fn http_request(&self, o: HttpRequestOptions) -> Result<HttpResult> {
+        let method = o.checked_method().ok_or_else(|| Error::msg("Method not allowed"))?;
+        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| Error::msg(e.to_string()))?;
+        let client = self.client(o.timeout_ms, o.direct)?;
+        let mut req = client.request(method, &o.url);
+        for (k, v) in &o.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(body) = o.body {
+            req = req.body(body);
+        }
+        let resp = req.send().await.map_err(|e| Error::msg(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let bytes = resp.bytes().await.map_err(|e| Error::msg(e.to_string()))?;
+        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(1 << 20)]).into_owned();
+        Ok(HttpResult { status, body })
+    }
+
+    /// Opens a web page in the default browser (no shell involved: the URL is one argument)
+    pub async fn open_url(&self, o: OpenUrlOptions) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let mut cmd = std::process::Command::new("open");
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("rundll32");
+            c.arg("url.dll,FileProtocolHandler");
+            c
+        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(&o.url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().map(|_| ()).map_err(|e| Error::msg(format!("Couldn't open the browser: {e}")))
+    }
+
     pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
         let timeout = Duration::from_millis(o.timeout_ms.clamp(200, 20_000));
         let host = o.host.trim_start_matches('[').trim_end_matches(']').to_string();

@@ -13,6 +13,7 @@ import { haptic } from "../lib/haptics";
 import type { ExitInfo } from "../lib/exitInfo";
 import { connect, disconnect, HISTORY_SECONDS, useConnection } from "../store/connection";
 import { activeServers, useServers } from "../store/servers";
+import { useAccount } from "../store/account";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
@@ -55,20 +56,22 @@ function useView(): EclipseView {
 
 function Hero() {
   const view = useView();
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const title = view === "empty" && cloud ? "Get started" : TITLE[view];
   return (
     <div className={`hero hero--${view}`}>
       <Eclipse view={view} onConnect={() => void connect()} onDisconnect={() => void disconnect()} />
       <div className="hero__status">
         <AnimatePresence mode="wait" initial={false}>
           <motion.h1
-            key={TITLE[view]}
+            key={title}
             className={`hero__title hero__title--${view}`}
             initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -10, filter: "blur(6px)" }}
             transition={{ duration: 0.32, ease: EASE_OUT }}
           >
-            {TITLE[view]}
+            {title}
           </motion.h1>
         </AnimatePresence>
         <Whereabouts view={view} />
@@ -93,12 +96,19 @@ function Whereabouts({ view }: { view: EclipseView }) {
   const here = useConnection((s) => s.here);
   const loading = useConnection((s) => s.exitLoading);
   const error = useConnection((s) => s.error);
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
 
   let content: React.ReactNode;
   let key: string;
   if (view === "empty") {
     key = "empty";
-    content = <span className="where__note">Paste the links your server printed, and you're ready to go.</span>;
+    content = (
+      <span className="where__note">
+        {cloud
+          ? "Umbra Cloud's servers keep working where VPNs are blocked. Or use your own server."
+          : "Paste the links your server printed, and you're ready to go."}
+      </span>
+    );
   } else if (view === "unreachable") {
     key = "unreachable";
     content = <span className="where__note where__note--bad">Nothing gets through. Is the server on, and can this network reach it?</span>;
@@ -269,9 +279,12 @@ function Route({ view }: { view: EclipseView }) {
   );
 }
 
-/** No servers yet: one tap pastes the installer's links */
+/** No servers yet: Umbra Cloud (when this build has it), or one tap pastes the installer's links */
 function FirstRun() {
   const openAdd = useUi((s) => s.openAdd);
+  const openCloud = useUi((s) => s.openCloud);
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signedIn = useAccount((s) => s.token !== null);
   const [busy, setBusy] = useState(false);
 
   const paste = async () => {
@@ -301,6 +314,31 @@ function FirstRun() {
       body: added.length > 1 ? "Automatic mode will use the fastest one." : stripFlag(added[0]!.profile.name),
     });
   };
+
+  if (cloud) {
+    return (
+      <div className="firstrun">
+        <motion.button
+          type="button"
+          className="btn btn--primary firstrun__paste"
+          onClick={() => openCloud(signedIn ? "plans" : "welcome")}
+          whileTap={{ scale: 0.97 }}
+        >
+          <Sparkles size={18} />
+          {signedIn ? "Choose a plan" : "Get Umbra Cloud"}
+        </motion.button>
+        <button type="button" className="btn btn--ghost firstrun__paste" onClick={() => void paste()} disabled={busy}>
+          <ClipboardPaste size={18} />
+          Paste your own server's links
+        </button>
+        {!signedIn && (
+          <button type="button" className="firstrun__alt" onClick={() => openCloud("signin")}>
+            Sign in with an account number
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="firstrun">

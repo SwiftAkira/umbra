@@ -20,6 +20,8 @@ import { useEffect, useRef, useState } from "react";
 import { Card, Row, Segmented, Sheet, Toggle } from "../components/ui";
 import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
+import { DEFAULT_API, useAccount } from "../store/account";
+import { CloudCard } from "./Cloud";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
 import { useSettings, type Accent, type SettingsState } from "../store/settings";
@@ -86,6 +88,8 @@ export function Settings() {
           <p className="page__sub">Everything works fine with the defaults</p>
         </div>
       </header>
+
+      <CloudCard />
 
       <Card title="Connection">
         <div className="setting">
@@ -222,6 +226,7 @@ export function Settings() {
                   spellCheck={false}
                 />
               </div>
+              <ApiAddress />
               <Row icon={<ScrollText size={17} />} title="Connection log" hint="Useful when something doesn't work" onClick={() => setLogsOpen(true)} />
               <Row
                 icon={<RotateCcw size={17} />}
@@ -306,6 +311,46 @@ function UpdateRows() {
         <Toggle label="Update automatically" checked={auto} onChange={(autoUpdate) => set({ autoUpdate })} />
       </Row>
     </>
+  );
+}
+
+/** Where Umbra Cloud is: set in each build; changeable for testing against a local or staging API */
+function ApiAddress() {
+  const apiUrl = useAccount((s) => s.apiUrl);
+  const signedIn = useAccount((s) => s.token !== null);
+  const [v, setV] = useState(apiUrl);
+  useEffect(() => setV(apiUrl), [apiUrl]);
+  const commit = () => {
+    const next = v.trim().replace(/\/+$/, "");
+    if (next === apiUrl) return;
+    if (next && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(next)) {
+      setV(apiUrl);
+      toast({ kind: "error", title: "That isn't a web address" });
+      return;
+    }
+    if (signedIn) {
+      setV(apiUrl);
+      toast({ kind: "info", title: "Sign out of Umbra Cloud first", body: "The address can only change while signed out." });
+      return;
+    }
+    useAccount.setState({ apiUrl: next });
+    toast({ kind: "success", title: next ? "Umbra Cloud address saved" : "Umbra Cloud switched off" });
+  };
+  return (
+    <div className="setting">
+      <span className="row__title">Umbra Cloud address</span>
+      <span className="row__hint">For testing against another account server. Default: {DEFAULT_API || "none in this build"}</span>
+      <input
+        className="field field--sm mono"
+        value={v}
+        placeholder="https://…"
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        spellCheck={false}
+        autoCapitalize="off"
+      />
+    </div>
   );
 }
 

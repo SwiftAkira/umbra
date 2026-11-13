@@ -409,6 +409,20 @@ describe("rotation", () => {
   });
 });
 
+describe("browser origins", () => {
+  it("get CORS answers only when configured", async () => {
+    const off = harness();
+    const r1 = await off.app.request("/v1/accounts", { method: "OPTIONS", headers: { origin: "http://localhost:1420", "access-control-request-method": "POST" } });
+    expect(r1.headers.get("access-control-allow-origin")).toBeNull();
+    const on = harness({ config: { corsOrigins: ["http://localhost:1420"] } });
+    const r2 = await on.app.request("/v1/accounts", { method: "OPTIONS", headers: { origin: "http://localhost:1420", "access-control-request-method": "POST" } });
+    expect(r2.headers.get("access-control-allow-origin")).toBe("http://localhost:1420");
+    const r3 = await on.app.request("/v1/accounts", { method: "OPTIONS", headers: { origin: "https://evil.example", "access-control-request-method": "POST" } });
+    expect(r3.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await on.app.request("/internal/servers", { method: "OPTIONS", headers: { origin: "http://localhost:1420" } })).headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
 describe("the new server's first-boot script", () => {
   const script = userData({
     installerUrl: "https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh",

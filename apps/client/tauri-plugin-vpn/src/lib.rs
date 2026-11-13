@@ -51,6 +51,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::metrics,
             commands::measure_delay,
             commands::http_get,
+            commands::http_request,
+            commands::open_url,
             commands::tcp_ping,
             commands::logs,
             commands::haptic,

@@ -6,4 +6,6 @@ declare const __APP_VERSION__: string;
 interface ImportMetaEnv {
   /** Test builds only: where Android looks for updates (the dev-build pre-release, set by CI) */
   readonly VITE_ANDROID_FEED?: string;
+  /** The account API (Umbra Cloud), e.g. https://api.example.com; empty = not set up in this build */
+  readonly VITE_UMBRA_API?: string;
 }

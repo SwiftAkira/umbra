@@ -34,6 +34,15 @@ describe("config", () => {
     expect(() => loadConfig({ ...base, UMBRA_SSH_PUBLIC_KEY: "ssh-ed25519 AAAA'; rm -rf /" })).toThrow(ConfigError);
   });
 
+  it("allows browser origins only when asked (the local demo)", () => {
+    expect(loadConfig(base).corsOrigins).toEqual([]);
+    expect(loadConfig({ ...base, UMBRA_CORS_ORIGINS: "http://localhost:1420, http://127.0.0.1:1420" }).corsOrigins).toEqual([
+      "http://localhost:1420",
+      "http://127.0.0.1:1420",
+    ]);
+    expect(() => loadConfig({ ...base, UMBRA_CORS_ORIGINS: "*" })).toThrow(ConfigError);
+  });
+
   it("only takes a Discord webhook URL for alerts", () => {
     const url = "https://discord.com/api/webhooks/123456789/abc_DEF-ghi";
     expect(loadConfig({ ...base, DISCORD_WEBHOOK_URL: url }).discordWebhookUrl).toBe(url);

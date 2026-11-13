@@ -376,3 +376,10 @@
   margin: 14px 0 0;
   word-break: break-all;
 }
+
+.empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}

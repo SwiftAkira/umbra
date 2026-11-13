@@ -31,6 +31,56 @@ pub struct UrlOptions {
     pub direct: bool,
 }
 
+/// Any HTTP request (the account API: signing in, fetching servers), through the tunnel unless `direct`
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpRequestOptions {
+    pub url: String,
+    #[serde(default = "get")]
+    pub method: String,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub direct: bool,
+}
+
+fn get() -> String {
+    "GET".into()
+}
+
+impl HttpRequestOptions {
+    /// Only the methods the account API uses
+    pub fn checked_method(&self) -> Option<&'static str> {
+        match self.method.to_ascii_uppercase().as_str() {
+            "GET" => Some("GET"),
+            "POST" => Some("POST"),
+            "PUT" => Some("PUT"),
+            "PATCH" => Some("PATCH"),
+            "DELETE" => Some("DELETE"),
+            _ => None,
+        }
+    }
+}
+
+/// A web page to open in the system's browser (the checkout page)
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenUrlOptions {
+    pub url: String,
+}
+
+impl OpenUrlOptions {
+    /// https only (plus a local address, for the local demo)
+    pub fn is_allowed(&self) -> bool {
+        let u = self.url.as_str();
+        !u.chars().any(|c| c.is_control() || c.is_whitespace())
+            && (u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"))
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TcpPingOptions {

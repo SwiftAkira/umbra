@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "metrics",
     "measure_delay",
     "http_get",
+    "http_request",
+    "open_url",
     "tcp_ping",
     "logs",
     "haptic",

@@ -12,7 +12,12 @@ export interface ServerEntry {
   city?: string;
   latency?: { ms: number; at: number };
   subscriptionId?: string;
+  /** Umbra Cloud: the account API's id for the server this link belongs to */
+  cloudServerId?: string;
 }
+
+/** Umbra Cloud servers are kept like a subscription with this id */
+export const CLOUD = "umbra-cloud";
 
 export interface Subscription {
   id: string;
@@ -31,6 +36,8 @@ interface ServersState {
   selected: Selection;
   addFromText: (text: string, subscriptionId?: string) => { added: ServerEntry[]; errors: string[] };
   replaceSubscriptionServers: (subscriptionId: string, text: string) => { count: number; errors: string[] };
+  /** Replaces the Umbra Cloud servers with the account API's current list */
+  replaceCloudServers: (servers: { id: string; links: string[] }[]) => { count: number; errors: string[] };
   remove: (id: string) => void;
   rename: (id: string, name: string) => void;
   select: (sel: Selection) => void;
@@ -97,6 +104,27 @@ export const useServers = create<ServersState>()(
         });
         set((s) => {
           const servers = [...keep, ...entries];
+          const selected = s.selected === "auto" || servers.some((x) => x.id === s.selected) ? s.selected : "auto";
+          return { servers, selected };
+        });
+        return { count: entries.length, errors };
+      },
+
+      replaceCloudServers: (cloud) => {
+        const errors: string[] = [];
+        const old = get().servers.filter((s) => s.subscriptionId === CLOUD);
+        const entries = cloud.flatMap((c) => {
+          const parsed = parseShareLinks(c.links.join("\n"));
+          errors.push(...parsed.errors);
+          return toEntries(parsed.profiles, CLOUD).map((e) => {
+            const prev = old.find((o) => o.cloudServerId === c.id && sameServer(o.profile, e.profile));
+            return prev
+              ? { ...e, id: prev.id, cloudServerId: c.id, countryCode: prev.countryCode ?? e.countryCode, city: prev.city, latency: prev.latency }
+              : { ...e, cloudServerId: c.id };
+          });
+        });
+        set((s) => {
+          const servers = [...s.servers.filter((x) => x.subscriptionId !== CLOUD), ...entries];
           const selected = s.selected === "auto" || servers.some((x) => x.id === s.selected) ? s.selected : "auto";
           return { servers, selected };
         });

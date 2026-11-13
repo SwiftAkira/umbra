@@ -40,6 +40,19 @@ pub(crate) async fn http_get<R: Runtime>(app: AppHandle<R>, options: UrlOptions)
 }
 
 #[command]
+pub(crate) async fn http_request<R: Runtime>(app: AppHandle<R>, options: HttpRequestOptions) -> Result<HttpResult> {
+    app.vpn().http_request(options).await
+}
+
+#[command]
+pub(crate) async fn open_url<R: Runtime>(app: AppHandle<R>, options: OpenUrlOptions) -> Result<()> {
+    if !options.is_allowed() {
+        return Err(crate::Error::msg("Only https links can be opened"));
+    }
+    app.vpn().open_url(options).await
+}
+
+#[command]
 pub(crate) async fn tcp_ping<R: Runtime>(app: AppHandle<R>, options: TcpPingOptions) -> Result<DelayResult> {
     app.vpn().tcp_ping(options).await
 }
