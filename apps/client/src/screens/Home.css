@@ -143,6 +143,27 @@
   color: var(--text-2);
 }
 
+/* Crackdown mode: one calm sentence */
+.crackdown {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  max-width: 340px;
+  margin: 14px auto 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+  text-align: left;
+}
+.crackdown svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
 /* Live speeds while protected; a hint while not */
 .vitals-wrap {
   min-height: 62px;

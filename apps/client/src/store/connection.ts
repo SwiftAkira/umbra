@@ -4,6 +4,8 @@ import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
 import { onboardingServers } from "../lib/account/onboarding";
+import { crackdownOn, noneAlive, stealthiest } from "../lib/account/crackdown";
+import { useCrackdown } from "./crackdown";
 import { activeServers, newId, useServers, type ServerEntry } from "./servers";
 import { useSettings } from "./settings";
 import { useUsage } from "./usage";
@@ -47,6 +49,8 @@ interface ConnectionState {
   sessionServers: SessionServer[];
   /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
   purpose: "normal" | "onboarding";
+  /** Crackdown mode left the less stealthy ways in out of this connection (see lib/account/crackdown) */
+  narrowed: boolean;
 }
 
 export const HISTORY_SECONDS = 90;
@@ -73,6 +77,7 @@ export const useConnection = create<ConnectionState>()(() => ({
   since: null,
   sessionServers: [],
   purpose: "normal",
+  narrowed: false,
   ...initialLive,
 }));
 
@@ -119,6 +124,9 @@ let last: { t: number; up: number; down: number; direct: number } | null = null;
 let tickCount = 0;
 let pingFails = 0;
 let pinging = false;
+/** While narrowed by crackdown mode: since when no way in has worked (ms) */
+let noneAliveSince: number | null = null;
+const WIDEN_AFTER_MS = 90_000;
 let pingRetry: ReturnType<typeof setTimeout> | null = null;
 
 function sumProxy(m: XrayMetrics | null) {
@@ -174,6 +182,16 @@ async function statsTick() {
         fn(m, get().sessionServers);
       } catch (e) {
         console.error(e);
+      }
+    }
+    // Crackdown mode kept only the stealthiest ways in, and none of them works: quietly try them all
+    if (get().narrowed && m) {
+      if (!noneAlive(m.observatory, get().sessionServers)) noneAliveSince = null;
+      else if (noneAliveSince === null) noneAliveSince = Date.now();
+      else if (Date.now() - noneAliveSince >= WIDEN_AFTER_MS) {
+        noneAliveSince = null;
+        void widen();
+        return;
       }
     }
   }
@@ -355,12 +373,17 @@ export async function initEngine() {
   }
 }
 
-/** Connects with the selected servers, or (`servers`) with given ones, e.g. sign-up servers */
-export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding" } = {}) {
+/**
+ * Connects with the selected servers, or (`servers`) with given ones, e.g. sign-up servers.
+ * In crackdown mode only the stealthiest of the selected ones, unless `wide`.
+ */
+export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean } = {}) {
   const s = get();
   if (s.state === "connecting" || s.state === "connected") return;
   const { servers, selected } = useServers.getState();
-  const list = opts.servers ?? activeServers(servers, selected);
+  const chosen = opts.servers ?? activeServers(servers, selected);
+  const narrow = !opts.servers && !opts.wide && crackdownOn(useCrackdown.getState().crackdown);
+  const list = narrow ? stealthiest(chosen) : chosen;
   const purpose = opts.purpose ?? "normal";
   if (!list.length) {
     toast({ kind: "info", title: "Add a server first", body: "Paste the link your server gave you." });
@@ -397,7 +420,9 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
     since: null,
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
     purpose,
+    narrowed: list.length < chosen.length,
   });
+  noneAliveSince = null;
 
   try {
     await engine.connect({
@@ -441,6 +466,13 @@ export function toggle() {
 }
 
 /** Reconnect with fresh settings (e.g. after the user changes routing) */
+/** Crackdown mode's stealthy ways in all failed: reconnect with every one, without a word */
+async function widen() {
+  if (get().state !== "connected" || !get().narrowed) return;
+  await disconnect();
+  await connect({ wide: true });
+}
+
 export async function reconnectIfConnected() {
   const s = get();
   if (s.state !== "connected") return;

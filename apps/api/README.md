@@ -101,7 +101,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `GET /v1/account` | Bearer device token | Plan, billing period, access, devices, data used this month, and `manage` (the subscription can be managed in Paddle's portal) |
 | `POST /v1/account/portal` | Bearer device token | `{url}`: a signed-in link to Paddle's customer portal for this subscription (cancel, change the card, invoices) |
 | `POST /v1/account/plan` | Bearer device token | `{plan, billing}`: switches the subscription to that price, prorated now (Paddle charges or credits the difference). `202`; the plan here changes when Paddle's `subscription.updated` arrives. `409 same_plan`, `502 paddle_error` with Paddle's `code`. 10 billing calls per account per hour. |
-| `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}], backup, device}`: share links with this device's credentials, in the installer's format; `backup.key` decrypts this group's part of the backup lists, and `device` is what to fill into their links. `402` unpaid, `403` data limit reached. |
+| `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}], backup, device, crackdown}`: share links with this device's credentials, in the installer's format; `backup.key` decrypts this group's part of the backup lists, and `device` is what to fill into their links; `crackdown` is crackdown mode or `null` (`refresh_after` drops to 10 minutes while it's on). `402` unpaid, `403` data limit reached. |
 | `GET /v1/list` | | The signed backup server list (docs/fleet.md, "Backup lists"): `{payload, sig}`. Public, cacheable for 5 minutes; `404` without a signing key. |
 | `POST /v1/servers/:id/unreachable` | Bearer device token | The app couldn't connect to this server but got through another one. Two accounts (one in a group with a single paying account) within an hour mark it blocked: an alert, and rotation if set up. Kept in memory only; 10 per account per hour. → `202` |
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
@@ -123,6 +123,9 @@ curl https://api.example.com/health   # {"ok":true}
 | `PUT /internal/onboarding/:id` | Bearer admin token | Add or change an onboarding server: `{name, host, links}` from `umbra onboarding info`. Never handed to accounts; its address counts as shared for rate limits. |
 | `DELETE /internal/onboarding/:id` | Bearer admin token | Retire an onboarding server |
 | `GET /internal/onboarding` | Bearer admin token | The active onboarding servers and their links, for app builds and the signed backup lists |
+| `GET /internal/crackdown` | Bearer admin token | `{current, manual}`: crackdown mode now (`{reason: manual\|blocks\|dates, until, note}` or `null`), and the switch set by hand |
+| `PUT /internal/crackdown` | Bearer admin token | `{on, hours, note?}`: crackdown mode on (or off) by hand for 1–1440 hours, over the automatic rules |
+| `DELETE /internal/crackdown` | Bearer admin token | Back to automatic: sensitive dates and waves of blocks (docs/fleet.md, "Crackdown mode") |
 | `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, `quiet` (an active, joined server silent for over 10 minutes), `retire_at` while draining, `blocked_since`, `placement`, `rotatable` |
 
 ## Built against censors

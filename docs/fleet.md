@@ -207,6 +207,25 @@ node apps/api/src/list-cli.ts keygen
 
 Losing the signing key means new app builds; keep a copy offline. Rotating it is the same.
 
+## Crackdown mode
+
+Times when censors are stricter than usual. The account API decides (first match wins):
+
+1. **By hand:** `PUT /internal/crackdown {"on": true, "hours": 72, "note": "Party congress"}` (or
+   `"on": false` to keep it off for a while); `DELETE` goes back to automatic.
+2. **A wave of blocks:** in the last 48 hours, servers in more than one group were marked blocked,
+   at least 3 and at least a tenth of the fleet (blocks in one group alone look more like a
+   censor's account in it). On until 48 hours after the last one.
+3. **Sensitive dates** in China (China time): 1–15 March (National People's Congress),
+   28 May – 5 June (June 4), 28 September – 8 October (National Day).
+
+Apps hear about it in their server list and in the signed backup lists (so also while the API
+is blocked). Then they connect only through REALITY (Stealth and Stealth+), leaving Turbo
+(Hysteria2, UDP: the first thing a crackdown throttles) out, unless none of the stealthy ways
+works for 90 seconds; they fetch servers every 10 minutes and the backup lists hourly; and Home
+says it in one sentence. The owners get an alert when it starts and ends.
+`GET /internal/crackdown` shows the current state.
+
 ## Tests
 
 `apps/server/test/onboarding.sh` checks an onboarding server through every protocol: the API and

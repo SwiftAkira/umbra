@@ -51,9 +51,12 @@ export class MockEngine implements VpnEngine {
   async connect(req: ConnectRequest) {
     this.state = { state: "connecting" };
     try {
-      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string }[] };
-      const tags = (cfg.outbounds ?? []).map((o) => o.tag ?? "").filter((t) => t.startsWith("proxy"));
+      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string; protocol?: string }[] };
+      const proxies = (cfg.outbounds ?? []).filter((o) => (o.tag ?? "").startsWith("proxy"));
+      const tags = proxies.map((o) => o.tag!);
       if (tags.length) this.outboundTags = tags;
+      // For the browser tests (e2e/cloud.mjs): which kinds of connection the tunnel was given
+      document.documentElement.dataset.previewProtocols = proxies.map((o) => o.protocol).join(" ");
     } catch {
       /* not important for the mock */
     }

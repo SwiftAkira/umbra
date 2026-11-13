@@ -14,6 +14,7 @@
  *   enrollments    single-use tokens a new server trades for its agent token
  *   rotations      servers being replaced by new ones (new address), step by step
  *   blocked_ranges /24s where one of our servers got blocked, so a new server avoids them
+ *   settings       switches the owners set at runtime (crackdown mode by hand)
  *
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
@@ -126,6 +127,10 @@ CREATE TABLE IF NOT EXISTS onboarding_servers (
 CREATE TABLE IF NOT EXISTS paddle_events (
   id           TEXT PRIMARY KEY,
   received_day TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 `;
 
@@ -523,10 +528,39 @@ export class Store {
   }
 
   /** Marks a server as (likely) blocked and remembers its /24; true the first time */
+  /** Servers marked blocked since then (and not cleared), how many groups they're in, the latest mark */
+  blockedSince(sinceSec: number): { servers: number; groups: number; latest: number | null } {
+    const r = this.get(
+      "SELECT COUNT(*) AS n, COUNT(DISTINCT group_id) AS g, MAX(blocked_at) AS latest FROM servers WHERE blocked_at IS NOT NULL AND blocked_at >= ?",
+      sinceSec,
+    )!;
+    return { servers: Number(r.n), groups: Number(r.g), latest: r.latest === null ? null : Number(r.latest) };
+  }
+
+  /** Servers handed out right now (not draining) */
+  fleetSize(): number {
+    return Number(this.get("SELECT COUNT(*) AS n FROM servers WHERE active = 1 AND retire_at IS NULL")!.n);
+  }
+
+  /* settings ------------------------------------------------------------ */
+
+  setting(key: string): string | null {
+    const r = this.get("SELECT value FROM settings WHERE key = ?", key);
+    return r ? str(r.value) : null;
+  }
+
+  /** Also counts as a fleet change: the backup list carries settings (crackdown mode) */
+  setSetting(key: string, value: string | null): void {
+    if (value === null) this.run("DELETE FROM settings WHERE key = ?", key);
+    else this.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+    this.fleetChanges++;
+  }
+
   markBlocked(serverId: string, nowSec: number): boolean {
     const s = this.serverById(serverId);
     if (!s || s.blockedAt !== null) return false;
     this.run("UPDATE servers SET blocked_at = ? WHERE id = ?", nowSec, serverId);
+    this.fleetChanges++; // may start crackdown mode, which the backup list carries
     const range = ipv4Range(s.host);
     if (range) {
       this.run(
@@ -539,6 +573,7 @@ export class Store {
   }
 
   clearBlocked(serverId: string): boolean {
+    this.fleetChanges++;
     return this.run("UPDATE servers SET blocked_at = NULL WHERE id = ?", serverId) > 0;
   }
 
