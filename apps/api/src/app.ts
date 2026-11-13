@@ -1,0 +1,393 @@
+/**
+ * The account API.
+ *
+ *   POST   /v1/accounts          new account; returns its number (shown once)
+ *   POST   /v1/login             account number → a token for this device
+ *   GET    /v1/account           plan, access, devices, data used this month
+ *   GET    /v1/servers           this device's server links (only the account's own group)
+ *   DELETE /v1/devices/:id       sign a device out (also this one)
+ *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
+ *   GET    /v1/checkout          the Paddle price and custom data for a plan
+ *   POST   /webhooks/paddle      subscription changes from Paddle (signed)
+ *
+ *   Fleet (Bearer UMBRA_FLEET_TOKEN), for the servers themselves:
+ *   GET    /internal/groups/:id/users   who may connect to this group's servers
+ *   POST   /internal/usage              bytes used per device since the last report
+ *   PUT    /internal/servers/:id        add or change a server
+ *   DELETE /internal/servers/:id        take a server out of the lists
+ *
+ * Nothing here logs requests. Rate limits keep addresses in memory only.
+ */
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { Config } from "./config.ts";
+import { shareLinks } from "./links.ts";
+import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
+import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
+import { RateLimiter } from "./ratelimit.ts";
+import {
+  formatAccountNumber,
+  hashAccountNumber,
+  hashToken,
+  newAccountNumber,
+  newDeviceToken,
+  newId,
+  newPassword,
+  newUuid,
+  normalizeAccountNumber,
+  safeEqual,
+} from "./secrets.ts";
+import type { Account, Device, Server, Store } from "./store.ts";
+
+export interface AppDeps {
+  store: Store;
+  config: Config;
+  /** Milliseconds since the epoch (tests pass their own clock) */
+  now?: () => number;
+  /** The caller's address, for rate limiting only */
+  clientIp?: (c: Context) => string;
+}
+
+/** How often the app should fetch its server list again */
+export const REFRESH_SECONDS = 30 * 60;
+
+const PLATFORMS = new Set(["android", "ios", "macos", "windows", "linux", "box", "other"]);
+
+type Json = Record<string, unknown>;
+
+export function createApp({ store, config, now = Date.now, clientIp }: AppDeps): Hono {
+  const app = new Hono();
+  const nowSec = () => Math.floor(now() / 1000);
+  const day = () => new Date(now()).toISOString().slice(0, 10);
+  const month = () => new Date(now()).toISOString().slice(0, 7);
+  const nextMonthStart = () => {
+    const d = new Date(now());
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  };
+
+  const ipOf =
+    clientIp ??
+    ((c: Context) => (config.trustProxy ? (c.req.header("x-forwarded-for") ?? "").split(",")[0]!.trim() || "unknown" : "unknown"));
+
+  // Signing up: a few per address per hour, and a ceiling for everyone together
+  const signupPerIp = new RateLimiter(5, 3600_000, now);
+  const signupAll = new RateLimiter(60, 60_000, now);
+  // Wrong account numbers: guessing a 16-digit number is hopeless, and this keeps it that way
+  const failPerIp = new RateLimiter(20, 600_000, now);
+  const failAll = new RateLimiter(100, 60_000, now);
+
+  const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
+  const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
+  const deviceLimit = (a: Account) => planOf(a)?.devices ?? UNPAID_DEVICES;
+  const overDataLimit = (a: Account, used: number) => {
+    const p = planOf(a);
+    return p?.monthlyBytes != null && used >= p.monthlyBytes;
+  };
+
+  const deviceJson = (d: Device, current?: string) => ({
+    id: d.id,
+    name: d.name,
+    platform: d.platform,
+    created_day: d.createdDay,
+    ...(current !== undefined ? { this_device: d.id === current } : {}),
+  });
+
+  function summary(a: Account, currentDevice?: string): Json {
+    const plan = planOf(a);
+    const used = store.usage(a.id, month());
+    return {
+      account_id: a.id,
+      plan: plan ? { id: plan.id, name: plan.name } : null,
+      active: isActive(a),
+      access_until: a.accessUntil ? new Date(a.accessUntil * 1000).toISOString() : null,
+      device_limit: deviceLimit(a),
+      devices: store.devicesOf(a.id).map((d) => deviceJson(d, currentDevice)),
+      data: {
+        month: month(),
+        used_bytes: used,
+        limit_bytes: plan?.monthlyBytes ?? null,
+        limit_reached: overDataLimit(a, used),
+        resets_on: nextMonthStart(),
+      },
+    };
+  }
+
+  async function readJson(c: Context): Promise<Json | null> {
+    try {
+      const v: unknown = await c.req.json();
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The signed-in device and its account, or null */
+  function auth(c: Context): { device: Device; account: Account } | null {
+    const h = c.req.header("authorization") ?? "";
+    const token = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+    if (!token.startsWith("umb_") || token.length > 100) return null;
+    const device = store.deviceByTokenHash(hashToken(token));
+    const account = device && store.accountById(device.accountId);
+    return device && account ? { device, account } : null;
+  }
+
+  const isFleet = (c: Context) => {
+    const h = c.req.header("authorization") ?? "";
+    return h.startsWith("Bearer ") && safeEqual(h.slice(7).trim(), config.fleetToken);
+  };
+
+  app.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+  });
+
+  app.onError((err, c) => {
+    console.error("internal error:", err instanceof Error ? err.message : err);
+    return c.json({ error: "internal" }, 500);
+  });
+  app.notFound((c) => c.json({ error: "not_found" }, 404));
+
+  app.get("/health", (c) => c.json({ ok: true }));
+
+  /* accounts --------------------------------------------------------------- */
+
+  app.post("/v1/accounts", (c) => {
+    const ip = ipOf(c);
+    if (!signupAll.available("all") || !signupPerIp.take(ip) || !signupAll.take("all")) {
+      return c.json({ error: "slow_down" }, 429);
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const number = newAccountNumber();
+      const hash = hashAccountNumber(config.pepper, number);
+      if (store.accountByNumberHash(hash)) continue;
+      store.createAccount(newId("acc"), hash, day());
+      return c.json({ account_number: formatAccountNumber(number) }, 201);
+    }
+    throw new Error("couldn't find a free account number");
+  });
+
+  app.post("/v1/login", async (c) => {
+    const body = await readJson(c);
+    const number = normalizeAccountNumber(body?.account_number);
+    if (!number) return c.json({ error: "invalid_account_number" }, 400);
+    const ip = ipOf(c);
+    if (!failPerIp.available(ip) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
+
+    const account = store.accountByNumberHash(hashAccountNumber(config.pepper, number));
+    if (!account) {
+      failPerIp.take(ip);
+      failAll.take("all");
+      return c.json({ error: "wrong_account_number" }, 401);
+    }
+
+    const name = typeof body?.device_name === "string" && body.device_name.trim() ? body.device_name.trim().slice(0, 40) : "Device";
+    const platform = typeof body?.platform === "string" && PLATFORMS.has(body.platform) ? body.platform : "other";
+    const replace = typeof body?.replace_device_id === "string" ? body.replace_device_id : null;
+
+    const out = store.tx(() => {
+      if (replace) store.deleteDevice(replace, account.id);
+      const devices = store.devicesOf(account.id);
+      const limit = deviceLimit(account);
+      if (devices.length >= limit) return { full: true as const, devices, limit };
+      const token = newDeviceToken();
+      const device: Device = {
+        id: newId("dev"),
+        accountId: account.id,
+        name,
+        platform,
+        uuid: newUuid(),
+        hy2Password: newPassword(),
+        createdDay: day(),
+      };
+      store.createDevice(device, hashToken(token));
+      return { full: false as const, token, device };
+    });
+
+    if (out.full) {
+      return c.json({ error: "device_limit", limit: out.limit, devices: out.devices.map((d) => deviceJson(d)) }, 409);
+    }
+    return c.json({ device_token: out.token, device: deviceJson(out.device), account: summary(account, out.device.id) }, 201);
+  });
+
+  app.get("/v1/account", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    return c.json(summary(me.account, me.device.id));
+  });
+
+  app.delete("/v1/devices/:id", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    return store.deleteDevice(c.req.param("id"), me.account.id) ? c.body(null, 204) : c.json({ error: "not_found" }, 404);
+  });
+
+  app.post("/v1/account/number", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const number = newAccountNumber();
+      const hash = hashAccountNumber(config.pepper, number);
+      if (store.accountByNumberHash(hash)) continue;
+      store.setNumberHash(me.account.id, hash);
+      return c.json({ account_number: formatAccountNumber(number) });
+    }
+    throw new Error("couldn't find a free account number");
+  });
+
+  /* servers ----------------------------------------------------------------- */
+
+  app.get("/v1/servers", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    const plan = planOf(me.account);
+    if (!plan) return c.json({ error: "payment_required" }, 402);
+    if (overDataLimit(me.account, store.usage(me.account.id, month()))) {
+      return c.json({ error: "data_limit_reached", resets_on: nextMonthStart() }, 403);
+    }
+
+    // Each account sees only its own small group, so one account can never learn the fleet
+    let groupId = me.account.groupId;
+    if (!groupId) {
+      groupId = store.leastLoadedGroup();
+      if (!groupId) return c.json({ error: "no_servers" }, 503);
+      store.setGroup(me.account.id, groupId);
+    }
+    const servers: Server[] = store.activeServers(groupId, plan.premium);
+    if (!servers.length) return c.json({ error: "no_servers" }, 503);
+    store.recordExposures(
+      me.account.id,
+      servers.map((s) => s.id),
+      month(),
+    );
+    return c.json({
+      refresh_after: REFRESH_SECONDS,
+      servers: servers.map((s) => ({ id: s.id, name: s.name, premium: s.premium, links: shareLinks(s, me.device) })),
+    });
+  });
+
+  /* billing ----------------------------------------------------------------- */
+
+  app.get("/v1/checkout", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    const plan = c.req.query("plan");
+    const billing = c.req.query("billing") ?? "month";
+    for (const [priceId, p] of config.prices) {
+      if (p.plan === plan && p.billing === billing) {
+        return c.json({ price_id: priceId, custom_data: { account_id: me.account.id } });
+      }
+    }
+    return c.json({ error: "unknown_plan" }, 404);
+  });
+
+  app.post("/webhooks/paddle", async (c) => {
+    const raw = await c.req.text();
+    if (!verifyPaddleSignature(config.paddleWebhookSecret, c.req.header("paddle-signature"), raw, nowSec())) {
+      return c.json({ error: "bad_signature" }, 401);
+    }
+    const event = parsePaddleEvent(raw);
+    if (!event) return c.json({ error: "bad_request" }, 400);
+
+    store.tx(() => {
+      if (!store.markPaddleEvent(event.eventId, day())) return; // a retry of one we've handled
+      const change = subscriptionChange(event, config.prices);
+      if (!change) return;
+      const account =
+        store.accountBySubscription(change.subscriptionId) ?? (change.accountId ? store.accountById(change.accountId) : null);
+      if (!account) {
+        console.warn(`Paddle ${event.eventType}: no account for this subscription`);
+        return;
+      }
+      store.applySubscription(account.id, change);
+    });
+    return c.json({ ok: true });
+  });
+
+  /* fleet ------------------------------------------------------------------- */
+
+  app.use("/internal/*", async (c, next) => {
+    if (!isFleet(c)) return c.json({ error: "forbidden" }, 403);
+    await next();
+  });
+
+  app.get("/internal/groups/:id/users", (c) => {
+    const used = new Map<string, number>();
+    const users = store
+      .groupDevices(c.req.param("id"))
+      .filter(({ device, plan, accessUntil }) => {
+        if (!plan || accessUntil === null || accessUntil <= nowSec()) return false;
+        if (!used.has(device.accountId)) used.set(device.accountId, store.usage(device.accountId, month()));
+        const limit = PLANS[plan].monthlyBytes;
+        return limit === null || used.get(device.accountId)! < limit;
+      })
+      // "email" is what Xray calls a user's tag; per-user traffic stats come back under it
+      .map(({ device }) => ({ email: device.id, uuid: device.uuid, hy2_password: device.hy2Password }));
+    return c.json({ users });
+  });
+
+  app.post("/internal/usage", async (c) => {
+    const body = await readJson(c);
+    const devices = body?.devices;
+    if (!devices || typeof devices !== "object" || Array.isArray(devices)) return c.json({ error: "bad_request" }, 400);
+    const byDevice = new Map<string, number>();
+    for (const [id, bytes] of Object.entries(devices as Json)) {
+      if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return c.json({ error: "bad_request" }, 400);
+      if (bytes > 0) byDevice.set(id, bytes);
+    }
+    const m = typeof body?.month === "string" && /^\d{4}-\d{2}$/.test(body.month) ? body.month : month();
+    const applied = store.tx(() => store.addUsage(m, byDevice));
+    return c.json({ applied });
+  });
+
+  app.put("/internal/servers/:id", async (c) => {
+    const b = await readJson(c);
+    const text = (k: string, max = 200) => (typeof b?.[k] === "string" && b[k] && (b[k] as string).length <= max ? (b[k] as string) : null);
+    const port = b?.port;
+    const fields = {
+      groupId: text("group_id", 64),
+      name: text("name", 60),
+      host: text("host", 255),
+      realitySni: text("reality_sni", 255),
+      realityPbk: text("reality_pbk", 100),
+      realitySid: text("reality_sid", 32),
+      xhttpPath: text("xhttp_path", 100),
+      hy2Obfs: text("hy2_obfs", 100),
+      hy2Pin: text("hy2_pin", 200),
+    };
+    const missing = Object.entries(fields)
+      .filter(([, v]) => v === null)
+      .map(([k]) => k);
+    if (missing.length || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return c.json({ error: "bad_request", missing: missing.length ? missing : ["port"] }, 400);
+    }
+    const hop = text("hop_ports", 20);
+    if (hop !== null && !/^\d{1,5}-\d{1,5}$/.test(hop)) return c.json({ error: "bad_request", missing: ["hop_ports"] }, 400);
+    store.upsertServer(
+      {
+        id: c.req.param("id"),
+        groupId: fields.groupId!,
+        name: fields.name!,
+        host: fields.host!,
+        port,
+        realitySni: fields.realitySni!,
+        realityPbk: fields.realityPbk!,
+        realitySid: fields.realitySid!,
+        xhttpPath: fields.xhttpPath!,
+        hy2Obfs: fields.hy2Obfs!,
+        hy2Pin: fields.hy2Pin!,
+        hopPorts: hop,
+        premium: b?.premium === true,
+        active: b?.active !== false,
+      },
+      text("group_label", 60) ?? fields.groupId!,
+    );
+    return c.json({ ok: true });
+  });
+
+  app.delete("/internal/servers/:id", (c) =>
+    store.retireServer(c.req.param("id")) ? c.body(null, 204) : c.json({ error: "not_found" }, 404),
+  );
+
+  return app;
+}
