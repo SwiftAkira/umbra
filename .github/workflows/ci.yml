@@ -32,6 +32,21 @@ jobs:
           XRAY_LOCATION_ASSET: ${{ github.workspace }}/apps/client/src-tauri/resources/core
       - run: pnpm --filter @umbra/client build
 
+  app-e2e:
+    name: App · Umbra Cloud flows in a browser (pnpm demo)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @umbra/client exec playwright install --with-deps chromium
+      - name: Sign up, pay, connect, second device, device limit, change plan, cancel, recover
+        run: pnpm --filter @umbra/client e2e
+
   server:
     name: Server · shellcheck + end-to-end tunnel, fleet, rotation and onboarding tests
     runs-on: ubuntu-24.04

@@ -22,7 +22,7 @@ import {
 import { unreachableCloudServers } from "../lib/account/blocked";
 import { engine, type HttpRequest, type Platform } from "../lib/engine";
 import { onConnected, onMetrics, useConnection } from "./connection";
-import { CLOUD, useServers } from "./servers";
+import { useServers } from "./servers";
 import { toast } from "./toast";
 
 /** The account API's address: set at build time; Settings → Advanced can change it (testing, staging) */
@@ -163,14 +163,29 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
         toast({ kind: "info", title: "Signed out", body: "This device was signed out of Umbra Cloud." });
         return false;
       }
-      // No plan, or the data is used up: these servers would refuse us anyway
-      if (e.code === "payment_required" || e.code === "data_limit_reached") useServers.getState().replaceCloudServers([]);
+      // No plan, or the data is used up: these servers would refuse us anyway; the plan shown is out of date
+      if (e.code === "payment_required" || e.code === "data_limit_reached") {
+        useServers.getState().replaceCloudServers([]);
+        void refreshAccount().catch(() => undefined);
+      }
       set({ serversError: e.code });
     } else {
       set({ serversError: "network" });
     }
     if (!o.quiet) toast({ kind: "error", title: "Couldn't update servers", body: describeError(e) });
     return false;
+  }
+}
+
+/** Plan first, then the servers if there's a plan (none without one: they'd refuse us anyway) */
+export async function refreshAll(o: { quiet?: boolean } = {}): Promise<void> {
+  const s = await refreshAccount();
+  if (!s) return;
+  if (s.active) {
+    await refreshServers(o);
+  } else {
+    useServers.getState().replaceCloudServers([]);
+    set({ serversError: "payment_required" });
   }
 }
 
@@ -192,6 +207,37 @@ export async function removeDevice(id: string): Promise<void> {
 export async function newAccountNumber(): Promise<string> {
   const { account_number } = await api().newNumber();
   set({ number: account_number });
+  return account_number;
+}
+
+/** Opens Paddle's portal (cancel, card, invoices) in the browser */
+export async function openPortal(): Promise<void> {
+  const { url } = await api().portal();
+  await engine.openUrl(url);
+}
+
+/**
+ * Switches the running subscription to another plan or billing period. Paddle charges or credits
+ * the difference and tells the API; this waits (up to a minute) until the account shows it.
+ */
+export async function changePlan(plan: PlanId, billing: Billing): Promise<boolean> {
+  await api().changePlan(plan, billing);
+  const until = Date.now() + 60_000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await refreshAccount().catch(() => null);
+    if (s?.plan?.id === plan && s.billing === billing) {
+      await refreshServers({ quiet: true });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Lost number: the invoice number and email from a Paddle receipt get a new one (shown once) */
+export async function recoverAccount(email: string, invoiceNumber: string): Promise<string> {
+  const { account_number } = await api().recover(email.trim(), invoiceNumber.trim());
+  set({ ...SIGNED_OUT, number: account_number });
   return account_number;
 }
 
@@ -241,11 +287,7 @@ export function initAccount(): void {
     const s = get();
     return signedIn(s) && (s.serversAt === null || Date.now() - s.serversAt > s.refreshAfter * 1000);
   };
-  const refresh = () => {
-    void refreshAccount()
-      .then((summary) => (summary?.active || useServers.getState().servers.some((x) => x.subscriptionId === CLOUD) ? refreshServers({ quiet: true }) : false))
-      .catch(() => undefined);
-  };
+  const refresh = () => void refreshAll({ quiet: true }).catch(() => undefined);
   if (signedIn()) refresh();
   setInterval(() => due() && refresh(), 60_000);
 

@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { expect } from "vitest";
 import { createApp } from "../src/app.ts";
 import { parsePrices, type Config } from "../src/config.ts";
+import type { PaddleApi } from "../src/paddle-api.ts";
 import type { NewServer, Provider } from "../src/providers.ts";
 import { Rotator, type RotationSettings } from "../src/rotation.ts";
 import { Store } from "../src/store.ts";
@@ -18,10 +19,13 @@ export const testConfig: Config = {
   pepper: "pepper-".padEnd(40, "p"),
   adminToken: ADMIN,
   paddleWebhookSecret: PADDLE_SECRET,
-  prices: parsePrices(JSON.stringify({ pri_umbra_m: "umbra:month", pri_totality_y: "totality:year" })),
+  prices: parsePrices(
+    JSON.stringify({ pri_umbra_m: "umbra:month", pri_umbra_y: "umbra:year", pri_penumbra_m: "penumbra:month", pri_totality_y: "totality:year" }),
+  ),
   trustProxy: false,
   paddleApiKey: null,
   paddleSandbox: false,
+  paddleApiBase: null,
   checkoutUrl: "https://umbra.example/checkout/",
   discordWebhookUrl: null,
   publicUrl: "https://api.umbra.example",
@@ -80,7 +84,7 @@ export const serverInfo = (host: string, extra: Record<string, unknown> = {}) =>
   ...extra,
 });
 
-export function harness(o: { config?: Partial<Config>; providers?: Provider[]; settings?: Partial<RotationSettings> } = {}) {
+export function harness(o: { config?: Partial<Config>; providers?: Provider[]; settings?: Partial<RotationSettings>; paddle?: PaddleApi } = {}) {
   const config = { ...testConfig, ...o.config };
   const h = {
     clock: Date.parse("2026-11-13T12:00:00Z"),
@@ -111,7 +115,7 @@ export function harness(o: { config?: Partial<Config>; providers?: Provider[]; s
         now,
       )
     : null;
-  const app = createApp({ store: h.store, config, now, clientIp: () => h.ip, notify, rotator });
+  const app = createApp({ store: h.store, config, now, clientIp: () => h.ip, notify, rotator, ...(o.paddle ? { paddle: o.paddle } : {}) });
 
   const nowSec = () => Math.floor(h.clock / 1000);
   const iso = (sec: number) => new Date(sec * 1000).toISOString();
@@ -130,14 +134,15 @@ export function harness(o: { config?: Partial<Config>; providers?: Provider[]; s
   }
 
   let eventN = 0;
-  async function pay(accountId: string, subscriptionId: string, price = "pri_umbra_m") {
+  /** A signed subscription.* notification, the way Paddle sends them */
+  async function pay(accountId: string, subscriptionId: string, price = "pri_umbra_m", type = "subscription.created", status = "active") {
     const raw = JSON.stringify({
       event_id: `evt_${++eventN}`,
-      event_type: "subscription.created",
+      event_type: type,
       occurred_at: iso(nowSec()),
       data: {
         id: subscriptionId,
-        status: "active",
+        status,
         customer_id: "ctm_1",
         custom_data: { account_id: accountId },
         items: [{ price: { id: price } }],

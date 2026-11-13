@@ -3,7 +3,7 @@
  * choosing a plan and paying (in the browser), and the account card in Settings.
  */
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Cloud, Copy, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Check, Cloud, Copy, CreditCard, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
@@ -12,10 +12,13 @@ import { writeClipboard } from "../lib/clipboard";
 import { relativeTime } from "../lib/format";
 import { haptic } from "../lib/haptics";
 import {
+  changePlan,
   createAccount,
   newAccountNumber,
+  openPortal,
+  recoverAccount,
   refreshAccount,
-  refreshServers,
+  refreshAll,
   removeDevice,
   signedIn,
   signIn,
@@ -56,17 +59,21 @@ async function copy(text: string, what: string) {
 /* The sheet: welcome → new number / sign in → plan → payment → done   */
 /* ------------------------------------------------------------------ */
 
-type Step = "welcome" | "created" | "signin" | "devices" | "plans" | "paying" | "done";
+type Step = "welcome" | "created" | "signin" | "recover" | "devices" | "plans" | "paying" | "changing" | "done";
 
 const TITLES: Record<Step, string> = {
   welcome: "Umbra Cloud",
   created: "Your account number",
   signin: "Sign in",
+  recover: "Lost your number?",
   devices: "Too many devices",
   plans: "Choose a plan",
   paying: "Finish paying",
+  changing: "Changing your plan",
   done: "You're in",
 };
+
+const BILLING_LABEL: Record<Billing, string> = { month: "monthly", year: "yearly" };
 
 export function CloudSheet() {
   const open = useUi((s) => s.cloud);
@@ -79,7 +86,14 @@ export function CloudSheet() {
   const [limit, setLimit] = useState<{ limit: number; devices: DeviceInfo[] } | null>(null);
   const [billing, setBilling] = useState<Billing>("year");
   const [plan, setPlan] = useState<PlanId>("umbra");
+  const [email, setEmail] = useState("");
+  const [invoice, setInvoice] = useState("");
   const waiting = useRef<AbortController | null>(null);
+  // With a running subscription, "plans" switches it instead of buying another one
+  // (two plain values: a selector that builds a new object every time re-renders forever)
+  const currentPlan = useAccount((s) => (s.summary?.active ? (s.summary.plan?.id ?? null) : null));
+  const currentBilling = useAccount((s) => (s.summary?.active ? (s.summary.billing ?? null) : null));
+  const current = currentPlan ? { plan: currentPlan, billing: currentBilling } : null;
 
   // Each time it opens, start where it was asked to
   useEffect(() => {
@@ -88,7 +102,14 @@ export function CloudSheet() {
     setError(null);
     setNumber(open === "signin" ? (useAccount.getState().number ?? "") : "");
     setSaved(false);
+    const s = useAccount.getState().summary;
+    if (open === "plans" && s?.active && s.plan) {
+      setPlan(s.plan.id);
+      if (s.billing) setBilling(s.billing);
+    }
   }, [open]);
+
+  const isCurrent = current !== null && current.plan === plan && current.billing === billing;
 
   const close = () => {
     waiting.current?.abort();
@@ -130,6 +151,30 @@ export function CloudSheet() {
       setLimit({ limit: r.limit, devices: r.devices });
       setStep("devices");
     });
+
+  const doRecover = () =>
+    run(async () => {
+      setNumber(await recoverAccount(email, invoice));
+      setSaved(false);
+      setStep("created");
+    });
+
+  const doChange = async () => {
+    let asked = false;
+    await run(async () => {
+      setStep("changing");
+      asked = true;
+      const done = await changePlan(plan, billing);
+      if (done) {
+        haptic("success");
+        toast({ kind: "success", title: "Plan changed", body: `${PLANS.find((p) => p.id === plan)?.name}, billed ${BILLING_LABEL[billing]}` });
+        close();
+      } else {
+        setError("Paddle hasn't confirmed the change yet. It usually takes a few seconds: check Settings in a minute.");
+      }
+    });
+    if (asked && useUi.getState().cloud) setStep((s) => (s === "changing" ? "plans" : s));
+  };
 
   const doPay = async () => {
     let opened = false;
@@ -181,7 +226,59 @@ export function CloudSheet() {
                 }}
                 disabled={busy}
               />
+              <button
+                type="button"
+                className="cloud__link"
+                onClick={() => {
+                  setError(null);
+                  setStep("recover");
+                }}
+              >
+                Lost your account number?
+              </button>
             </>
+          )}
+
+          {step === "recover" && (
+            <form
+              className="cloud__form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (email.includes("@") && invoice.trim()) void doRecover();
+              }}
+            >
+              <p className="cloud__lead">
+                Use the email you paid with and the invoice number from the receipt Paddle emailed you. You get a new
+                account number; the old one stops working, and your devices stay signed in.
+              </p>
+              <input
+                className="field"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                placeholder="Email you paid with"
+                aria-label="Email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError(null);
+                }}
+              />
+              <input
+                className="field mono"
+                autoComplete="off"
+                placeholder="Invoice number, e.g. 325-10001"
+                aria-label="Invoice number"
+                value={invoice}
+                onChange={(e) => {
+                  setInvoice(e.target.value);
+                  setError(null);
+                }}
+              />
+              <button type="submit" className="btn btn--primary btn--block" disabled={!email.includes("@") || !invoice.trim() || busy}>
+                {busy ? "Checking…" : "Get a new number"}
+              </button>
+            </form>
           )}
 
           {step === "created" && (
@@ -281,7 +378,11 @@ export function CloudSheet() {
                   >
                     <span className="plan__head">
                       <span className="plan__name">{p.name}</span>
-                      {p.featured && <Pill tone="accent">Recommended</Pill>}
+                      {current?.plan === p.id ? (
+                        <Pill>{current.billing ? `Yours · ${BILLING_LABEL[current.billing]}` : "Yours"}</Pill>
+                      ) : (
+                        p.featured && !current && <Pill tone="accent">Recommended</Pill>
+                      )}
                     </span>
                     <span className="plan__tagline">{p.tagline}</span>
                     <span className="plan__price">
@@ -301,13 +402,26 @@ export function CloudSheet() {
                   </button>
                 ))}
               </div>
-              <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={doPay}>
-                {busy ? "Opening the payment page…" : "Continue to payment"}
-              </button>
-              <p className="cloud__fine faint">
-                Payment opens in your browser (Paddle, card or PayPal). 14-day money-back guarantee. Cancel any time from
-                the receipt email.
-              </p>
+              {current ? (
+                <>
+                  <button type="button" className="btn btn--primary btn--block" disabled={busy || isCurrent} onClick={() => void doChange()}>
+                    {isCurrent ? "This is your plan" : `Switch to ${PLANS.find((p) => p.id === plan)?.name}, ${BILLING_LABEL[billing]}`}
+                  </button>
+                  <p className="cloud__fine faint">
+                    Paddle charges or credits the difference for the rest of this period right away, using the card on file.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={doPay}>
+                    {busy ? "Opening the payment page…" : "Continue to payment"}
+                  </button>
+                  <p className="cloud__fine faint">
+                    Payment opens in your browser (Paddle, card or PayPal). 14-day money-back guarantee. Cancel any time
+                    in Settings → Manage subscription.
+                  </p>
+                </>
+              )}
             </>
           )}
 
@@ -324,6 +438,19 @@ export function CloudSheet() {
               <button type="button" className="btn btn--ghost btn--block" disabled={busy} onClick={() => void startCheckout(plan, billing).catch((e) => setError(describeError(e)))}>
                 Open the payment page again
               </button>
+            </div>
+          )}
+
+          {step === "changing" && (
+            <div className="cloud__paying">
+              <motion.span
+                className="cloud__pulse"
+                animate={{ rotate: 360 }}
+                transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
+              >
+                <ArrowLeftRight size={26} />
+              </motion.span>
+              <p className="cloud__lead">Waiting for Paddle to confirm…</p>
             </div>
           )}
 
@@ -444,7 +571,7 @@ export function CloudCard() {
       title="Umbra Cloud"
       className="cloudcard"
       action={
-        <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={() => void act(() => refreshServers())}>
+        <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={() => void act(() => refreshAll())}>
           <RefreshCw size={16} />
         </button>
       }
@@ -459,7 +586,7 @@ export function CloudCard() {
         }
         hint={
           s?.active && s.access_until
-            ? `Until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
+            ? `${s.billing ? `Billed ${BILLING_LABEL[s.billing]} · ` : ""}until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
             : "Choose a plan to get your servers"
         }
       >
@@ -539,6 +666,16 @@ export function CloudCard() {
       <AnimatePresence mode="wait" initial={false}>
         {confirm === null ? (
           <motion.div key="actions" className="cloudcard__actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            {s?.active && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("plans")}>
+                <ArrowLeftRight size={15} /> Change plan
+              </button>
+            )}
+            {s?.manage && (
+              <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act(openPortal)}>
+                <CreditCard size={15} /> Manage subscription
+              </button>
+            )}
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("number")}>
               <KeyRound size={15} /> New number
             </button>
@@ -576,7 +713,13 @@ export function CloudCard() {
           </motion.div>
         )}
       </AnimatePresence>
-      {s?.active && <p className="cloud__fine faint">To change or cancel your plan, use the link in your Paddle receipt email.</p>}
+      {s?.active && (
+        <p className="cloud__fine faint">
+          {s.manage
+            ? "Manage subscription opens Paddle's page to cancel, change your card or download invoices."
+            : "To cancel or change your card, use the link in your Paddle receipt email."}
+        </p>
+      )}
     </Card>
   );
 }

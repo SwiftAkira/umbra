@@ -31,6 +31,8 @@ export interface Config {
   paddleApiKey: string | null;
   /** Use Paddle's sandbox */
   paddleSandbox: boolean;
+  /** Another address for Paddle's API: only for the local demo's stand-in (`pnpm demo`) */
+  paddleApiBase: string | null;
   /** The website's checkout page (apps/web/checkout), which opens Paddle's checkout */
   checkoutUrl: string;
   /** Optional Discord incoming webhook for fleet alerts (a server that stopped checking in) */
@@ -123,6 +125,12 @@ function sshKey(key: string | undefined): string | null {
   return key.trim();
 }
 
+function paddleBase(url: string | undefined): string | null {
+  if (!url) return null;
+  if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(url)) throw new ConfigError("PADDLE_API_BASE_URL should look like http://127.0.0.1:8789");
+  return url;
+}
+
 function origins(raw: string | undefined): string[] {
   const list = (raw ?? "").split(",").map((o) => o.trim()).filter(Boolean);
   for (const o of list) {
@@ -145,6 +153,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: env.TRUST_PROXY === "1",
     paddleApiKey: env.PADDLE_API_KEY || null,
     paddleSandbox: env.PADDLE_SANDBOX === "1",
+    paddleApiBase: paddleBase(env.PADDLE_API_BASE_URL),
     checkoutUrl: env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/",
     discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
     publicUrl: publicUrl(env),

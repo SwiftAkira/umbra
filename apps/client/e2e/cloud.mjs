@@ -1,0 +1,196 @@
+/**
+ * Umbra Cloud in the app, clicked through in a real browser against `pnpm demo` (the real
+ * account API, a test checkout and a stand-in for Paddle). Run: pnpm --filter @umbra/client e2e
+ *
+ *   1. a new customer: create an account, pay, connect, servers, the account card
+ *   2. a second device: a wrong number, then the right one
+ *   3. an unpaid account at its device limit: sign one out to get in
+ *   4. changing plans, managing the subscription (the portal) and canceling
+ *   5. a lost number: the receipt's invoice number and email get a new one
+ *
+ * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
+ */
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const APP = "http://127.0.0.1:18420";
+const API = `${APP}/demo/api`;
+
+const demo = spawn("pnpm", ["demo", "--port", "18787", "--app-port", "18420"], {
+  cwd: repo,
+  detached: true,
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let demoLog = "";
+demo.stdout.on("data", (d) => (demoLog += d));
+demo.stderr.on("data", (d) => (demoLog += d));
+const stopDemo = () => {
+  try {
+    process.kill(-demo.pid, "SIGINT");
+  } catch {
+    /* already gone */
+  }
+};
+
+let browser;
+let failed = false;
+const step = (s) => console.log(`▸ ${s}`);
+const ok = (s) => console.log(`✓ ${s}`);
+function expect(cond, what) {
+  if (!cond) throw new Error(what);
+}
+
+async function waitFor(url) {
+  for (let i = 0; i < 120; i++) {
+    try {
+      if ((await fetch(url)).ok) return;
+    } catch {
+      /* not yet */
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`${url} didn't come up`);
+}
+
+/** A page that records every error it shows (failed requests the app handles are expected) */
+async function newPage(options = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, ...options });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) page.errors.push(m.text());
+  });
+  return { ctx, page };
+}
+
+function noErrors(page, where) {
+  expect(page.errors.length === 0, `${where}: errors in the page:\n${page.errors.join("\n")}`);
+}
+
+const cloudServers = (page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem("umbra.servers") ?? '{"state":{"servers":[]}}').state.servers.filter((s) => s.subscriptionId === "umbra-cloud").length);
+
+try {
+  step("starting pnpm demo");
+  await waitFor(`${APP}/`);
+  await waitFor(`${API}/health`);
+  browser = await chromium.launch();
+
+  /* 1 ------------------------------------------------------------------ */
+  step("a new customer signs up, pays and connects");
+  const { ctx, page } = await newPage();
+  await page.goto(APP);
+  await page.getByRole("button", { name: "Get Umbra Cloud" }).click();
+  await page.getByRole("button", { name: /Create an account/ }).click();
+  const number = (await page.locator(".cloud__number").textContent()).trim();
+  expect(/^\d{4} \d{4} \d{4} \d{4}$/.test(number), `odd account number: ${number}`);
+  await page.getByLabel("I've saved my account number").check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("tab", { name: "Monthly" }).click();
+  await page.locator(".plan", { hasText: "Everyday" }).click();
+  const checkoutOpened = ctx.waitForEvent("page");
+  await page.getByRole("button", { name: "Continue to payment" }).click();
+  const checkout = await checkoutOpened;
+  await checkout.getByLabel("Email for the receipt").fill("alice@example.com");
+  await checkout.getByRole("button", { name: "Pay (test)" }).click();
+  const invoice = /Invoice number\s*([0-9-]+)/.exec(await checkout.locator(".receipt").textContent())?.[1];
+  expect(invoice, "no invoice number on the receipt");
+  await checkout.close();
+  await page.locator(".cloud__done").waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Connect now" }).click();
+  await page.getByText("Protected", { exact: true }).first().waitFor({ timeout: 15_000 });
+  expect((await cloudServers(page)) === 12, `expected 12 cloud server entries, got ${await cloudServers(page)}`);
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  await page.locator(".cloudcard").getByText("Billed monthly").waitFor();
+  await page.locator(".cloudcard").getByText("Browser").first().waitFor();
+  noErrors(page, "new customer");
+  ok(`signed up (${number}), paid (receipt ${invoice}), connected, 12 server entries, account card`);
+
+  /* 2 ------------------------------------------------------------------ */
+  step("a second device signs in with the number");
+  const phone = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  await phone.page.goto(`${APP}/?cloud=signin`);
+  await phone.page.getByLabel("Account number").fill("1234567890123456");
+  await phone.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await phone.page.getByText("There's no account with that number").waitFor();
+  await phone.page.getByLabel("Account number").fill(number.replace(/ /g, ""));
+  await phone.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await phone.page.locator(".cloud__done").waitFor({ timeout: 15_000 });
+  expect((await cloudServers(phone.page)) === 12, "the phone didn't get the servers");
+  noErrors(phone.page, "second device");
+  await phone.ctx.close();
+  ok("a wrong number is refused, the right one signs in and gets the servers");
+
+  /* 3 ------------------------------------------------------------------ */
+  step("an unpaid account at its device limit");
+  const post = (path, body) =>
+    fetch(API + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }).then((r) => r.json());
+  const fresh = (await post("/v1/accounts")).account_number;
+  await post("/v1/login", { account_number: fresh, device_name: "Old laptop", platform: "windows" });
+  await post("/v1/login", { account_number: fresh, device_name: "Work phone", platform: "android" });
+  const third = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  await third.page.goto(`${APP}/?cloud=signin`);
+  await third.page.getByLabel("Account number").fill(fresh);
+  await third.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await third.page.getByText("Your plan allows 2 devices").waitFor();
+  await third.page.locator(".cloud__devices li", { hasText: "Old laptop" }).getByRole("button", { name: "Sign out" }).click();
+  await third.page.locator(".plans").waitFor({ timeout: 15_000 });
+  noErrors(third.page, "device limit");
+  await third.ctx.close();
+  ok("at the limit it lists the devices; signing one out lets this one in (then: choose a plan)");
+
+  /* 4 ------------------------------------------------------------------ */
+  step("changing plans, managing the subscription, canceling");
+  await page.getByRole("button", { name: "Change plan" }).click();
+  await page.getByRole("tab", { name: "Yearly" }).click();
+  await page.locator(".plan", { hasText: "Totality" }).click();
+  await page.getByRole("button", { name: /^Switch to Totality/ }).click();
+  await page.locator(".toast", { hasText: "Plan changed" }).waitFor({ timeout: 30_000 });
+  await page.locator(".cloudcard").getByText("Billed yearly").waitFor();
+  const portalOpened = ctx.waitForEvent("page");
+  await page.getByRole("button", { name: "Manage subscription" }).click();
+  const portal = await portalOpened;
+  await portal.getByText("Billed yearly").waitFor();
+  await portal.getByRole("button", { name: /Cancel subscription/ }).click();
+  await portal.getByText("Umbra takes the servers away").waitFor();
+  await portal.close();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.locator(".cloudcard").getByText("No active plan").waitFor({ timeout: 15_000 });
+  expect((await cloudServers(page)) === 0, "cloud servers are still listed after canceling");
+  noErrors(page, "billing");
+  ok("Umbra monthly → Totality yearly; the portal cancels; the card and the server list follow");
+
+  /* 5 ------------------------------------------------------------------ */
+  step("a lost number, recovered with the receipt");
+  const lost = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  await lost.page.goto(`${APP}/?cloud=welcome`);
+  await lost.page.getByRole("button", { name: "Lost your account number?" }).click();
+  await lost.page.getByLabel("Email").fill("Alice@Example.com");
+  await lost.page.getByLabel("Invoice number").fill("325-99999");
+  await lost.page.getByRole("button", { name: "Get a new number" }).click();
+  await lost.page.getByText("don't match a payment").waitFor();
+  await lost.page.getByLabel("Invoice number").fill(invoice);
+  await lost.page.getByRole("button", { name: "Get a new number" }).click();
+  const recovered = (await lost.page.locator(".cloud__number").textContent()).trim();
+  expect(recovered !== number && /^\d{4} \d{4} \d{4} \d{4}$/.test(recovered), "no new number");
+  const old = await fetch(`${API}/v1/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ account_number: number }) });
+  expect(old.status === 401, `the old number still works (${old.status})`);
+  noErrors(lost.page, "recovery");
+  await lost.ctx.close();
+  ok("a wrong invoice is refused; the right receipt gets a new number and the old one stops working");
+
+  await ctx.close();
+  console.log("✓ Umbra Cloud: every flow works in the browser");
+} catch (e) {
+  failed = true;
+  console.error(`✗ ${e instanceof Error ? e.message : e}`);
+  console.error("--- demo log (last lines)");
+  console.error(demoLog.split("\n").slice(-25).join("\n"));
+} finally {
+  await browser?.close();
+  stopDemo();
+}
+process.exit(failed ? 1 : 0);

@@ -32,7 +32,8 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_ADMIN_TOKEN` | Bearer token for `/internal/*` (adding and retiring servers). Keep it off the servers: each server gets its own agent token. |
 | `PADDLE_WEBHOOK_SECRET` | Secret key of the Paddle notification destination |
 | `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"` |
-| `PADDLE_API_KEY` | Optional. Paddle API key with read access to transactions and customers, for account recovery. Without it `/v1/recover` answers 503. |
+| `PADDLE_API_KEY` | Optional. Paddle API key with the permissions `transaction.read`, `customer.read` (account recovery), `customer_portal_session.write` (Manage subscription) and `subscription.write` (changing plans). Without it those three answer 503. |
+| `PADDLE_API_BASE_URL` | Only for the local demo (`pnpm demo`): another address for Paddle's API, its stand-in. Never set in production. |
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
 | `UMBRA_CHECKOUT_URL` | The website's checkout page (default `https://swiftakira.github.io/umbra/checkout/`); `/v1/checkout` returns a link to it |
 | `DISCORD_WEBHOOK_URL` | Optional. A Discord channel's webhook for fleet alerts: a server whose agent hasn't checked in for 10 minutes, and when it's back. Without it, alerts only go to the log. |
@@ -86,7 +87,8 @@ curl https://api.example.com/health   # {"ok":true}
 - **Paddle:** create the six prices (three plans × month/year) and put their ids in
   `UMBRA_PADDLE_PRICES`. Add a notification destination `https://api.example.com/webhooks/paddle`
   for the `subscription.*` events and put its secret key in `PADDLE_WEBHOOK_SECRET`. For recovery,
-  an API key with read access to transactions and customers in `PADDLE_API_KEY`. The website's
+  Manage subscription and plan changes, an API key in `PADDLE_API_KEY` with `transaction.read`,
+  `customer.read`, `customer_portal_session.write` and `subscription.write`. The website's
   checkout page needs the client-side token (repository variable `PADDLE_CLIENT_TOKEN`), and Paddle
   has to approve the website's domain.
 
@@ -96,7 +98,9 @@ curl https://api.example.com/health   # {"ok":true}
 | --- | --- | --- |
 | `POST /v1/accounts` | | New account → `{account_number}`, shown once |
 | `POST /v1/login` | `{account_number, device_name, platform, replace_device_id?}` | → `{device_token, device, account}`. At the device limit: `409 device_limit` with the devices, so one can be replaced. |
-| `GET /v1/account` | Bearer device token | Plan, access, devices, data used this month |
+| `GET /v1/account` | Bearer device token | Plan, billing period, access, devices, data used this month, and `manage` (the subscription can be managed in Paddle's portal) |
+| `POST /v1/account/portal` | Bearer device token | `{url}`: a signed-in link to Paddle's customer portal for this subscription (cancel, change the card, invoices) |
+| `POST /v1/account/plan` | Bearer device token | `{plan, billing}`: switches the subscription to that price, prorated now (Paddle charges or credits the difference). `202`; the plan here changes when Paddle's `subscription.updated` arrives. `409 same_plan`, `502 paddle_error` with Paddle's `code`. 10 billing calls per account per hour. |
 | `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}]}`: share links with this device's credentials, in the installer's format. `402` unpaid, `403` data limit reached. |
 | `POST /v1/servers/:id/unreachable` | Bearer device token | The app couldn't connect to this server but got through another one. Two accounts (one in a group with a single paying account) within an hour mark it blocked: an alert, and rotation if set up. Kept in memory only; 10 per account per hour. → `202` |
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
