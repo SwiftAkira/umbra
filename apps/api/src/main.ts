@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp } from "./app.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { startHousekeeping } from "./housekeeping.ts";
 import { Store } from "./store.ts";
 
 let config: Config;
@@ -20,6 +21,7 @@ try {
 }
 
 const store = new Store(config.dbPath);
+startHousekeeping(store);
 const app = createApp({
   store,
   config,

@@ -8,6 +8,7 @@
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
+ *   POST   /v1/recover           lost the number: invoice number + email from the receipt → a new one
  *   POST   /webhooks/paddle      subscription changes from Paddle (signed)
  *
  *   Servers (Bearer agent token, one per server, only for that server's group):
@@ -25,6 +26,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { Config } from "./config.ts";
 import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
+import { paddleApi, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import {
@@ -49,6 +51,8 @@ export interface AppDeps {
   now?: () => number;
   /** The caller's address, for rate limiting only */
   clientIp?: (c: Context) => string;
+  /** Paddle's API, for account recovery (tests pass a fake; null switches recovery off) */
+  paddle?: PaddleApi | null;
 }
 
 /** How often the app should fetch its server list again */
@@ -58,8 +62,10 @@ const PLATFORMS = new Set(["android", "ios", "macos", "windows", "linux", "box",
 
 type Json = Record<string, unknown>;
 
-export function createApp({ store, config, now = Date.now, clientIp }: AppDeps): Hono {
+export function createApp({ store, config, now = Date.now, clientIp, paddle }: AppDeps): Hono {
   const app = new Hono();
+  const paddleClient =
+    paddle !== undefined ? paddle : config.paddleApiKey ? paddleApi(config.paddleApiKey, config.paddleSandbox) : null;
   const nowSec = () => Math.floor(now() / 1000);
   const day = () => new Date(now()).toISOString().slice(0, 10);
   const month = () => new Date(now()).toISOString().slice(0, 7);
@@ -78,6 +84,9 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
   // Wrong account numbers: guessing a 16-digit number is hopeless, and this keeps it that way
   const failPerIp = new RateLimiter(20, 600_000, now);
   const failAll = new RateLimiter(100, 60_000, now);
+  // Recovery asks Paddle on every try: a few per address per hour
+  const recoverPerIp = new RateLimiter(5, 3600_000, now);
+  const recoverAll = new RateLimiter(30, 60_000, now);
 
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
@@ -239,6 +248,42 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
       const hash = hashAccountNumber(config.pepper, number);
       if (store.accountByNumberHash(hash)) continue;
       store.setNumberHash(me.account.id, hash);
+      return c.json({ account_number: formatAccountNumber(number) });
+    }
+    throw new Error("couldn't find a free account number");
+  });
+
+  // Lost account number: the invoice number from a Paddle receipt plus the email it was paid
+  // with (both checked against Paddle's records; we never store the email) gets a new number.
+  // The old one stops working; devices stay signed in.
+  app.post("/v1/recover", async (c) => {
+    if (!paddleClient) return c.json({ error: "not_available" }, 503);
+    const body = await readJson(c);
+    const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    const invoice = typeof body?.invoice_number === "string" ? body.invoice_number.trim() : "";
+    if (!/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(email) || !/^[A-Za-z0-9-]{1,64}$/.test(invoice)) {
+      return c.json({ error: "bad_request" }, 400);
+    }
+    const ip = ipOf(c);
+    if (!recoverAll.available("all") || !recoverPerIp.take(ip) || !recoverAll.take("all")) {
+      return c.json({ error: "slow_down" }, 429);
+    }
+    const receipt = await paddleClient.transactionByInvoice(invoice);
+    const paidWith = receipt?.customerId ? await paddleClient.customerEmail(receipt.customerId) : null;
+    const account = receipt
+      ? ((receipt.subscriptionId && store.accountBySubscription(receipt.subscriptionId)) ||
+        (receipt.accountId && store.accountById(receipt.accountId)) ||
+        null)
+      : null;
+    // One answer for every kind of mismatch, so the endpoint can't confirm emails or invoices
+    if (!account || !paidWith || !safeEqual(hashToken(paidWith.trim().toLowerCase()), hashToken(email))) {
+      return c.json({ error: "no_match" }, 404);
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const number = newAccountNumber();
+      const hash = hashAccountNumber(config.pepper, number);
+      if (store.accountByNumberHash(hash)) continue;
+      store.setNumberHash(account.id, hash);
       return c.json({ account_number: formatAccountNumber(number) });
     }
     throw new Error("couldn't find a free account number");

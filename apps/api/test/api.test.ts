@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { parsePrices, type Config } from "../src/config.ts";
 import { GRACE_SECONDS } from "../src/paddle.ts";
+import { paddleApi, type PaddleApi } from "../src/paddle-api.ts";
+import { pruneOld } from "../src/housekeeping.ts";
 import { Store } from "../src/store.ts";
 
 const ADMIN = "admin-token-".padEnd(40, "x");
@@ -24,6 +26,8 @@ const config: Config = {
     }),
   ),
   trustProxy: false,
+  paddleApiKey: null,
+  paddleSandbox: false,
 };
 
 const DAY = 24 * 3600;
@@ -386,6 +390,78 @@ describe("server agents", () => {
     await call("DELETE", "/internal/servers/s1", { token: ADMIN });
     expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toEqual([]);
     expect((await call("GET", "/agent/users", { token: agents.s2 })).json.users).toHaveLength(1);
+  });
+});
+
+describe("account recovery", () => {
+  /** A stand-in for Paddle: one receipt, INV-1001, paid by alice@example.com on sub_1 */
+  const fakePaddle = (accountId: string): PaddleApi => ({
+    transactionByInvoice: async (n) => (n === "INV-1001" ? { customerId: "ctm_alice", subscriptionId: "sub_1", accountId } : null),
+    customerEmail: async (id) => (id === "ctm_alice" ? "Alice@Example.com" : null),
+  });
+
+  it("swaps a lost number for a new one with the receipt's invoice number and email", async () => {
+    const { number, token, accountId } = await paidAccount();
+    app = createApp({ store, config, now: () => clock, clientIp: () => ip, paddle: fakePaddle(accountId) });
+    const r = await call("POST", "/v1/recover", { body: { email: " alice@example.COM ", invoice_number: "INV-1001" } });
+    expect(r.status).toBe(200);
+    expect(r.json.account_number).toMatch(/^\d{4} \d{4} \d{4} \d{4}$/);
+    expect((await login(number)).status).toBe(401); // the lost one is dead
+    expect((await login(r.json.account_number)).status).toBe(201);
+    expect((await call("GET", "/v1/account", { token })).status).toBe(200); // devices stay signed in
+  });
+
+  it("gives the same answer for every mismatch", async () => {
+    const { accountId } = await paidAccount();
+    app = createApp({ store, config, now: () => clock, clientIp: () => ip, paddle: fakePaddle(accountId) });
+    const wrongEmail = await call("POST", "/v1/recover", { body: { email: "bob@example.com", invoice_number: "INV-1001" } });
+    const wrongInvoice = await call("POST", "/v1/recover", { body: { email: "alice@example.com", invoice_number: "INV-9999" } });
+    expect(wrongEmail.status).toBe(404);
+    expect(wrongInvoice.status).toBe(404);
+    expect(wrongEmail.json).toEqual(wrongInvoice.json);
+    expect((await call("POST", "/v1/recover", { body: { email: "nope", invoice_number: "INV-1001" } })).status).toBe(400);
+  });
+
+  it("is limited per address, and off without a Paddle API key", async () => {
+    expect((await call("POST", "/v1/recover", { body: { email: "a@b.c", invoice_number: "X" } })).status).toBe(503);
+    app = createApp({ store, config, now: () => clock, clientIp: () => ip, paddle: fakePaddle("acc_x") });
+    for (let i = 0; i < 5; i++) expect((await call("POST", "/v1/recover", { body: { email: "a@b.c", invoice_number: "X" } })).status).toBe(404);
+    expect((await call("POST", "/v1/recover", { body: { email: "a@b.c", invoice_number: "X" } })).status).toBe(429);
+  });
+
+  it("asks Paddle's API the right questions", async () => {
+    const asked: string[] = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      asked.push(`${u} ${(init?.headers as Record<string, string>).Authorization}`);
+      if (u.includes("/transactions?")) {
+        return Response.json({ data: [{ invoice_number: "325-1", customer_id: "ctm_abc12345", subscription_id: "sub_9", custom_data: { account_id: "acc_1" } }] });
+      }
+      if (u.endsWith("/customers/ctm_abc12345")) return Response.json({ data: { email: "a@b.c" } });
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+    const api = paddleApi("pdl_key", true, fakeFetch);
+    expect(await api.transactionByInvoice("325-1")).toEqual({ customerId: "ctm_abc12345", subscriptionId: "sub_9", accountId: "acc_1" });
+    expect(await api.transactionByInvoice("325-2")).toBeNull(); // Paddle answered with a different invoice
+    expect(await api.customerEmail("ctm_abc12345")).toBe("a@b.c");
+    expect(await api.customerEmail("../admin")).toBeNull(); // never sent
+    expect(asked[0]).toBe("https://sandbox-api.paddle.com/transactions?invoice_number=325-1&per_page=1 Bearer pdl_key");
+    expect(asked).toHaveLength(3);
+  });
+});
+
+describe("housekeeping", () => {
+  it("forgets old webhook ids, exposures and data use, and keeps recent ones", async () => {
+    await server("s1");
+    const { token, accountId } = await paidAccount(); // a webhook today
+    await call("GET", "/v1/servers", { token }); // an exposure this month
+    store.db.prepare("INSERT INTO paddle_events (id, received_day) VALUES ('evt_old', '2026-09-01')").run();
+    store.db.prepare("INSERT INTO usage (account_id, month, bytes) VALUES (?, '2026-06', 5)").run(accountId);
+    store.db.prepare("INSERT INTO usage (account_id, month, bytes) VALUES (?, '2026-11', 7)").run(accountId);
+    store.db.prepare("UPDATE exposures SET first_month = '2026-07'").run();
+    expect(pruneOld(store, clock)).toEqual({ events: 1, exposures: 1, usage: 1 });
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM paddle_events").get()).toEqual({ n: 1 });
+    expect(store.usage(accountId, "2026-11")).toBe(7);
   });
 });
 
