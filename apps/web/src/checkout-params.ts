@@ -26,6 +26,15 @@ export type CheckoutLinkResult = { ok: true; link: CheckoutLink } | { ok: false;
 const PRICE = /^pri_[a-z0-9]{26}$/;
 const ACCOUNT = /^acc_[0-9a-f]{24}$/;
 
+/**
+ * The link's settings: from the #fragment when it has any (browsers never send that part to the
+ * web server, so the host's logs don't learn which account is paying), else from the ?query.
+ */
+export function checkoutParams(search: string, hash: string): string {
+  const fragment = hash.replace(/^#/, "");
+  return fragment.includes("=") ? fragment : search;
+}
+
 export function readCheckoutLink(search: string): CheckoutLinkResult {
   const q = new URLSearchParams(search);
   const priceId = q.get("price") ?? "";

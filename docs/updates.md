@@ -69,6 +69,16 @@ don't contain the updater yet. Every release after that arrives by itself.
 **Don't lose the private key.** Apps only accept updates signed with it, so a new key means
 everyone has to download the next version by hand once.
 
+**Who gets to use the keys.** Only builds of `main`, `dev` and `v*` tags are signed (with the
+update key, and on Android with the keystore from [mobile.md](mobile.md#android-signing)). Every
+other branch builds the same apps without them: no in-app updates, and an Android app signed with
+a one-off key that won't install over the real one. So whoever can push to `main` or `dev`, or
+push a `v*` tag, can publish something every installed app accepts. Protect those in **Settings →
+Rules → Rulesets**: pull requests with a review for `main` and `dev`, and only the owners may
+create `v*` tags. For more, move the signing secrets into an
+[environment](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment)
+with required reviewers, so each signed build waits for a click.
+
 ## How it works
 
 - The app uses Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/). CI writes the
@@ -79,6 +89,12 @@ everyone has to download the next version by hand once.
 - The release job collects them into `latest.json` (version, release notes, and a download address
   plus signature per platform) and publishes it with the release. Apps look for it at
   `releases/latest/download/latest.json`.
+- What the signature covers: the update package, not `latest.json` or the version in it. Someone
+  who could change the release's files (but doesn't have the key) could therefore offer an older
+  signed build as if it were new; they couldn't offer anything the key never signed. Test builds
+  are signed with the same key, so the same goes for those. Both need write access to the
+  repository's releases, which is why the rules above matter. On Android the system also refuses
+  an older build over a newer one.
 
 ## Test builds (the dev branch)
 

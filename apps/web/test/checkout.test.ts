@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PLANS as API_PLANS } from "../../api/src/plans";
-import { paddleEnvironment, PASS_FEATURES, PASSES, PLANS, readCheckoutLink } from "../src/checkout-params";
+import { checkoutParams, paddleEnvironment, PASS_FEATURES, PASSES, PLANS, readCheckoutLink } from "../src/checkout-params";
 
 const price = "pri_01h04vsbhqc62t8hmd4z3b578c";
 const account = "acc_0123456789abcdef01234567";
@@ -27,6 +27,18 @@ describe("readCheckoutLink", () => {
     // never an account number, never anything that could be injected into the page
     expect(readCheckoutLink(`?price=${price}&account=1234567890123456`)).toEqual({ ok: false, reason: "invalid" });
     expect(readCheckoutLink(`?price=${price}&account=acc_<script>`)).toEqual({ ok: false, reason: "invalid" });
+  });
+});
+
+describe("checkoutParams", () => {
+  it("prefers the #fragment, which never reaches the web server", () => {
+    const link = `price=${price}&account=${account}&plan=umbra&billing=year`;
+    expect(readCheckoutLink(checkoutParams("", `#${link}`))).toMatchObject({ ok: true, link: { priceId: price, accountId: account, plan: "umbra" } });
+    // older apps and API versions put it in the ?query
+    expect(readCheckoutLink(checkoutParams(`?${link}`, ""))).toMatchObject({ ok: true, link: { accountId: account } });
+    expect(readCheckoutLink(checkoutParams(`?${link}`, "#top"))).toMatchObject({ ok: true, link: { accountId: account } });
+    expect(readCheckoutLink(checkoutParams("", ""))).toEqual({ ok: false, reason: "missing" });
+    expect(readCheckoutLink(checkoutParams("", "#price=pri_x&account=<script>"))).toEqual({ ok: false, reason: "invalid" });
   });
 });
 

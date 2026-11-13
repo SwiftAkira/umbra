@@ -11,7 +11,7 @@ import "@fontsource-variable/bricolage-grotesque/standard.css";
 import "@fontsource-variable/jetbrains-mono";
 import "./base.css";
 import "./checkout.css";
-import { PASS_FEATURES, PASSES, PLANS, paddleEnvironment, readCheckoutLink, type CheckoutLink } from "./checkout-params";
+import { checkoutParams, PASS_FEATURES, PASSES, PLANS, paddleEnvironment, readCheckoutLink, type CheckoutLink } from "./checkout-params";
 
 interface PaddleEvent {
   name?: string;
@@ -78,7 +78,15 @@ function loadPaddle(): Promise<PaddleGlobal> {
 }
 
 async function main() {
-  const result = readCheckoutLink(location.search);
+  // Never inside another site's page: it could dress this checkout up as its own ("pay for your
+  // ticket here") and have a visitor pay for a stranger's Umbra account. GitHub Pages can't send
+  // frame-ancestors, so the page checks for itself.
+  if (window.top !== window.self) {
+    pay.hidden = true;
+    say("Open this page from the Umbra app: Settings → Plan → Subscribe.", "bad");
+    return;
+  }
+  const result = readCheckoutLink(checkoutParams(location.search, location.hash));
   if (!result.ok) {
     pay.hidden = true;
     say(
