@@ -19,7 +19,7 @@ Node 22.18 or newer runs the TypeScript directly, so there's no build step.
 
 ```bash
 export UMBRA_PEPPER=$(openssl rand -hex 32)       # keep it: without it no account number works
-export UMBRA_FLEET_TOKEN=$(openssl rand -hex 32)  # for the servers themselves
+export UMBRA_ADMIN_TOKEN=$(openssl rand -hex 32)  # for adding servers; never put it on one
 export PADDLE_WEBHOOK_SECRET=pdl_ntfset_...       # from Paddle → Notifications
 export UMBRA_PADDLE_PRICES='{"pri_...": "umbra:month", "pri_...": "umbra:year"}'
 pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
@@ -28,7 +28,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | Variable | Meaning |
 | --- | --- |
 | `UMBRA_PEPPER` | Secret mixed into account-number hashes. **Never change or lose it**: every account number would stop working. |
-| `UMBRA_FLEET_TOKEN` | Bearer token for `/internal/*` |
+| `UMBRA_ADMIN_TOKEN` | Bearer token for `/internal/*` (adding and retiring servers). Keep it off the servers: each server gets its own agent token. |
 | `PADDLE_WEBHOOK_SECRET` | Secret key of the Paddle notification destination |
 | `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"` |
 | `UMBRA_DB` | SQLite file (default `umbra.db`) |
@@ -50,10 +50,10 @@ no `log` directive), and back up the database and the pepper separately.
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
 | `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data}` for Paddle checkout |
 | `POST /webhooks/paddle` | Paddle-Signature | Subscription changes |
-| `GET /internal/groups/:id/users` | Bearer fleet token | `{users: [{email, uuid, hy2_password}]}`: who may connect to that group's servers right now |
-| `POST /internal/usage` | Bearer fleet token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report |
-| `PUT /internal/servers/:id` | Bearer fleet token | Add or change a server (group, address, REALITY and Hysteria2 settings) |
-| `DELETE /internal/servers/:id` | Bearer fleet token | Take a server out of the lists |
+| `GET /agent/users` | Bearer agent token | `{users: [{email, uuid, hy2_password}]}`: who may connect to this server right now (its own group only; premium servers only Totality; a retired server gets nobody) |
+| `POST /agent/usage` | Bearer agent token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report; only devices in this server's group count |
+| `PUT /internal/servers/:id` | Bearer admin token | Add or change a server (group, address, REALITY and Hysteria2 settings, `umbra fleet info` prints them). The first time, or with `new_agent_token: true`, the answer includes the server's `agent_token`, shown once. |
+| `DELETE /internal/servers/:id` | Bearer admin token | Take a server out of the lists; its agent then removes everyone |
 
 ## Built against censors
 
@@ -61,6 +61,8 @@ no `log` directive), and back up the database and the pepper separately.
   signed up by a censor can't harvest the fleet, and refreshing reveals nothing new.
 - **No free trial,** and no server list before payment.
 - **Rate limits** on sign-ups and on wrong account numbers (in memory only).
+- **One token per server.** A seized server's agent token only shows its own group's customers
+  and can't report usage for anyone else or touch the server list; replacing it is one call.
 - **Exposures** (which account was shown which server) are kept for spotting accounts whose
   servers keep getting blocked soon after.
 
@@ -74,5 +76,6 @@ newer one.
 
 ## Not done yet
 
-See [docs/progress.md](../../docs/progress.md): the fleet agent that applies the user lists on
-each server, onboarding servers, account recovery from the Paddle receipt, and the app's sign-in.
+Servers run the fleet agent from the server tool (`umbra fleet …`, see
+[docs/fleet.md](../../docs/fleet.md)). Still to do, in [docs/progress.md](../../docs/progress.md):
+onboarding servers, account recovery from the Paddle receipt, and the app's sign-in.

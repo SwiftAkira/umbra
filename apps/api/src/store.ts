@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS servers (
   hy2_pin     TEXT NOT NULL,
   hop_ports   TEXT,
   premium     INTEGER NOT NULL DEFAULT 0,
-  active      INTEGER NOT NULL DEFAULT 1
+  active      INTEGER NOT NULL DEFAULT 1,
+  agent_token_hash TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS servers_group ON servers(group_id);
 CREATE TABLE IF NOT EXISTS usage (
@@ -304,6 +305,19 @@ export class Store {
     );
   }
 
+  serverByAgentToken(hash: string): Server | null {
+    const r = this.get("SELECT * FROM servers WHERE agent_token_hash = ?", hash);
+    return r ? toServer(r) : null;
+  }
+
+  hasAgentToken(serverId: string): boolean {
+    return !!this.get("SELECT 1 FROM servers WHERE id = ? AND agent_token_hash IS NOT NULL", serverId);
+  }
+
+  setAgentToken(serverId: string, hash: string): void {
+    this.run("UPDATE servers SET agent_token_hash = ? WHERE id = ?", hash, serverId);
+  }
+
   retireServer(id: string): boolean {
     return this.run("UPDATE servers SET active = 0 WHERE id = ?", id) > 0;
   }
@@ -344,11 +358,18 @@ export class Store {
     return r ? Number(r.bytes) : 0;
   }
 
-  /** Adds bytes to the account that owns each device; unknown devices are skipped */
-  addUsage(month: string, byDevice: Map<string, number>): number {
+  /**
+   * Adds bytes to the account that owns each device. Only devices of accounts in the reporting
+   * server's group count, so one server can't charge (or credit) anyone else.
+   */
+  addUsage(month: string, byDevice: Map<string, number>, groupId: string): number {
     let applied = 0;
     for (const [deviceId, bytes] of byDevice) {
-      const r = this.get("SELECT account_id FROM devices WHERE id = ?", deviceId);
+      const r = this.get(
+        "SELECT d.account_id FROM devices d JOIN accounts a ON a.id = d.account_id WHERE d.id = ? AND a.group_id = ?",
+        deviceId,
+        groupId,
+      );
       if (!r) continue;
       this.run(
         `INSERT INTO usage (account_id, month, bytes) VALUES (?, ?, ?)

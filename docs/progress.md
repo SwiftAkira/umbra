@@ -33,6 +33,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Fleet agent** (`umbra fleet info|join|sync|status|leave` in apps/server/install.sh, guide in
+  docs/fleet.md): a server joins with its own agent token; a systemd timer syncs every 30 s,
+  adding/removing customers live through Xray's API, restarting the Turbo inbound after removals
+  (open Hysteria2 sessions outlive `rmu`), and reporting per-customer data (spooled if the API is
+  down). The API now has per-server agent tokens (`/agent/users`, `/agent/usage`, own group only;
+  premium servers only Totality; retired servers get nobody) and a separate admin token for
+  `/internal/servers`. `apps/server/test/fleet.sh` (in CI) runs the whole lifecycle with the real
+  API and a real server: pay → access on every protocol → data used → cancel → refused, Turbo too.
+  30 API tests.
 - **Account API, first version** (`apps/api`, on `dev`): Hono + Node's built-in SQLite, runs
   the TypeScript directly (`node src/main.ts`). Account numbers (HMAC + pepper), devices with
   their own token and Xray credentials (VLESS uuid + Hysteria2 password), device limits per plan,
@@ -59,30 +68,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 2. **Onboarding servers** — a few servers built into the app, running the same disguises, that
    only reach the account API (and the payment page): Xray routing on a separate inbound,
    everything else blackholed. Used for sign-up, payment and fresh servers from inside China.
-3. **Fleet agent** on each server (in progress) — pulls its group's users from the API and
-   applies the difference live through Xray's API; reports per-user traffic to `/internal/usage`.
-   **Verified on Xray 26.10.31** (experiment: real installer in a sandbox, API enabled, users
-   added/removed while running, downloads through each protocol):
-   - `xray api adu` adds users live to all three inbounds (stealth, stealth-http, turbo),
-     including Hysteria2. The JSON it reads must be full inbounds: give each a dummy
-     `"listen": "127.0.0.1", "port": 1` or it refuses ("Listen on AnyIP but no Port(s)").
-   - `xray api rmu -tag=<inbound> <email>` removes live; new connections are refused everywhere.
-   - Per-user counters (`statsquery -pattern user>>>`) are accurate on every protocol (~3.0 MB
-     for a 3 MB download; which of up/down gets it varies, so add both). Needs `stats: {}` and
-     `policy.levels.0.statsUserUplink/Downlink`, and `api.listen` on localhost.
-   - **An open Turbo (Hysteria2) session survives `rmu`** until the client reconnects (Stealth
-     and Stealth+ are cut off at once). So after removing users the agent must recycle the
-     turbo inbound (drops all Turbo sessions on that server for a moment; apps reconnect).
-   - Users added through the API live only in memory: after an Xray restart the agent re-adds.
-   - Test pitfall: `NO_PROXY=127.0.0.1` makes curl skip even an explicit `--socks5` proxy, so
-     downloads silently go direct. Unset it in tests (e2e.sh does).
-   Design:
-   - **Per-server agent tokens** (a seized server must not be able to list other groups' users,
-     report usage for them, or add servers to the lists); a separate admin token for managing
-     servers stays off the servers.
-   - Agent in bash inside the `umbra` tool (`umbra fleet info|join|sync`), run every minute by a
-     systemd timer; usage counters reset on read and kept in a spool file until reported.
-   - Integration test: API + real installer in fleet mode + agent sync + downloads.
+3. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
+   a monitoring/alert when a server's agent hasn't synced for a while. Notes from the Xray
+   experiments are in "Research notes" below.
 4. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
    in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
 5. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
@@ -107,6 +95,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 
 ## Research notes (November 2026)
+
+- **Xray 26.10.31 live user changes (tested):** `xray api adu` adds users to all three inbounds
+  (VLESS REALITY, VLESS XHTTP, Hysteria2) while running; its JSON must be full inbounds, so give
+  each a dummy `"listen": "127.0.0.1", "port": 1`. `rmu` removes; new connections are refused at
+  once. Per-user counters (`statsquery -pattern user>>>`) are accurate on every protocol (which of
+  up/down gets the bytes varies; add both). **An open Hysteria2 session survives `rmu`**; `rmi` +
+  `adi` of the turbo inbound (from the server's own config) cuts it, after which API users must be
+  re-added; clients reconnect by themselves. API-added users live only in memory.
+  Test pitfall: `NO_PROXY=127.0.0.1` makes curl skip even an explicit `--socks5`.
 
 - **Censors harvest server lists from VPN apps.** Geedge leak analyses: ProtonVPN's server-list
   API found via debug output and queried directly (~5,800 IPs, ~200 more by reconnecting

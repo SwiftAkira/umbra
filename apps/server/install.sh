@@ -44,6 +44,14 @@ XHTTP_SOCKET="${UMBRA_XHTTP_SOCKET:-@umbra-xhttp}"
 HOP_PORTS="${UMBRA_HOP_PORTS:-}"
 HOP_DEFAULT="20000-20255"
 HOP_UNIT="$PREFIX/etc/systemd/system/umbra-hop.service"
+# Fleet mode (Umbra Cloud servers): customers come from the account API instead of `umbra add`,
+# and are added to and removed from the running Xray through its API on localhost.
+FLEET_API="" FLEET_SERVER="" FLEET_SID=""
+XRAY_API="${UMBRA_XRAY_API:-127.0.0.1:10085}"
+FLEET_TOKEN="$ETC/fleet.token"
+FLEET_USAGE="$ETC/fleet-usage.json"
+FLEET_UNIT="$PREFIX/etc/systemd/system/umbra-fleet.service"
+FLEET_TIMER="$PREFIX/etc/systemd/system/umbra-fleet.timer"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
 # The installer tries them in random order so not every Umbra server looks the same.
@@ -139,7 +147,7 @@ install_packages() {
   info "Installing a few helpers (curl, unzip, openssl, qrencode)…"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null
-  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 iputils-tracepath >/dev/null
+  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 iputils-tracepath jq >/dev/null
   ok "System packages ready"
 }
 
@@ -381,6 +389,9 @@ restart_service() {
     journalctl -u umbra -n 20 --no-pager || true
     die "The Umbra service didn't start. The log above usually says why."
   }
+  # Customers added through the API only live in memory: put them back right away
+  if [[ -n "$FLEET_API" ]]; then fleet_sync >/dev/null || warn "Couldn't sync fleet users yet; the timer will retry"; fi
+  return 0
 }
 
 fix_permissions() {
@@ -389,6 +400,8 @@ fix_permissions() {
   chmod 750 "$ETC"
   chmod 640 "$CONFIG" "$ETC/hy2.key" "$ETC/hy2.crt"
   chmod 600 "$STATE" "$USERS"
+  for f in "$FLEET_TOKEN" "$FLEET_USAGE"; do [[ -f "$f" ]] && chmod 600 "$f"; done
+  return 0
 }
 
 # ------------------------------------------------------------------ #
@@ -417,6 +430,10 @@ XHTTP_PATH='$XHTTP_PATH'
 HY2_OBFS='$HY2_OBFS'
 HY2_PIN='$HY2_PIN'
 HOP_PORTS='$HOP_PORTS'
+FLEET_API='$FLEET_API'
+FLEET_SERVER='$FLEET_SERVER'
+FLEET_SID='$FLEET_SID'
+XRAY_API='$XRAY_API'
 EOF
   umask 022
 }
@@ -515,9 +532,20 @@ render_config() {
     sep=", "
   done < "$USERS"
 
+  # Fleet mode: the API on localhost (to add and remove customers live) and per-user traffic
+  # counters (for the data limits). Customers all use the fleet's own REALITY short id.
+  local fleet_api="" fleet_stats=""
+  if [[ -n "$FLEET_API" ]]; then
+    [[ -n "$FLEET_SID" ]] && sids+="$sep\"$FLEET_SID\""
+    fleet_api="\"api\": { \"tag\": \"api\", \"listen\": \"$XRAY_API\", \"services\": [\"HandlerService\", \"StatsService\"] },
+  \"stats\": {},"
+    fleet_stats=", \"statsUserUplink\": true, \"statsUserDownlink\": true"
+  fi
+
   cat > "$ETC/config.next.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
+  $fleet_api
   "inbounds": [
     {
       "tag": "stealth",
@@ -581,7 +609,7 @@ render_config() {
     ]
   },
   "policy": {
-    "levels": { "0": { "handshake": 4, "connIdle": 300 } }
+    "levels": { "0": { "handshake": 4, "connIdle": 300$fleet_stats } }
   }
 }
 EOF
@@ -887,8 +915,9 @@ cmd_uninstall() {
   confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
   hop_disable
   if [[ "$NO_SYSTEM" != "1" ]]; then
+    systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
     systemctl disable --now umbra >/dev/null 2>&1 || true
-    rm -f "$UNIT" "$SYSCTL"
+    rm -f "$UNIT" "$SYSCTL" "$FLEET_UNIT" "$FLEET_TIMER"
     systemctl daemon-reload
     if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
       ufw delete allow "$PORT/tcp" >/dev/null 2>&1 || true
@@ -898,6 +927,256 @@ cmd_uninstall() {
   fi
   rm -rf "$ETC" "$LIB" "$BIN"
   ok "Umbra removed"
+}
+
+# ------------------------------------------------------------------ #
+# fleet: an Umbra Cloud server, run from the account API             #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra fleet info [group]        this server's settings as JSON, to register it with
+#                                        the account API (PUT /internal/servers/<id>, admin token)
+#   sudo umbra fleet join <api> <id> <token>   connect it, with the agent token that returned
+#   sudo umbra fleet sync                apply the customer list now and report data used
+#                                        (a timer does this every 30 seconds)
+#   sudo umbra fleet status | leave
+
+need_jq() {
+  command -v jq >/dev/null && return 0
+  [[ "$NO_SYSTEM" == "1" ]] && die "jq is needed for fleet mode."
+  apt-get install -y -qq jq >/dev/null || die "Couldn't install jq."
+}
+
+# Emails (Xray's word for a user's tag) of the users on one inbound, one per line
+xray_inbound_users() {
+  local out
+  out="$("$XRAY" api inbounduser --server="$XRAY_API" -tag="$1" 2>/dev/null)" || return 1
+  jq -r '[.. | objects | .email? // empty] | unique | .[]' <<<"$out"
+}
+
+lines_json() { jq -R -s 'split("\n") | map(select(length > 0))'; }
+
+fleet_info() {
+  need_root fleet info
+  load_state
+  need_jq
+  if [[ -z "$FLEET_SID" ]]; then
+    FLEET_SID="$(openssl rand -hex 8)"
+    save_state
+  fi
+  jq -n --arg group "${1:-}" --arg name "$SERVER_NAME" --arg host "$ADDRESS" --argjson port "$PORT" \
+    --arg sni "$TARGET" --arg pbk "$PUBLIC_KEY" --arg sid "$FLEET_SID" --arg path "$XHTTP_PATH" \
+    --arg obfs "$HY2_OBFS" --arg pin "$HY2_PIN" --arg hop "$HOP_PORTS" '
+    {name: $name, host: $host, port: $port, reality_sni: $sni, reality_pbk: $pbk, reality_sid: $sid,
+     xhttp_path: $path, hy2_obfs: $obfs, hy2_pin: $pin, hop_ports: (if $hop == "" then null else $hop end)}
+    + (if $group == "" then {} else {group_id: $group} end)'
+  {
+    say ""
+    say "  Register it with the account API (from your own computer, with the admin token):"
+    say "    sudo umbra fleet info <group> | curl -X PUT -H \"Authorization: Bearer \$UMBRA_ADMIN_TOKEN\" \\"
+    say "      -H 'content-type: application/json' -d @- https://<api>/internal/servers/<server-id>"
+    say "  Then, here:  sudo umbra fleet join https://<api> <server-id> <agent_token from the answer>"
+  } >&2
+}
+
+fleet_join() {
+  need_root fleet join
+  load_state
+  need_jq
+  local api="${1:-}" id="${2:-}" token="${3:-}"
+  [[ -n "$api" && -n "$id" && "$token" == umbs_* ]] || die "Usage: sudo umbra fleet join <api url> <server id> <agent token>"
+  [[ "$api" == https://* || "$api" == http://127.0.0.1* || "$api" == http://localhost* ]] || die "The account API must be https://"
+  [[ -n "$FLEET_SID" ]] || die "Run \"sudo umbra fleet info\" first and register this server with what it prints."
+  api="${api%/}"
+  curl -fsS -m 20 -o /dev/null -H "Authorization: Bearer $token" "$api/agent/users" ||
+    die "The account API didn't accept that token (or isn't reachable from here)."
+  umask 077
+  printf '%s\n' "$token" > "$FLEET_TOKEN"
+  umask 022
+  FLEET_API="$api"
+  FLEET_SERVER="$id"
+  save_state
+  render_config
+  fix_permissions
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    cat > "$FLEET_UNIT" <<EOF
+[Unit]
+Description=Umbra fleet sync: customers in, data used out
+After=umbra.service
+
+[Service]
+Type=oneshot
+ExecStart=$BIN fleet sync
+EOF
+    cat > "$FLEET_TIMER" <<EOF
+[Unit]
+Description=Sync Umbra fleet customers every 30 seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now umbra-fleet.timer >/dev/null 2>&1
+  fi
+  restart_service
+  ok "Joined the fleet as \"$id\": customers now come from $api"
+}
+
+# Applies the account API's customer list to the running Xray, then reports data used.
+# Every step checks its own result: this also runs inside other commands (where set -e is off),
+# and a failure must never take customers off a server, only leave it as it was.
+fleet_sync() {
+  need_root fleet sync
+  load_state
+  [[ -n "$FLEET_API" ]] || { warn "This server isn't part of a fleet."; return 1; }
+  need_jq
+  local token resp
+  token="$(cat "$FLEET_TOKEN" 2>/dev/null)" || { warn "No fleet token; join again."; return 1; }
+  if ! resp="$(curl -fsS -m 20 -H "Authorization: Bearer $token" "$FLEET_API/agent/users")"; then
+    warn "Couldn't reach the account API; keeping the current customers."
+    return 1
+  fi
+  # Only well-formed entries ever reach Xray's command line
+  if ! jq -e '(.users | type == "array") and all(.users[]; (.email | test("^dev_[0-9a-f]{8,64}$"))
+        and (.uuid | test("^[0-9a-f-]{36}$")) and (.hy2_password | test("^[0-9a-f]{16,64}$")))' >/dev/null <<<"$resp"; then
+    warn "The account API sent something unexpected; keeping the current customers."
+    return 1
+  fi
+
+  local want local_users tag cur added=0 removed=0 recycle=0
+  want="$(jq -r '.users[].email' <<<"$resp" | LC_ALL=C sort -u)"
+  local_users="$(awk 'NF && $1 !~ /^#/ { print $1 }' "$USERS" | LC_ALL=C sort -u)"
+  declare -A add=() drop=()
+  for tag in stealth stealth-http turbo; do
+    cur="$(xray_inbound_users "$tag")" || { warn "Xray isn't answering on $XRAY_API; is it running?"; return 1; }
+    cur="$(LC_ALL=C sort -u <<<"$cur")"
+    # Remove fleet customers no longer on the list; never the server's own devices
+    drop[$tag]="$(LC_ALL=C comm -23 <(printf '%s\n' "$cur" | sed '/^$/d') <(printf '%s\n' "$want" | sed '/^$/d') |
+      LC_ALL=C comm -23 - <(printf '%s\n' "$local_users" | sed '/^$/d'))"
+    add[$tag]="$(LC_ALL=C comm -13 <(printf '%s\n' "$cur" | sed '/^$/d') <(printf '%s\n' "$want" | sed '/^$/d'))"
+  done
+
+  local -a gone
+  for tag in stealth stealth-http turbo; do
+    [[ -n "${drop[$tag]}" ]] || continue
+    mapfile -t gone <<<"${drop[$tag]}"
+    if ! "$XRAY" api rmu --server="$XRAY_API" -tag="$tag" "${gone[@]}" >/dev/null 2>&1; then
+      warn "Couldn't remove customers from $tag"
+      return 1
+    fi
+    removed=$((removed + ${#gone[@]}))
+    if [[ "$tag" == turbo ]]; then recycle=1; fi
+  done
+  # An open Turbo (Hysteria2) session outlives its user's removal, so restart that inbound:
+  # every Turbo session on this server drops for a moment and reconnects, minus whoever left.
+  if [[ "$recycle" == 1 ]]; then
+    jq '{inbounds: [.inbounds[] | select(.tag == "turbo")]}' "$CONFIG" > "$ETC/turbo.json"
+    if ! "$XRAY" api rmi --server="$XRAY_API" turbo >/dev/null 2>&1 ||
+      ! "$XRAY" api adi --server="$XRAY_API" "$ETC/turbo.json" >/dev/null 2>&1; then
+      rm -f "$ETC/turbo.json"
+      warn "Couldn't restart Turbo"
+      return 1
+    fi
+    rm -f "$ETC/turbo.json"
+    add[turbo]="$want" # the restarted inbound only has this server's own devices
+  fi
+
+  if [[ -n "${add[stealth]}${add[stealth-http]}${add[turbo]}" ]]; then
+    jq --argjson s "$(lines_json <<<"${add[stealth]}")" --argjson h "$(lines_json <<<"${add[stealth-http]}")" \
+      --argjson t "$(lines_json <<<"${add[turbo]}")" '
+      .users as $u | def pick($l): [$u[] | select(.email as $e | $l | index($e))];
+      {inbounds: [
+        {tag: "stealth", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($s)[] | {id: .uuid, flow: "xtls-rprx-vision", email}]}},
+        {tag: "stealth-http", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($h)[] | {id: .uuid, email}]}},
+        {tag: "turbo", listen: "127.0.0.1", port: 1, protocol: "hysteria",
+         settings: {version: 2, clients: [pick($t)[] | {auth: .hy2_password, email}]}}
+      ] | map(select(.settings.clients | length > 0))}' <<<"$resp" > "$ETC/fleet-add.json"
+    chmod 600 "$ETC/fleet-add.json"
+    "$XRAY" api adu --server="$XRAY_API" "$ETC/fleet-add.json" >/dev/null 2>&1 || { rm -f "$ETC/fleet-add.json"; warn "Couldn't add customers"; return 1; }
+    rm -f "$ETC/fleet-add.json"
+    added=$(( $(lines_json <<<"${add[stealth]}" | jq length) + $(lines_json <<<"${add[stealth-http]}" | jq length) + $(lines_json <<<"${add[turbo]}" | jq length) ))
+  fi
+
+  fleet_report_usage "$token"
+  local note=""
+  if [[ "$recycle" == 1 ]]; then note="; Turbo restarted"; fi
+  say "fleet: $(wc -w <<<"$want") on the list; +$added −$removed user entries$note"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$ETC/fleet-last-sync"
+}
+
+# Reads and resets the per-customer counters, adds them to what's still waiting to be reported,
+# and sends it all. If the API can't be reached, the counts wait for the next sync.
+fleet_report_usage() {
+  local token="$1" stats now pending
+  stats="$("$XRAY" api statsquery --server="$XRAY_API" -pattern 'user>>>dev_' -reset 2>/dev/null)" || return 0
+  now="$(jq '[.stat[]? | select(.name | test("^user>>>dev_[0-9a-f]+>>>traffic>>>(up|down)link$"))
+    | {key: (.name | split(">>>")[1]), value: (.value | tonumber? // 0)}]
+    | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | map(select(.value > 0)) | from_entries' <<<"$stats")" || return 0
+  pending="$(cat "$FLEET_USAGE" 2>/dev/null || printf '{}')"
+  pending="$(jq -n --argjson a "$pending" --argjson b "$now" 'reduce ($b | to_entries[]) as $e ($a; .[$e.key] = ((.[$e.key] // 0) + $e.value))')" || return 0
+  if [[ "$pending" == "{}" ]]; then
+    rm -f "$FLEET_USAGE"
+    return 0
+  fi
+  umask 077
+  printf '%s\n' "$pending" > "$FLEET_USAGE"
+  umask 022
+  if curl -fsS -m 20 -o /dev/null -X POST -H "Authorization: Bearer $token" -H 'content-type: application/json' \
+    --data "{\"devices\": $pending}" "$FLEET_API/agent/usage"; then
+    rm -f "$FLEET_USAGE"
+  fi
+  return 0
+}
+
+fleet_status() {
+  need_root fleet status
+  load_state
+  if [[ -z "$FLEET_API" ]]; then say "  Not part of a fleet. Customers come from \"umbra add\"."; return 0; fi
+  say ""
+  say "  ${B}Fleet server \"$FLEET_SERVER\"${R}"
+  say "    Account API   $FLEET_API"
+  say "    Last sync     $(cat "$ETC/fleet-last-sync" 2>/dev/null || printf 'never')"
+  say "    Customers     $( (xray_inbound_users stealth 2>/dev/null || true) | grep -c '^dev_' || true)"
+  say "    Unreported    $(jq 'length' "$FLEET_USAGE" 2>/dev/null || printf 0) devices' data waiting"
+  say ""
+}
+
+fleet_leave() {
+  need_root fleet leave
+  load_state
+  [[ -n "$FLEET_API" ]] || { info "This server isn't part of a fleet."; return 0; }
+  confirm "Leave the fleet? Customers from the account API can no longer connect here." n || { info "Nothing changed."; return 0; }
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
+    rm -f "$FLEET_UNIT" "$FLEET_TIMER"
+    systemctl daemon-reload
+  fi
+  rm -f "$FLEET_TOKEN" "$FLEET_USAGE" "$ETC/fleet-last-sync"
+  FLEET_API="" FLEET_SERVER=""
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Left the fleet"
+}
+
+cmd_fleet() {
+  local sub="${1:-status}"
+  shift || true
+  case "$sub" in
+    info) fleet_info "$@" ;;
+    join) fleet_join "$@" ;;
+    sync) fleet_sync ;;
+    status) fleet_status ;;
+    leave) fleet_leave ;;
+    *) die "Unknown fleet command. Try: sudo umbra fleet info|join|sync|status|leave" ;;
+  esac
 }
 
 cmd_help() {
@@ -914,6 +1193,7 @@ cmd_help() {
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
     hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
+    fleet …            run as an Umbra Cloud server: info, join, sync, status, leave
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
     update             update Xray and this tool
@@ -942,6 +1222,7 @@ main() {
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
+    fleet) cmd_fleet "$@" ;;
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;

@@ -33,6 +33,9 @@ export const hashAccountNumber = (pepper: string, digits: string): string =>
 export const newDeviceToken = (): string => `umb_${randomBytes(32).toString("base64url")}`;
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
+/** A server's own token for /agent: it only ever sees and reports for that server's group */
+export const newAgentToken = (): string => `umbs_${randomBytes(32).toString("base64url")}`;
+
 /** Opaque ids: "acc_…", "dev_…" */
 export const newId = (prefix: string): string => `${prefix}_${randomBytes(12).toString("hex")}`;
 

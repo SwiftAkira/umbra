@@ -10,10 +10,12 @@
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
  *   POST   /webhooks/paddle      subscription changes from Paddle (signed)
  *
- *   Fleet (Bearer UMBRA_FLEET_TOKEN), for the servers themselves:
- *   GET    /internal/groups/:id/users   who may connect to this group's servers
- *   POST   /internal/usage              bytes used per device since the last report
- *   PUT    /internal/servers/:id        add or change a server
+ *   Servers (Bearer agent token, one per server, only for that server's group):
+ *   GET    /agent/users                 who may connect to this server right now
+ *   POST   /agent/usage                 bytes used per device since the last report
+ *
+ *   Admin (Bearer UMBRA_ADMIN_TOKEN, which never goes on a server):
+ *   PUT    /internal/servers/:id        add or change a server; hands out its agent token once
  *   DELETE /internal/servers/:id        take a server out of the lists
  *
  * Nothing here logs requests. Rate limits keep addresses in memory only.
@@ -30,6 +32,7 @@ import {
   hashAccountNumber,
   hashToken,
   newAccountNumber,
+  newAgentToken,
   newDeviceToken,
   newId,
   newPassword,
@@ -131,9 +134,15 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
     return device && account ? { device, account } : null;
   }
 
-  const isFleet = (c: Context) => {
+  const bearer = (c: Context) => {
     const h = c.req.header("authorization") ?? "";
-    return h.startsWith("Bearer ") && safeEqual(h.slice(7).trim(), config.fleetToken);
+    return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  };
+  const isAdmin = (c: Context) => safeEqual(bearer(c), config.adminToken);
+  /** The server an agent token belongs to */
+  const agentServer = (c: Context): Server | null => {
+    const token = bearer(c);
+    return token.startsWith("umbs_") && token.length < 100 ? store.serverByAgentToken(hashToken(token)) : null;
   };
 
   app.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
@@ -304,19 +313,19 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
     return c.json({ ok: true });
   });
 
-  /* fleet ------------------------------------------------------------------- */
+  /* servers (agents) ------------------------------------------------------- */
 
-  app.use("/internal/*", async (c, next) => {
-    if (!isFleet(c)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-
-  app.get("/internal/groups/:id/users", (c) => {
+  app.get("/agent/users", (c) => {
+    const server = agentServer(c);
+    if (!server) return c.json({ error: "forbidden" }, 403);
+    // A retired server drops everyone; a premium one only takes plans with premium routes
+    if (!server.active) return c.json({ users: [] });
     const used = new Map<string, number>();
     const users = store
-      .groupDevices(c.req.param("id"))
+      .groupDevices(server.groupId)
       .filter(({ device, plan, accessUntil }) => {
         if (!plan || accessUntil === null || accessUntil <= nowSec()) return false;
+        if (server.premium && !PLANS[plan].premium) return false;
         if (!used.has(device.accountId)) used.set(device.accountId, store.usage(device.accountId, month()));
         const limit = PLANS[plan].monthlyBytes;
         return limit === null || used.get(device.accountId)! < limit;
@@ -326,7 +335,9 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
     return c.json({ users });
   });
 
-  app.post("/internal/usage", async (c) => {
+  app.post("/agent/usage", async (c) => {
+    const server = agentServer(c);
+    if (!server) return c.json({ error: "forbidden" }, 403);
     const body = await readJson(c);
     const devices = body?.devices;
     if (!devices || typeof devices !== "object" || Array.isArray(devices)) return c.json({ error: "bad_request" }, 400);
@@ -336,8 +347,15 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
       if (bytes > 0) byDevice.set(id, bytes);
     }
     const m = typeof body?.month === "string" && /^\d{4}-\d{2}$/.test(body.month) ? body.month : month();
-    const applied = store.tx(() => store.addUsage(m, byDevice));
+    const applied = store.tx(() => store.addUsage(m, byDevice, server.groupId));
     return c.json({ applied });
+  });
+
+  /* admin ------------------------------------------------------------------- */
+
+  app.use("/internal/*", async (c, next) => {
+    if (!isAdmin(c)) return c.json({ error: "forbidden" }, 403);
+    await next();
   });
 
   app.put("/internal/servers/:id", async (c) => {
@@ -382,6 +400,12 @@ export function createApp({ store, config, now = Date.now, clientIp }: AppDeps):
       },
       text("group_label", 60) ?? fields.groupId!,
     );
+    // The server's own token, shown once: for a new server, or when asked to replace it
+    if (b?.new_agent_token === true || !store.hasAgentToken(c.req.param("id"))) {
+      const token = newAgentToken();
+      store.setAgentToken(c.req.param("id"), hashToken(token));
+      return c.json({ ok: true, agent_token: token });
+    }
     return c.json({ ok: true });
   });
 
