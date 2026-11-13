@@ -4,6 +4,7 @@ import { useId, type ReactNode } from "react";
 import { useConnection } from "../store/connection";
 import { useUi, type Screen } from "../store/ui";
 import { installNow, useUpdates } from "../store/updates";
+import { useSettings } from "../store/settings";
 import { SPRING } from "./ui";
 import "./Nav.css";
 
@@ -149,6 +150,11 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 }
 
 export function Nav() {
+  const expert = useSettings((s) => s.expert);
+  // Simple: three places, plain names
+  const items = expert
+    ? ITEMS
+    : ITEMS.filter((it) => it.id !== "usage").map((it) => (it.id === "servers" ? { ...it, label: "Locations" } : it));
   const screen = useUi((s) => s.screen);
   const go = useUi((s) => s.go);
   const state = useConnection((s) => s.state);
@@ -161,7 +167,7 @@ export function Nav() {
         <Logo />
       </div>
       <ul className="nav__list">
-        {ITEMS.map((it) => {
+        {items.map((it) => {
           const active = it.id === screen;
           return (
             <li key={it.id}>

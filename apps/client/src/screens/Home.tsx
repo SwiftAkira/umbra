@@ -12,7 +12,7 @@ import { formatBytes, formatDuration, gradeLatency, LATENCY_LABEL, maskIp, split
 import { haptic } from "../lib/haptics";
 import type { ExitInfo } from "../lib/exitInfo";
 import { connect, disconnect, HISTORY_SECONDS, useConnection } from "../store/connection";
-import { activeServers, useServers } from "../store/servers";
+import { activeServers, baseName, groupServers, useServers } from "../store/servers";
 import { useAccount } from "../store/account";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toast";
@@ -168,9 +168,32 @@ function Vitals({ view }: { view: EclipseView }) {
   const down = useConnection((s) => s.speed.down);
   const up = useConnection((s) => s.speed.up);
   const since = useConnection((s) => s.since);
+  const expert = useSettings((s) => s.expert);
   // Unreachable: nothing really moves, so no speeds; it switches back by itself
   const on = view === "connected";
-  const now = useNow(on);
+  const now = useNow(on && expert);
+  // Simple: no numbers at all, just a word on what to do (nothing, once connected)
+  if (!expert) {
+    const hint =
+      view === "connecting"
+        ? "Connecting…"
+        : view === "unreachable"
+          ? "Trying again by itself"
+          : view === "disconnected" || view === "error"
+            ? "Tap to connect"
+            : null;
+    return (
+      <div className="vitals-wrap vitals-wrap--simple">
+        <AnimatePresence mode="wait" initial={false}>
+          {hint && (
+            <motion.p key={hint} className="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
+              {hint}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
 
   return (
     <div className="vitals-wrap">
@@ -239,6 +262,7 @@ function Route({ view }: { view: EclipseView }) {
   const sessionServers = useConnection((s) => s.sessionServers);
   const latency = useConnection((s) => s.latency);
   const go = useUi((s) => s.go);
+  const expert = useSettings((s) => s.expert);
 
   const list = activeServers(servers, selected);
   const auto = selected === "auto" && list.length > 1;
@@ -250,6 +274,8 @@ function Route({ view }: { view: EclipseView }) {
   if (!current) return null;
   const disguise = describeProfile(current.profile).label;
   const showCurrent = !auto || (on && activeTag);
+  const locations = groupServers(servers).length;
+  const quality = on && latency != null ? LATENCY_LABEL[gradeLatency(latency)] : null;
 
   return (
     <motion.button
@@ -271,16 +297,25 @@ function Route({ view }: { view: EclipseView }) {
         </span>
       )}
       <span className="route__text">
-        <span className="route__name">{showCurrent ? stripFlag(current.profile.name) : "Automatic"}</span>
+        <span className="route__name">{showCurrent ? (expert ? stripFlag(current.profile.name) : baseName(current.profile.name)) : "Automatic"}</span>
         <span className="route__meta">
-          {showCurrent ? (
-            <>
-              {auto ? "Automatic · " : ""}
-              <span className="route__disguise">{disguise}</span>
-              {on && latency != null && latency >= 0 ? ` · ${Math.round(latency)} ms` : current.city ? ` · ${current.city}` : ""}
-            </>
+          {expert ? (
+            showCurrent ? (
+              <>
+                {auto ? "Automatic · " : ""}
+                <span className="route__disguise">{disguise}</span>
+                {on && latency != null && latency >= 0 ? ` · ${Math.round(latency)} ms` : current.city ? ` · ${current.city}` : ""}
+              </>
+            ) : (
+              `Picks the fastest of your ${list.length} servers`
+            )
+          ) : // Simple: where, in plain words; speed only when it's a problem
+          quality === "Slow" || quality === "Unreachable" ? (
+            "Slow right now: tap to choose another"
+          ) : auto ? (
+            locations > 1 ? "Fastest location" : "Your location"
           ) : (
-            `Picks the fastest of your ${list.length} servers`
+            "Your location"
           )}
         </span>
       </span>
@@ -409,6 +444,7 @@ function LatencyBars({ values }: { values: number[] }) {
 }
 
 function Details() {
+  const expert = useSettings((s) => s.expert);
   const samples = useConnection((s) => s.samples);
   const live = useConnection((s) => s.state === "connected");
   const session = useConnection((s) => s.session);
@@ -459,16 +495,20 @@ function Details() {
         </Tile>
         <Tile
           icon={<Gauge size={15} />}
-          label="Latency"
+          label={expert ? "Latency" : "Connection"}
           foot={
-            live && latency != null ? (
+            !expert && live && latency != null ? (
+              <span className="faint">{latency < 0 ? "Not answering" : "Response time"}</span>
+            ) : live && latency != null ? (
               <Pill tone={grade === "excellent" || grade === "good" ? "accent" : grade === "fair" ? "warn" : "danger"}>{LATENCY_LABEL[grade]}</Pill>
             ) : (
               <span className="faint">{live ? "Measuring…" : "Not connected"}</span>
             )
           }
         >
-          {live && latency != null ? (
+          {live && latency != null && !expert ? (
+            <span className={`num tile__word tile__word--${grade}`}>{LATENCY_LABEL[grade]}</span>
+          ) : live && latency != null ? (
             <>
               <AnimatedValue className="num" value={latency} format={(v) => Math.round(v).toString()} />
               <span className="tile__unit">ms</span>
@@ -511,12 +551,13 @@ function Details() {
 
 export function Home() {
   const hasServers = useServers((s) => s.servers.length > 0);
+  const expert = useSettings((s) => s.expert);
   return (
-    <div className={`home ${hasServers ? "" : "home--empty"}`}>
+    <div className={`home ${hasServers ? "" : "home--empty"} ${expert ? "" : "home--simple"}`}>
       <section className="home__hero">
         <Hero />
       </section>
-      {hasServers && (
+      {hasServers && expert && (
         <section className="home__details" aria-label="Details">
           <Details />
         </section>

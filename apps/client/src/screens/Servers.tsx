@@ -18,9 +18,10 @@ import { Card, EASE_OUT, Flag, Pill, Row, Segmented, Sheet } from "../components
 import { DitherSkeleton } from "../components/Dither";
 import { readClipboard, writeClipboard } from "../lib/clipboard";
 import { engine } from "../lib/engine";
-import { gradeLatency, relativeTime } from "../lib/format";
+import { gradeLatency, LATENCY_LABEL, relativeTime } from "../lib/format";
 import { reconnectIfConnected, useConnection } from "../store/connection";
-import { CLOUD, useServers, type ServerEntry } from "../store/servers";
+import { CLOUD, groupServers, useServers, type ServerEntry, type ServerGroup } from "../store/servers";
+import { useSettings } from "../store/settings";
 import { useAccount } from "../store/account";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
@@ -29,13 +30,13 @@ import { haptic } from "../lib/haptics";
 
 /* ------------------------------------------------------------------ */
 
-function LatencyBadge({ ms }: { ms?: number }) {
+function LatencyBadge({ ms, words = false }: { ms?: number; words?: boolean }) {
   if (ms == null) return null;
   const g = gradeLatency(ms);
   return (
     <span className={`lat lat--${g}`}>
       <span className="lat__dot" />
-      {ms < 0 ? "Offline" : `${ms} ms`}
+      {ms < 0 ? "Offline" : words ? LATENCY_LABEL[g] : `${ms} ms`}
     </span>
   );
 }
@@ -90,6 +91,8 @@ export function Servers() {
   const selected = useServers((s) => s.selected);
   const openAdd = useUi((s) => s.openAdd);
   const openDetails = useUi((s) => s.openDetails);
+  const expert = useSettings((s) => s.expert);
+  const groups = groupServers(servers);
   const [testing, setTesting] = useState(false);
 
   const runTest = async () => {
@@ -109,13 +112,17 @@ export function Servers() {
     <div className="page">
       <header className="page__head">
         <div>
-          <h1 className="page__title">Servers</h1>
+          <h1 className="page__title">{expert ? "Servers" : "Locations"}</h1>
           <p className="page__sub">
-            {servers.length ? `${servers.length} server${servers.length > 1 ? "s" : ""}` : "Nothing here yet"}
+            {!servers.length
+              ? "Nothing here yet"
+              : expert
+                ? `${servers.length} server${servers.length > 1 ? "s" : ""}`
+                : "Umbra picks the fastest one for you"}
           </p>
         </div>
         <div className="page__actions">
-          {servers.length > 0 && (
+          {servers.length > 0 && expert && (
             <button type="button" className="btn btn--ghost" onClick={runTest} disabled={testing}>
               <motion.span
                 animate={testing ? { rotate: 360 } : { rotate: 0 }}
@@ -127,9 +134,11 @@ export function Servers() {
               <span className="hide-sm">Test</span>
             </button>
           )}
-          <button type="button" className="btn btn--primary" onClick={() => openAdd()}>
-            <Plus size={18} /> Add
-          </button>
+          {(expert || servers.length === 0) && (
+            <button type="button" className="btn btn--primary" onClick={() => openAdd()}>
+              <Plus size={18} /> Add
+            </button>
+          )}
         </div>
       </header>
 
@@ -137,7 +146,7 @@ export function Servers() {
         <EmptyServers />
       ) : (
         <>
-          {servers.length > 1 && (
+          {(expert ? servers.length : groups.length) > 1 && (
             <motion.button
               type="button"
               className={`auto glass ${selected === "auto" ? "auto--on" : ""}`}
@@ -153,67 +162,121 @@ export function Servers() {
               <span className="auto__text">
                 <span className="auto__title">Automatic</span>
                 <span className="auto__hint">
-                  Uses the fastest server that works and switches by itself if one gets blocked.
+                  {expert
+                    ? "Uses the fastest server that works and switches by itself if one gets blocked."
+                    : "Recommended. Always the fastest location that works."}
                 </span>
               </span>
               <Radio on={selected === "auto"} />
             </motion.button>
           )}
 
-          <Card className="list">
-            <motion.ul
-              className="slist"
-              initial="hidden"
-              animate="show"
-              variants={{ show: { transition: { staggerChildren: 0.025 } } }}
-            >
-              <AnimatePresence initial={false}>
-                {servers.map((s) => {
-                  const d = describeProfile(s.profile);
-                  const on = selected === s.id;
-                  return (
-                    <motion.li
-                      key={s.id}
-                      layout
-                      variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}
-                      exit={{ opacity: 0, x: -30, transition: { duration: 0.2 } }}
-                      className={`srow ${on ? "srow--on" : ""}`}
-                    >
-                      <button type="button" className="srow__main" onClick={() => select(s.id)}>
-                        <Flag code={s.countryCode} size={34} />
-                        <span className="srow__text">
-                          <span className="srow__name">{stripFlag(s.profile.name)}</span>
-                          <span className="srow__meta">
-                            <Pill tone={d.label === "Turbo" ? "warn" : d.label.startsWith("Stealth") ? "accent" : "neutral"}>
-                              {d.label}
-                            </Pill>
-                            {s.subscriptionId === CLOUD && <Pill>Cloud</Pill>}
-                            {s.city && <span className="faint">{s.city}</span>}
-                          </span>
-                        </span>
-                        {testing ? <DitherSkeleton width={52} height={14} radius={4} /> : <LatencyBadge ms={s.latency?.ms} />}
-                        <Radio on={on} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`More about ${s.profile.name}`}
-                        onClick={() => openDetails(s.id)}
+          {!expert ? (
+            <SimpleList groups={groups} selected={selected} testing={testing} />
+          ) : (
+            <Card className="list">
+              <motion.ul
+                className="slist"
+                initial="hidden"
+                animate="show"
+                variants={{ show: { transition: { staggerChildren: 0.025 } } }}
+              >
+                <AnimatePresence initial={false}>
+                  {servers.map((s) => {
+                    const d = describeProfile(s.profile);
+                    const on = selected === s.id;
+                    return (
+                      <motion.li
+                        key={s.id}
+                        layout
+                        variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}
+                        exit={{ opacity: 0, x: -30, transition: { duration: 0.2 } }}
+                        className={`srow ${on ? "srow--on" : ""}`}
                       >
-                        <MoreHorizontal size={18} />
-                      </button>
-                    </motion.li>
-                  );
-                })}
-              </AnimatePresence>
-            </motion.ul>
-          </Card>
+                        <button type="button" className="srow__main" onClick={() => select(s.id)}>
+                          <Flag code={s.countryCode} size={34} />
+                          <span className="srow__text">
+                            <span className="srow__name">{stripFlag(s.profile.name)}</span>
+                            <span className="srow__meta">
+                              <Pill tone={d.label === "Turbo" ? "warn" : d.label.startsWith("Stealth") ? "accent" : "neutral"}>
+                                {d.label}
+                              </Pill>
+                              {s.subscriptionId === CLOUD && <Pill>Cloud</Pill>}
+                              {s.city && <span className="faint">{s.city}</span>}
+                            </span>
+                          </span>
+                          {testing ? <DitherSkeleton width={52} height={14} radius={4} /> : <LatencyBadge ms={s.latency?.ms} />}
+                          <Radio on={on} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`More about ${s.profile.name}`}
+                          onClick={() => openDetails(s.id)}
+                        >
+                          <MoreHorizontal size={18} />
+                        </button>
+                      </motion.li>
+                    );
+                  })}
+                </AnimatePresence>
+              </motion.ul>
+            </Card>
+          )}
 
-          {subs.length > 0 && <Subscriptions />}
+          {expert && subs.length > 0 && <Subscriptions />}
+          {!expert && (
+            <button type="button" className="firstrun__alt servers__add" onClick={() => openAdd()}>
+              Add your own server
+            </button>
+          )}
         </>
       )}
       <ServerDetails />
     </div>
+  );
+}
+
+/** Simple mode: one row per location; picking one lets Umbra choose how to connect to it */
+function SimpleList({ groups, selected, testing }: { groups: ServerGroup[]; selected: string; testing: boolean }) {
+  const openDetails = useUi((s) => s.openDetails);
+  return (
+    <Card className="list">
+      <motion.ul className="slist" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.025 } } }}>
+        <AnimatePresence initial={false}>
+          {groups.map((g) => {
+            const id = `group:${g.key}`;
+            const on = selected === id;
+            return (
+              <motion.li
+                key={g.key}
+                layout
+                variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}
+                exit={{ opacity: 0, x: -30, transition: { duration: 0.2 } }}
+                className={`srow ${on ? "srow--on" : ""}`}
+              >
+                <button type="button" className="srow__main" onClick={() => select(id)}>
+                  <Flag code={g.countryCode} size={34} />
+                  <span className="srow__text">
+                    <span className="srow__name">{g.name}</span>
+                  </span>
+                  {/* Only mention speed when it's a problem */}
+                  {!testing && g.latency !== undefined && (g.latency < 0 || gradeLatency(g.latency) === "poor") && (
+                    <LatencyBadge ms={g.latency} words />
+                  )}
+                  <Radio on={on} />
+                </button>
+                {!g.cloud && (
+                  <button type="button" className="icon-btn" aria-label={`More about ${g.name}`} onClick={() => openDetails(id)}>
+                    <MoreHorizontal size={18} />
+                  </button>
+                )}
+              </motion.li>
+            );
+          })}
+        </AnimatePresence>
+      </motion.ul>
+    </Card>
   );
 }
 
@@ -329,7 +392,10 @@ export function AddServerSheet() {
   const open = useUi((s) => s.addOpen);
   const openAdd = useUi((s) => s.openAdd);
   const go = useUi((s) => s.go);
-  const [tab, setTab] = useState<"link" | "sub">("link");
+  const expert = useSettings((s) => s.expert);
+  const [tabChoice, setTab] = useState<"link" | "sub">("link");
+  // Subscriptions are an Expert thing
+  const tab = expert ? tabChoice : "link";
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
@@ -389,17 +455,19 @@ export function AddServerSheet() {
   return (
     <Sheet open={open} onClose={close} title="Add a server">
       <div className="add">
-        <Segmented
-          value={tab}
-          onChange={(v) => {
-            setTab(v);
-            setErrors([]);
-          }}
-          options={[
-            { value: "link", label: "Server link" },
-            { value: "sub", label: "Subscription" },
-          ]}
-        />
+        {expert && (
+          <Segmented
+            value={tab}
+            onChange={(v) => {
+              setTab(v);
+              setErrors([]);
+            }}
+            options={[
+              { value: "link", label: "Server link" },
+              { value: "sub", label: "Subscription" },
+            ]}
+          />
+        )}
         <AnimatePresence mode="wait" initial={false}>
           {tab === "link" ? (
             <motion.div
@@ -492,6 +560,66 @@ export function AddServerSheet() {
 
 function ServerDetails() {
   const id = useUi((s) => s.detailsId);
+  const servers = useServers((s) => s.servers);
+  if (id?.startsWith("group:")) return <LocationDetails id={id} servers={servers} />;
+  return <EntryDetails />;
+}
+
+/** Simple mode: a location, all its ways in */
+function LocationDetails({ id, servers }: { id: string; servers: ServerEntry[] }) {
+  const openDetails = useUi((s) => s.openDetails);
+  const group = groupServers(servers).find((g) => `group:${g.key}` === id);
+  const [confirm, setConfirm] = useState(false);
+  const close = () => {
+    openDetails(null);
+    setConfirm(false);
+  };
+  const ways = group ? [...new Set(group.entries.map((e) => describeProfile(e.profile).label))] : [];
+  return (
+    <Sheet open={!!group} onClose={close} title="Location">
+      {group && (
+        <div className="details">
+          <div className="details__hero">
+            <Flag code={group.countryCode} size={52} />
+            <span className="details__name">{group.name}</span>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {ways.length > 1
+                ? `${ways.length} ways to connect (${ways.join(", ")}). Umbra uses whichever gets through, and switches by itself if one is blocked.`
+                : `Connects with ${ways[0]}.`}
+            </span>
+          </div>
+          {group.cloud ? (
+            <Row icon={<Zap size={17} />} title="From your Umbra Cloud account" hint="Kept up to date for you. To see every connection type separately, switch Settings to Expert." />
+          ) : (
+            <>
+              <Row
+                icon={<Copy size={17} />}
+                title="Copy links"
+                hint="Share this server with a friend (all its connection types)"
+                onClick={async () => {
+                  await writeClipboard(group.entries.map((e) => e.link).join("\n"));
+                  toast({ kind: "success", title: "Links copied" });
+                }}
+              />
+              <Row
+                icon={<Trash2 size={17} />}
+                title={confirm ? "Tap again to remove" : "Remove server"}
+                onClick={() => {
+                  if (!confirm) return setConfirm(true);
+                  useServers.getState().removeGroup(group.key);
+                  close();
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function EntryDetails() {
+  const id = useUi((s) => s.detailsId);
   const openDetails = useUi((s) => s.openDetails);
   const server = useServers((s) => s.servers.find((x) => x.id === id));
   const [name, setName] = useState("");
@@ -521,24 +649,31 @@ function ServerDetails() {
             </span>
           </div>
           <Row icon={<Zap size={17} />} title={d.label} hint={d.technical} />
-          <Row
-            icon={<Copy size={17} />}
-            title="Copy link"
-            hint="Share this server with a friend"
-            onClick={async () => {
-              await writeClipboard(server.link);
-              toast({ kind: "success", title: "Link copied" });
-            }}
-          />
-          <Row
-            icon={<Trash2 size={17} />}
-            title={confirm ? "Tap again to remove" : "Remove server"}
-            onClick={() => {
-              if (!confirm) return setConfirm(true);
-              useServers.getState().remove(server.id);
-              close();
-            }}
-          />
+          {server.subscriptionId === CLOUD ? (
+            // These links carry this device's own credentials: not for sharing, and they come back on refresh
+            <Row icon={<Zap size={17} />} title="From your Umbra Cloud account" hint="Kept up to date for you" />
+          ) : (
+            <>
+              <Row
+                icon={<Copy size={17} />}
+                title="Copy link"
+                hint="Share this server with a friend"
+                onClick={async () => {
+                  await writeClipboard(server.link);
+                  toast({ kind: "success", title: "Link copied" });
+                }}
+              />
+              <Row
+                icon={<Trash2 size={17} />}
+                title={confirm ? "Tap again to remove" : "Remove server"}
+                onClick={() => {
+                  if (!confirm) return setConfirm(true);
+                  useServers.getState().remove(server.id);
+                  close();
+                }}
+              />
+            </>
+          )}
           <p className="details__addr mono faint">
             {server.profile.address}:{server.profile.port} · added {relativeTime(server.addedAt)}
           </p>

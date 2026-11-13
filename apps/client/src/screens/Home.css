@@ -21,7 +21,8 @@
     align-items: start;
     min-height: calc(100dvh - 72px);
   }
-  .home--empty {
+  .home--empty,
+  .home--simple {
     grid-template-columns: minmax(0, 1fr);
   }
   .home__hero {
@@ -443,4 +444,34 @@
   .facts .tile:nth-child(2) {
     border-left: 0;
   }
+}
+
+/* Simple mode: the connection's quality in a word instead of milliseconds */
+.tile__word {
+  font-size: 26px;
+}
+.tile__word--excellent,
+.tile__word--good {
+  color: var(--accent);
+}
+.tile__word--fair {
+  color: var(--warn);
+}
+.tile__word--poor,
+.tile__word--down {
+  color: var(--danger);
+}
+
+/* Simple mode: just the eclipse, the status and the location, centred */
+.home--simple .home__hero {
+  min-height: calc(100dvh - var(--tabbar-h) - var(--safe-bottom) - var(--safe-top) - 60px);
+}
+@media (min-width: 900px) {
+  .home--simple .home__hero {
+    position: static;
+    min-height: calc(100dvh - 96px);
+  }
+}
+.vitals-wrap--simple {
+  min-height: 28px;
 }

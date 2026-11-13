@@ -106,8 +106,9 @@ try {
   await page.getByText("Protected", { exact: true }).first().waitFor({ timeout: 15_000 });
   expect((await cloudServers(page)) === 12, `expected 12 cloud server entries, got ${await cloudServers(page)}`);
   await page.getByRole("button", { name: "Settings" }).first().click();
-  await page.locator(".cloudcard").getByText("Billed monthly").waitFor();
-  await page.locator(".cloudcard").getByText("Browser").first().waitFor();
+  // Simple mode (the default): plain words, no device list
+  await page.locator(".cloudcard").getByText(/Monthly · renews/).waitFor();
+  await page.locator(".cloudcard").getByText("1 of 5 devices", { exact: false }).waitFor();
   noErrors(page, "new customer");
   ok(`signed up (${number}), paid (receipt ${invoice}), connected, 12 server entries, account card`);
 
@@ -151,7 +152,7 @@ try {
   await page.locator(".plan", { hasText: "Totality" }).click();
   await page.getByRole("button", { name: /^Switch to Totality/ }).click();
   await page.locator(".toast", { hasText: "Plan changed" }).waitFor({ timeout: 30_000 });
-  await page.locator(".cloudcard").getByText("Billed yearly").waitFor();
+  await page.locator(".cloudcard").getByText(/Yearly · renews/).waitFor();
   const portalOpened = ctx.waitForEvent("page");
   await page.getByRole("button", { name: "Manage subscription" }).click();
   const portal = await portalOpened;
@@ -183,6 +184,25 @@ try {
   noErrors(lost.page, "recovery");
   await lost.ctx.close();
   ok("a wrong invoice is refused; the right receipt gets a new number and the old one stops working");
+
+  /* 5b ----------------------------------------------------------------- */
+  step("Simple and Expert");
+  const modes = await newPage();
+  await modes.page.goto(`${APP}/?demo`);
+  await modes.page.getByRole("button", { name: "Locations" }).first().waitFor();
+  expect((await modes.page.getByRole("button", { name: "Usage" }).count()) === 0, "Simple mode shows the Usage tab");
+  await modes.page.getByRole("button", { name: "Locations" }).first().click();
+  await modes.page.getByRole("heading", { name: "Locations" }).waitFor();
+  await modes.page.getByRole("button", { name: "Settings" }).first().click();
+  expect((await modes.page.getByText("Advanced").count()) === 0, "Simple mode shows the advanced settings");
+  await modes.page.getByRole("switch", { name: "Expert mode" }).click();
+  await modes.page.getByText("Advanced").waitFor();
+  await modes.page.getByRole("button", { name: "Servers" }).first().click();
+  await modes.page.getByRole("heading", { name: "Servers" }).waitFor();
+  await modes.page.getByRole("button", { name: "Usage" }).first().waitFor();
+  noErrors(modes.page, "modes");
+  await modes.ctx.close();
+  ok("Simple: three tabs, locations, no advanced settings; Expert brings back everything");
 
   /* 6 ------------------------------------------------------------------ */
   step("a network that blocks Umbra Cloud");

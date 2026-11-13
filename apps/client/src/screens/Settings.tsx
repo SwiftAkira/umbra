@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Ban,
   ChevronDown,
+  SlidersHorizontal,
   Cpu,
   Download,
   EyeOff,
@@ -91,32 +92,34 @@ export function Settings() {
 
       <CloudCard />
 
-      <Card title="Connection">
-        <div className="setting">
-          <div className="setting__top">
-            <span className="row__icon">
-              <Route size={17} />
-            </span>
-            <span className="row__text">
-              <span className="row__title">What goes through the VPN</span>
-              <span className="row__hint">
-                {s.routing === "smart"
-                  ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
-                  : "All traffic goes through your server, including Chinese sites."}
+      <Card title={s.expert ? "Connection" : undefined}>
+        {s.expert && (
+          <div className="setting">
+            <div className="setting__top">
+              <span className="row__icon">
+                <Route size={17} />
               </span>
-            </span>
+              <span className="row__text">
+                <span className="row__title">What goes through the VPN</span>
+                <span className="row__hint">
+                  {s.routing === "smart"
+                    ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
+                    : "All traffic goes through your server, including Chinese sites."}
+                </span>
+              </span>
+            </div>
+            <Segmented
+              value={s.routing}
+              onChange={(routing) => apply({ routing })}
+              options={[
+                { value: "smart", label: "Smart" },
+                { value: "global", label: "Everything" },
+              ]}
+            />
           </div>
-          <Segmented
-            value={s.routing}
-            onChange={(routing) => apply({ routing })}
-            options={[
-              { value: "smart", label: "Smart" },
-              { value: "global", label: "Everything" },
-            ]}
-          />
-        </div>
+        )}
 
-        {desktop && (
+        {desktop && s.expert && (
           <div className="setting">
             <div className="setting__top">
               <span className="row__icon">
@@ -148,108 +151,134 @@ export function Settings() {
         <Row icon={<Power size={17} />} title="Connect when the app opens">
           <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
         </Row>
-        <Row icon={<EyeOff size={17} />} title="Hide my IP address on screen" hint="Handy when sharing screenshots">
-          <Toggle label="Hide IP" checked={s.hideIp} onChange={(hideIp) => s.set({ hideIp })} />
-        </Row>
-        {hapticsAvailable() && (
+        {s.expert && (
+          <Row icon={<EyeOff size={17} />} title="Hide my IP address on screen" hint="Handy when sharing screenshots">
+            <Toggle label="Hide IP" checked={s.hideIp} onChange={(hideIp) => s.set({ hideIp })} />
+          </Row>
+        )}
+        {s.expert && hapticsAvailable() && (
           <Row icon={<Vibrate size={17} />} title="Haptic feedback" hint="A gentle tap when you connect and switch">
             <Toggle label="Haptic feedback" checked={s.haptics} onChange={(haptics) => s.set({ haptics })} />
           </Row>
         )}
       </Card>
 
-      <Card title="Appearance">
-        <div className="swatches" role="radiogroup" aria-label="Accent colour">
-          {ACCENTS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              role="radio"
-              aria-checked={s.accent === a.id}
-              className={`swatch ${s.accent === a.id ? "swatch--on" : ""}`}
-              onClick={() => {
-                if (s.accent !== a.id) haptic("selection");
-                s.set({ accent: a.id });
-              }}
-            >
-              <span className="swatch__chip" style={{ background: a.color }}>
-                {s.accent === a.id && <motion.span layoutId="swatch-ring" className="swatch__ring" />}
-              </span>
-              <span className="swatch__label">{a.label}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card className="adv">
-        <button type="button" className="adv__toggle" onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced}>
-          <span className="card__title">Advanced</span>
-          <motion.span animate={{ rotate: advanced ? 180 : 0 }}>
-            <ChevronDown size={18} />
-          </motion.span>
-        </button>
-        <AnimatePresence initial={false}>
-          {advanced && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              style={{ overflow: "hidden" }}
-            >
-              {desktop && (
-                <>
-                  <Row icon={<Network size={17} />} title="Local proxy ports" hint="SOCKS / HTTP – for apps that need manual setup">
-                    <NumberField label="SOCKS port" value={s.ports.socks} onCommit={(socks) => apply({ ports: { ...s.ports, socks } })} />
-                    <NumberField label="HTTP port" value={s.ports.http} onCommit={(http) => apply({ ports: { ...s.ports, http } })} />
-                  </Row>
-                  <Row icon={<Wifi size={17} />} title="Share with my local network" hint="Let other devices use this computer's proxy">
-                    <Toggle label="Allow LAN" checked={s.allowLan} onChange={(allowLan) => apply({ allowLan })} />
-                  </Row>
-                </>
-              )}
-              <div className="setting">
-                <span className="row__title">Secure DNS (through the VPN)</span>
-                <input
-                  className="field field--sm mono"
-                  defaultValue={s.remoteDns}
-                  onBlur={(e) => e.target.value.trim() && apply({ remoteDns: e.target.value.trim() })}
-                  spellCheck={false}
-                />
-                <span className="row__title" style={{ marginTop: 6 }}>
-                  Local DNS (for China sites)
-                </span>
-                <input
-                  className="field field--sm mono"
-                  defaultValue={s.domesticDns}
-                  onBlur={(e) => e.target.value.trim() && apply({ domesticDns: e.target.value.trim() })}
-                  spellCheck={false}
-                />
-              </div>
-              <ApiAddress />
-              <Row icon={<ScrollText size={17} />} title="Connection log" hint="Useful when something doesn't work" onClick={() => setLogsOpen(true)} />
-              <Row
-                icon={<RotateCcw size={17} />}
-                title="Reset settings"
+      {s.expert && (
+        <Card title="Appearance">
+          <div className="swatches" role="radiogroup" aria-label="Accent colour">
+            {ACCENTS.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                role="radio"
+                aria-checked={s.accent === a.id}
+                className={`swatch ${s.accent === a.id ? "swatch--on" : ""}`}
                 onClick={() => {
-                  s.reset();
-                  toast({ kind: "success", title: "Settings reset" });
+                  if (s.accent !== a.id) haptic("selection");
+                  s.set({ accent: a.id });
                 }}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </Card>
+              >
+                <span className="swatch__chip" style={{ background: a.color }}>
+                  {s.accent === a.id && <motion.span layoutId="swatch-ring" className="swatch__ring" />}
+                </span>
+                <span className="swatch__label">{a.label}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {s.expert && (
+        <Card className="adv">
+          <button type="button" className="adv__toggle" onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced}>
+            <span className="card__title">Advanced</span>
+            <motion.span animate={{ rotate: advanced ? 180 : 0 }}>
+              <ChevronDown size={18} />
+            </motion.span>
+          </button>
+          <AnimatePresence initial={false}>
+            {advanced && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                style={{ overflow: "hidden" }}
+              >
+                {desktop && (
+                  <>
+                    <Row icon={<Network size={17} />} title="Local proxy ports" hint="SOCKS / HTTP – for apps that need manual setup">
+                      <NumberField label="SOCKS port" value={s.ports.socks} onCommit={(socks) => apply({ ports: { ...s.ports, socks } })} />
+                      <NumberField label="HTTP port" value={s.ports.http} onCommit={(http) => apply({ ports: { ...s.ports, http } })} />
+                    </Row>
+                    <Row icon={<Wifi size={17} />} title="Share with my local network" hint="Let other devices use this computer's proxy">
+                      <Toggle label="Allow LAN" checked={s.allowLan} onChange={(allowLan) => apply({ allowLan })} />
+                    </Row>
+                  </>
+                )}
+                <div className="setting">
+                  <span className="row__title">Secure DNS (through the VPN)</span>
+                  <input
+                    className="field field--sm mono"
+                    defaultValue={s.remoteDns}
+                    onBlur={(e) => e.target.value.trim() && apply({ remoteDns: e.target.value.trim() })}
+                    spellCheck={false}
+                  />
+                  <span className="row__title" style={{ marginTop: 6 }}>
+                    Local DNS (for China sites)
+                  </span>
+                  <input
+                    className="field field--sm mono"
+                    defaultValue={s.domesticDns}
+                    onBlur={(e) => e.target.value.trim() && apply({ domesticDns: e.target.value.trim() })}
+                    spellCheck={false}
+                  />
+                </div>
+                <ApiAddress />
+                <Row icon={<ScrollText size={17} />} title="Connection log" hint="Useful when something doesn't work" onClick={() => setLogsOpen(true)} />
+                <Row
+                  icon={<RotateCcw size={17} />}
+                  title="Reset settings"
+                  onClick={() => {
+                    s.reset();
+                    toast({ kind: "success", title: "Settings reset" });
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </Card>
+      )}
 
       <Card title="About">
-        <Row icon={<Cpu size={17} />} title="Umbra" hint={`App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}`} />
-        <UpdateRows />
         <Row
-          icon={<Code2 size={17} />}
-          title="Source code"
-          hint="Free for personal use · PolyForm Noncommercial 1.0.0"
-          onClick={() => window.open("https://github.com/SwiftAkira/umbra", "_blank")}
+          icon={<Cpu size={17} />}
+          title="Umbra"
+          hint={s.expert ? `App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}` : `Version ${APP_VERSION}`}
         />
+        <UpdateRows />
+        {s.expert && (
+          <Row
+            icon={<Code2 size={17} />}
+            title="Source code"
+            hint="Free for personal use · PolyForm Noncommercial 1.0.0"
+            onClick={() => window.open("https://github.com/SwiftAkira/umbra", "_blank")}
+          />
+        )}
+      </Card>
+
+      <Card className="mode">
+        <Row
+          icon={<SlidersHorizontal size={17} />}
+          title="Expert mode"
+          hint={
+            s.expert
+              ? "Showing everything: connection types, response times and all settings"
+              : "Shows connection types, response times and technical settings"
+          }
+        >
+          <Toggle label="Expert mode" checked={s.expert} onChange={(expert) => s.set({ expert })} />
+        </Row>
       </Card>
 
       <LogsSheet open={logsOpen} onClose={() => setLogsOpen(false)} />
