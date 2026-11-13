@@ -11,7 +11,8 @@ servers can count data per device.
 **What it keeps:** the account number's HMAC (with a secret pepper that isn't in the database),
 plan and until when it has access, Paddle's subscription and customer ids, a name and platform
 per device, data used per month, and which servers an account has been shown. No IP addresses,
-no connection times, no sites, no request logs. Dates are kept to the day.
+no connection times, no sites, no request logs. Dates are kept to the day. Once a day it forgets
+handled webhook ids older than 30 days, and exposures and data use older than 3 months.
 
 ## Run it
 
@@ -31,6 +32,8 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_ADMIN_TOKEN` | Bearer token for `/internal/*` (adding and retiring servers). Keep it off the servers: each server gets its own agent token. |
 | `PADDLE_WEBHOOK_SECRET` | Secret key of the Paddle notification destination |
 | `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"` |
+| `PADDLE_API_KEY` | Optional. Paddle API key with read access to transactions and customers, for account recovery. Without it `/v1/recover` answers 503. |
+| `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
 | `UMBRA_DB` | SQLite file (default `umbra.db`) |
 | `HOST`, `PORT` | Where to listen (default `127.0.0.1:8080`) |
 | `TRUST_PROXY` | `1` behind a reverse proxy that sets `X-Forwarded-For` (used for rate limits only) |
@@ -49,6 +52,7 @@ no `log` directive), and back up the database and the pepper separately.
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
 | `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data}` for Paddle checkout |
+| `POST /v1/recover` | `{email, invoice_number}` | Lost the account number: the invoice number from a Paddle receipt plus the email it was paid with (both checked against Paddle's records) → `{account_number}`, a new one. The old number stops working; devices stay signed in. Every mismatch gets the same `404 no_match`; 5 tries per address per hour. |
 | `POST /webhooks/paddle` | Paddle-Signature | Subscription changes |
 | `GET /agent/users` | Bearer agent token | `{users: [{email, uuid, hy2_password}]}`: who may connect to this server right now (its own group only; premium servers only Totality; a retired server gets nobody) |
 | `POST /agent/usage` | Bearer agent token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report; only devices in this server's group count |

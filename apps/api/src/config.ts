@@ -26,6 +26,11 @@ export interface Config {
    * otherwise anyone could pick their own "address".
    */
   trustProxy: boolean;
+  /** Paddle API key (read-only access to transactions and customers is enough), for account
+   *  recovery. Without it, recovery is switched off. */
+  paddleApiKey: string | null;
+  /** Use Paddle's sandbox */
+  paddleSandbox: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -71,5 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     paddleWebhookSecret: secret(env, "PADDLE_WEBHOOK_SECRET", 16),
     prices: parsePrices(env.UMBRA_PADDLE_PRICES),
     trustProxy: env.TRUST_PROXY === "1",
+    paddleApiKey: env.PADDLE_API_KEY || null,
+    paddleSandbox: env.PADDLE_SANDBOX === "1",
   };
 }

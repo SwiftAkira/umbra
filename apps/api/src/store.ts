@@ -400,4 +400,20 @@ export class Store {
   markPaddleEvent(eventId: string, day: string): boolean {
     return this.run("INSERT INTO paddle_events (id, received_day) VALUES (?, ?) ON CONFLICT DO NOTHING", eventId, day) > 0;
   }
+
+  /* housekeeping -------------------------------------------------------- */
+
+  /**
+   * Forgets what's no longer needed: handled Paddle event ids before `eventsBefore` (Paddle
+   * stops retrying after a few days), exposures first seen before `exposuresBefore` (only recent
+   * ones matter for spotting accounts that burn servers), and data used in months before
+   * `usageBefore` (only the current month counts towards a limit).
+   */
+  prune(o: { eventsBefore: string; exposuresBefore: string; usageBefore: string }): { events: number; exposures: number; usage: number } {
+    return {
+      events: this.run("DELETE FROM paddle_events WHERE received_day < ?", o.eventsBefore),
+      exposures: this.run("DELETE FROM exposures WHERE first_month < ?", o.exposuresBefore),
+      usage: this.run("DELETE FROM usage WHERE month < ?", o.usageBefore),
+    };
+  }
 }
