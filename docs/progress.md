@@ -33,7 +33,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Fresh addresses | **Replace whole servers**, not IPs: a new server at the same provider/region/size (cloud-init installs and enrolls it), make-before-break, then delete the old one. Hourly-billed clouds with an API (Hetzner, Vultr, DigitalOcean, Akamai/Linode) are automatic; premium-route hosts without an API change IP in their panel + `umbra address auto`. | Works the same on every provider; reserved/floating IPs differ per provider and some need a restart. Cost: about an hour of extra server time per rotation |
 | Simple and Expert | **Simple is the default** and assumes no technical knowledge ("like Apple"): Home is the button, Protected / Not protected, where websites see you, and the location; three tabs (Home, Locations, Settings); one row per location, speed only mentioned when it's a problem; Settings: the plan and data, block ads, connect on open, version, and an **Expert mode** toggle at the bottom that brings back everything (protocols, milliseconds, charts, Usage, advanced settings) | Owners' request: the most user-friendly VPN, with a switch between basic and expert |
 | Standing out | Built for where VPNs are blocked (three disguised protocols with automatic failover, self-healing servers, sign-up servers), censors can't harvest the server list (small groups), no email/password/logs, smart routing for Chinese apps by default, Umbra Home. Ideas to add: **gift an account number** (pay abroad for family in China), plain-language status ("your network blocks Turbo, using Stealth") and a public "works in China today" page, the "before you travel" check | Owners: it must offer benefits other VPNs don't |
-| The promise | For every full day Umbra doesn't work for someone (the network works, no Umbra route does), a tenth of their plan's monthly data is added to that month; no refunds | Owners: a free month is too expensive; extra data costs little and still makes it right |
+| The promise | For every full day Umbra doesn't work for someone (the network works, no Umbra route does): 2 free days (the next payment moves back in Paddle) and two days' worth of data, carried into the next month; no refunds | Owners: a free month is too expensive; free days and data cost little and still make it right |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
@@ -59,20 +59,21 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
   wrong-guess limits as signing in). The payer's sheet notices the new device by itself.
   `PATCH /v1/devices/:id` renames. e2e flow 10 adds a phone, renames it and signs it out.
   136 API tests, 7 website tests.
-- **The promise** ("never goes dark", part d): "for every day Umbra doesn't work for you, we add
-  extra data to your plan" (owners: no refunds). The app counts minutes when it wants to protect
-  you through Umbra Cloud and nothing gets through (tunnel up but dead, or a failed connect in the
-  last hour) while a direct request to a big website works, and reports them per day every 15
-  minutes (`POST /v1/account/outage`); the API keeps the most any device saw per day. Every full
-  24 hours in a month adds a tenth of the plan's monthly data to that month (Penumbra +3 GB, Umbra
-  and trip passes +20 GB, Totality has no limit), and the servers let the account carry on with
-  it right away. The account card: "Umbra didn't work for you for 1 day this month, so we added
-  20 GB to this month's data" (and "includes 20 GB extra" under the data bar). Each new down day
-  alerts the owners (something is likely blocked for that customer); `GET /internal/promise`
-  lists them. The plans screen states the promise. e2e flow 9 runs it with a dead tunnel and a
-  fast clock. 145 API tests.
-  **Needs from the owners:** confirm the amounts (a tenth of the month's data per down day), and
-  put the promise on the website once it has a pricing page.
+- **The promise** ("never goes dark", part d): "for every day Umbra doesn't work for you, you get
+  2 free days and extra data" (owners: no refunds). The app counts minutes when it wants to
+  protect you through Umbra Cloud and nothing gets through (tunnel up but dead, or a failed
+  connect in the last hour) while a direct request to a big website works, and reports them per
+  day every 15 minutes (`POST /v1/account/outage`); the API keeps the most any device saw per day.
+  Every full 24 hours in a month is a down day: 2 free days (a subscription's next payment moves
+  back in Paddle with `do_not_bill`, retried every 10 minutes when Paddle refuses; a trip pass
+  ends later; each down day once) and two days' worth of data (Penumbra +2 GB, Umbra and trip
+  passes +13 GB, Totality has no limit), usable right away, and what's left carries into the next
+  month. The account card: "We made up for it: Umbra didn't work for you for 1 day this month, so
+  you get 2 free days and 13 GB more data". Each new down day alerts the owners (something is
+  likely blocked for that customer); `GET /internal/promise` lists them. e2e flow 9 checks the
+  renewal moving back two days through the demo's Paddle stand-in. 148 API tests.
+  **Needs from the owners:** the Paddle API key also needs `subscription.read`; put the promise
+  on the website once it has a pricing page.
 - **CDN relays** ("never goes dark", part c; docs/fleet.md, "CDN relays"): `sudo umbra cdn on
   [name] [port]` adds a fourth inbound, VLESS + XHTTP + TLS on a Cloudflare HTTPS port (2053 by
   default) with its own certificate (Cloudflare's "Full" mode), its port open only to
@@ -254,7 +255,8 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 4. **App integration, the rest** (sign-up, billing, recovery and the sign-up servers are done):
    - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
      sandbox: test on real phones, Android and iPhone. The Paddle API key needs
-     `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.write`.
+     `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.read`,
+     `subscription.write`.
      Also list every host Paddle's checkout loads on the onboarding servers.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a

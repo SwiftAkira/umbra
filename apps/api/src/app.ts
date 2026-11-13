@@ -55,6 +55,7 @@ import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { backupListSource, signingKeyFromSeed, type SignedList } from "./backuplist.ts";
 import { CRACKDOWN_REFRESH_SECONDS, currentCrackdown, manualCrackdown } from "./crackdown.ts";
+import { DOWN_DAY_MINUTES, downDays, FREE_DAYS_PER_DOWN_DAY, FreeDays, promiseData } from "./promise.ts";
 import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
 import { PROVIDER_NAMES } from "./providers.ts";
 import { RateLimiter } from "./ratelimit.ts";
@@ -96,6 +97,8 @@ export interface AppDeps {
   backupLists?: (() => SignedList) | null;
   /** Called when a server is added, changed or moves (the CDN relays' names follow right away) */
   onServersChanged?: () => void;
+  /** Retry free days Paddle refused this often (the promise); off when not given (tests) */
+  freeDaysEveryMs?: number;
 }
 
 /**
@@ -107,12 +110,7 @@ export function forwardedFor(header: string | undefined): string {
   return parts[parts.length - 1] ?? "unknown";
 }
 
-/**
- * The promise: for every day Umbra doesn't work for you (the network works, no Umbra route
- * does), extra data on your plan that month. Apps report the minutes; every full 24 hours in a
- * month is a "down day", worth the plan's downDayBytes.
- */
-export const DOWN_DAY_MINUTES = 24 * 60;
+export { DOWN_DAY_MINUTES } from "./promise.ts";
 
 /** How long a code for adding a device works */
 export const LINK_SECONDS = 10 * 60;
@@ -202,6 +200,7 @@ export function createApp({
   rotator = null,
   backupLists,
   onServersChanged = () => undefined,
+  freeDaysEveryMs,
 }: AppDeps): Hono {
   const app = new Hono();
   const paddleClient =
@@ -211,6 +210,9 @@ export function createApp({
         ? paddleApi(config.paddleApiKey, config.paddleSandbox, fetch, config.paddleApiBase)
         : null;
   const nowSec = () => Math.floor(now() / 1000);
+  // The promise's free days (data is worked out on the fly)
+  const freeDays = new FreeDays(store, paddleClient, { notify, now });
+  if (freeDaysEveryMs) setInterval(() => void freeDays.sweep(month()).catch((e) => console.error("free days:", e)), freeDaysEveryMs).unref();
   const day = () => new Date(now()).toISOString().slice(0, 10);
   const month = () => new Date(now()).toISOString().slice(0, 7);
   const nextMonthStart = () => {
@@ -253,13 +255,8 @@ export function createApp({
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
   const deviceLimit = (a: Account) => planOf(a)?.devices ?? UNPAID_DEVICES;
-  /** Full days Umbra didn't work for the account that month (the promise) */
-  const downDays = (accountId: string, m: string) => Math.floor(store.outageMinutes(accountId, m) / DOWN_DAY_MINUTES);
-  /** The extra data those days earned */
-  const extraBytes = (accountId: string, p: Plan | null, m: string) => (p?.downDayBytes ? downDays(accountId, m) * p.downDayBytes : 0);
-  /** This month's data: the plan's, plus the promise's extra; null = no limit */
-  const dataLimit = (accountId: string, p: Plan | null, m: string) =>
-    p?.monthlyBytes == null ? null : p.monthlyBytes + extraBytes(accountId, p, m);
+  /** This month's data: the plan's, plus the promise's extra (this month's and what carried in); null = no limit */
+  const dataLimit = (accountId: string, p: Plan | null, m: string) => promiseData(store, accountId, p, m).limit;
   const overDataLimit = (a: Account, used: number) => {
     const limit = dataLimit(a.id, planOf(a), month());
     return limit !== null && used >= limit;
@@ -276,6 +273,7 @@ export function createApp({
   function summary(a: Account, currentDevice?: string): Json {
     const plan = planOf(a);
     const used = store.usage(a.id, month());
+    const extra = promiseData(store, a.id, plan, month());
     return {
       account_id: a.id,
       plan: plan ? { id: plan.id, name: plan.name } : null,
@@ -289,17 +287,20 @@ export function createApp({
       data: {
         month: month(),
         used_bytes: used,
-        limit_bytes: dataLimit(a.id, plan, month()),
-        // Included in limit_bytes: the promise's extra data this month
-        extra_bytes: extraBytes(a.id, plan, month()),
+        limit_bytes: extra.limit,
+        // Included in limit_bytes: the promise's extra data (this month's, and what carried in from last month)
+        extra_bytes: extra.extra,
+        carried_bytes: extra.carried,
         limit_reached: overDataLimit(a, used),
         resets_on: nextMonthStart(),
       },
       // The promise, this month: how long Umbra didn't work for this account, and what it earned
       outage: {
         month_minutes: store.outageMinutes(a.id, month()),
-        down_days: downDays(a.id, month()),
+        down_days: downDays(store, a.id, month()),
         extra_bytes_per_day: plan?.downDayBytes ?? null,
+        free_days_per_day: FREE_DAYS_PER_DOWN_DAY,
+        free_days_given: store.creditedDownDays(a.id, month()) * FREE_DAYS_PER_DOWN_DAY,
       },
     };
   }
@@ -636,18 +637,20 @@ export function createApp({
     store.tx(() => {
       for (const [day, minutes] of entries) if ((minutes as number) > 0) store.recordOutage(me.account.id, day, minutes as number);
     });
-    // Tell the owners about each new down day: something is likely blocked for this customer
+    // Tell the owners about each new down day (something is likely blocked for this customer),
+    // and make up for it: the extra data counts from now on, the free days are given here
     const plan = planOf(me.account);
     for (const m of months) {
       const was = Math.floor(before.get(m)! / DOWN_DAY_MINUTES);
-      const days = downDays(me.account.id, m);
+      const days = downDays(store, me.account.id, m);
       if (days > was) {
-        const extra = plan?.downDayBytes ? ` (+${(days - was) * (plan.downDayBytes / 1e9)} GB extra data given)` : "";
+        const extra = plan?.downDayBytes ? `, +${((days - was) * plan.downDayBytes) / 1e9} GB` : "";
         await notify(
-          `⚠️ Umbra hasn't worked for account ${me.account.id} for ${days} day${days === 1 ? "" : "s"} in ${m}${extra}: something may be blocked for them (GET /internal/promise?month=${m})`,
+          `⚠️ Umbra hasn't worked for account ${me.account.id} for ${days} day${days === 1 ? "" : "s"} in ${m} (+${(days - was) * FREE_DAYS_PER_DOWN_DAY} free days${extra}): something may be blocked for them (GET /internal/promise?month=${m})`,
         ).catch(() => undefined);
       }
     }
+    await freeDays.grant(me.account.id, months);
     return c.json({ ok: true, month_minutes: store.outageMinutes(me.account.id, month()) });
   });
 
@@ -921,6 +924,7 @@ export function createApp({
           days_reported: days,
           down_days: Math.floor(minutes / DOWN_DAY_MINUTES),
           extra_bytes: p?.downDayBytes ? Math.floor(minutes / DOWN_DAY_MINUTES) * p.downDayBytes : 0,
+          free_days_given: store.creditedDownDays(account.id, m) * FREE_DAYS_PER_DOWN_DAY,
           plan: account.plan,
           group_id: account.groupId,
         };

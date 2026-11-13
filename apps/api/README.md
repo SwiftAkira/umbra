@@ -32,7 +32,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_ADMIN_TOKEN` | Bearer token for `/internal/*` (adding and retiring servers). Keep it off the servers: each server gets its own agent token. |
 | `PADDLE_WEBHOOK_SECRET` | Secret key of the Paddle notification destination |
 | `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"`, or `"pass:<7\|14\|30>"` for the trip passes (one-off prices) |
-| `PADDLE_API_KEY` | Optional. Paddle API key with the permissions `transaction.read`, `customer.read` (account recovery), `customer_portal_session.write` (Manage subscription) and `subscription.write` (changing plans). Without it those three answer 503. |
+| `PADDLE_API_KEY` | Optional. Paddle API key with the permissions `transaction.read`, `customer.read` (account recovery), `customer_portal_session.write` (Manage subscription), `subscription.read` and `subscription.write` (changing plans, the promise's free days). Without it those answer 503, and free days for subscriptions are left to the owners (an alert says so). |
 | `PADDLE_API_BASE_URL` | Only for the local demo (`pnpm demo`): another address for Paddle's API, its stand-in. Never set in production. |
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
 | `UMBRA_CHECKOUT_URL` | The website's checkout page (default `https://swiftakira.github.io/umbra/checkout/`); `/v1/checkout` returns a link to it |
@@ -90,7 +90,7 @@ curl https://api.example.com/health   # {"ok":true}
   events and `transaction.completed` (trip passes), and put its secret key in
   `PADDLE_WEBHOOK_SECRET`. For recovery,
   Manage subscription and plan changes, an API key in `PADDLE_API_KEY` with `transaction.read`,
-  `customer.read`, `customer_portal_session.write` and `subscription.write`. The website's
+  `customer.read`, `customer_portal_session.write`, `subscription.read` and `subscription.write`. The website's
   checkout page needs the client-side token (repository variable `PADDLE_CLIENT_TOKEN`), and Paddle
   has to approve the website's domain.
 
@@ -180,17 +180,26 @@ Subscribing later simply takes over.
 
 ## The promise
 
-"For every day Umbra doesn't work for you, we add extra data to your plan." Apps count the
+"For every day Umbra doesn't work for you, you get 2 free days and extra data." Apps count the
 minutes when they want to protect someone through Umbra Cloud and nothing gets through, while a
 direct request to a big website works (so it's Umbra, not the Wi-Fi): the tunnel up but dead, or
 a failed connect within the last hour. They report minutes per day; the API keeps the most any of
 the account's devices saw (devices overlap, so it never adds them up). Every full 24 hours in a
-month is a down day, and each adds a tenth of the plan's monthly data to that month's limit
-(Penumbra +3 GB, Umbra and trip passes +20 GB; Totality has no limit to raise). The servers let
-the account carry on with it right away. The account card shows it, and the owners get an alert
-for each new down day (`GET /internal/promise` lists them): a customer Umbra doesn't work for is
-worth looking into. Reports come from the customer's own device; extra data costs little, so
-they're taken at their word. Outage days are deleted with the data use (3 months).
+month is a down day (src/promise.ts), and each one brings:
+
+- **2 free days.** A subscription's next payment moves back 2 days in Paddle
+  (`next_billed_at` with `proration_billing_mode: do_not_bill`, so nothing is charged for them;
+  Paddle's `subscription.updated` confirms the longer period). Paddle refuses within 30 minutes of
+  a renewal or while a payment is past due: the API tries again every 10 minutes and alerts once.
+  A trip pass simply ends 2 days later. Each down day is made up for once (`promise_credits`).
+- **Two days' worth of data:** Penumbra +2 GB, Umbra and trip passes +13 GB (Totality has no
+  limit to raise). It's added to that month's limit right away (the servers let the account carry
+  on), used after the plan's own data, and what's left carries into the next month.
+
+The account card shows it, and the owners get an alert for each new down day
+(`GET /internal/promise` lists them): a customer Umbra doesn't work for is worth looking into.
+Reports come from the customer's own device and are taken at their word: free days and data cost
+little. Outage days are deleted with the data use (3 months).
 
 ## Not done yet
 

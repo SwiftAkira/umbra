@@ -391,10 +391,28 @@ const paddle = createServer(async (req, res) => {
       },
     });
   }
+  if (req.method === "GET" && (m = /^\/subscriptions\/(sub_\w+)$/.exec(url.pathname))) {
+    const sub = subs.get(m[1]!);
+    if (!sub) return json(404, { error: { code: "entity_not_found" } });
+    return json(200, { data: { id: sub.id, status: sub.status, next_billed_at: sub.status === "active" ? sub.periodEnd.toISOString() : null } });
+  }
   if (req.method === "PATCH" && (m = /^\/subscriptions\/(sub_\w+)$/.exec(url.pathname))) {
     const sub = subs.get(m[1]!);
-    const price = JSON.parse(body || "{}").items?.[0]?.price_id;
+    const patch = JSON.parse(body || "{}");
     if (!sub || sub.status !== "active") return json(404, { error: { code: "entity_not_found" } });
+    // The promise's free days: the next payment moves back, nothing charged
+    if (patch.next_billed_at) {
+      const at = new Date(patch.next_billed_at);
+      if (Number.isNaN(at.getTime()) || at <= new Date() || patch.proration_billing_mode !== "do_not_bill") {
+        return json(400, { error: { code: "invalid_field" } });
+      }
+      sub.periodEnd = at;
+      json(200, { data: { id: sub.id, status: sub.status, next_billed_at: at.toISOString() } });
+      log(`test free days: ${sub.id} next billed ${at.toISOString().slice(0, 10)}`);
+      setTimeout(() => void notifyApi("subscription.updated", sub).catch(() => undefined), 1500);
+      return;
+    }
+    const price = patch.items?.[0]?.price_id;
     if (!PRICES[price]) return json(400, { error: { code: "price_not_found" } });
     const yearlyBefore = PRICES[sub.price]!.endsWith(":year");
     sub.price = price;

@@ -421,6 +421,8 @@ describe("account recovery", () => {
     customerEmail: async (id) => (id === "ctm_alice" ? "Alice@Example.com" : null),
     portalUrl: async () => null,
     changePrice: async () => undefined,
+    nextBilledAt: async () => null,
+    postponeBilling: async () => undefined,
   });
 
   it("swaps a lost number for a new one with the receipt's invoice number and email", async () => {
