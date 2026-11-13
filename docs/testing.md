@@ -37,8 +37,8 @@ Things to try:
 | Blocked network | Open <http://127.0.0.1:1420/?blocked> (the preview pretends Umbra Cloud can't be reached directly) → Get Umbra Cloud → Create an account → **Connect through a sign-up server** → sign up and pay → the app switches to the new servers by itself |
 | Umbra Cloud goes dark | Sign up and pay; add a server (below); then open <http://127.0.0.1:1420/?blocked>: the app can't reach Umbra Cloud and finds the new server in the signed backup list on the demo's mirror (Locations shows Osaka) |
 | Crackdown mode | `curl -X PUT -H "Authorization: Bearer <admin token>" -H 'content-type: application/json' http://127.0.0.1:8787/internal/crackdown -d '{"on": true, "hours": 6}'`, then Settings → Umbra Cloud → Refresh: Home says censors are stricter than usual, and connecting leaves Turbo out |
-| The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month, and that each full day adds 2 free days and 13 GB of data |
-| Family | Settings → Umbra Cloud → Devices → **Manage** → **Add a phone or computer** → in a private window: Get Umbra Cloud → **I have a code from another device** → type the code: that window is in, with its own servers; the first window notices, and can rename or sign it out |
+| The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month, and that each full day adds 2 free days and 13 GB of data. (Only the demo counts minutes that fast: the real API drops what can't have happened yet.) |
+| Family | Settings → Umbra Cloud → Devices → **Manage** → **Add a phone or computer** → in a private window: Get Umbra Cloud → **I have a code from another device** → type the code: that window is in, with its own servers; the first window notices, and can rename or sign it out. The added window can't: no account number, no billing, no adding or signing out others |
 | Trip pass | An account without a plan (e.g. after canceling) → Choose a plan → **Just one trip?** → 1 week → pay: Settings says "Trip pass · until …", with **Add days** (a second pass adds its days at the end) and no subscription to manage |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
 
@@ -92,12 +92,17 @@ the owners").
 
 1. **Paddle sandbox** (free, separate from the live account): a product with the 6 prices
    (3 plans × monthly/yearly) and 3 one-off prices for the trip passes, a notification
-   destination at `https://<api>/webhooks/paddle` for the `subscription.*` events and
-   `transaction.completed`, a client-side token, and an
+   destination at `https://<api>/webhooks/paddle` for the `subscription.*` events,
+   `transaction.completed` (trip passes) and `adjustment.created` / `adjustment.updated`
+   (refunds and chargebacks), a client-side token, and an
    API key with `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.read` and
    `subscription.write`.
 2. **Account API:** deploy as in [apps/api/README.md](../apps/api/README.md) with
    `PADDLE_SANDBOX=1`, the sandbox price ids in `UMBRA_PADDLE_PRICES`, and `UMBRA_PUBLIC_URL`.
+   Never with `UMBRA_DEMO=1`: that's the local demo's switch (stand-ins, and outage reports that
+   aren't checked against the clock), and the API refuses it behind a reverse proxy. Admin calls
+   (`/internal/…`) go through an SSH tunnel to the server, or from the addresses in
+   `UMBRA_ADMIN_ALLOW` ([fleet.md](fleet.md), "Admin calls").
 3. **Checkout page:** set the repository variable `PADDLE_CLIENT_TOKEN` to the sandbox token
    (the website rebuilds; it uses the sandbox when the token starts with `test_`).
 4. **A fleet server:** install Umbra on a VPS and enroll it ([fleet.md](fleet.md), "Adding a
@@ -110,6 +115,11 @@ Then on a phone or computer with the test build: Get Umbra Cloud → pay with a 
 (such as 4242 4242 4242 4242, any future date and CVC) → connect for real. Sign in on a second
 device, watch data used grow, cancel the subscription in Paddle's sandbox dashboard and see the
 servers go.
+
+Worth trying on staging, because the stand-in can only imitate them: refund a trip pass in the
+sandbox (its days should come off once Paddle approves the refund, which the sandbox does within
+ten minutes) and check the alert; subscribe to an account that already has a subscription, with
+the same and with another email; recover an account with the receipt's invoice number and email.
 
 ## What runs by itself
 
