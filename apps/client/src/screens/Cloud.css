@@ -293,6 +293,25 @@
 .cloudcard__reset {
   font-size: 12px;
 }
+.cloudcard__promise {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.cloud__promise {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.cloud__promise svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
 .cloudcard__devices {
   display: flex;
   flex-direction: column;

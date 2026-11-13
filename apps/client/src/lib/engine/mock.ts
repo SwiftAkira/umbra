@@ -7,6 +7,7 @@ import type {
   VpnEngine,
   XrayMetrics,
 } from "./types";
+import { NETWORK_PROBES } from "../account/outage";
 
 /** Example links used by the preview only (documentation IP ranges, fake keys). */
 export const DEMO_LINKS = [
@@ -162,6 +163,12 @@ export class MockEngine implements VpnEngine {
    * through for real while the tunnel itself stays simulated.
    */
   async httpRequest(req: HttpRequest): Promise<HttpResult> {
+    // The promise's "does the network itself work?" check: yes, unless ?offline
+    if (NETWORK_PROBES.includes(req.url)) {
+      await sleep(rand(80, 200));
+      if (new URLSearchParams(location.search).has("offline")) throw new Error("No internet (the preview pretends)");
+      return { status: 200, body: "" };
+    }
     // ?blocked: Umbra Cloud's own address can't be reached except through a tunnel; other hosts
     // (the backup lists' mirrors) can, as big shared hosts usually are
     const umbraCloud = req.url.includes("/demo/api") || (!!API_BASE && req.url.startsWith(API_BASE));

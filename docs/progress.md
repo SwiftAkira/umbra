@@ -37,6 +37,17 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **The promise** ("never goes dark", part d): "if Umbra doesn't work for you for more than a
+  day in a month, that month is free". The app counts minutes when it wants to protect you
+  through Umbra Cloud and nothing gets through (tunnel up but dead, or a failed connect in the last
+  hour) while a direct request to a big website works, and reports them per day every 15 minutes
+  (`POST /v1/account/outage`); the API keeps the most any device saw per day, shows the month on
+  the account card ("Umbra didn't work for you for 3 h this month…", past a day "This month is on
+  us"), alerts the owners once per account per month, and lists who qualifies
+  (`GET /internal/promise?month=`). The plans screen states the promise. e2e flow 9 runs it with
+  a dead tunnel and a fast clock. 129 API tests.
+  **Needs from the owners:** refund the qualifying months in Paddle (by hand for now), and put the
+  promise on the website once it has a pricing page.
 - **CDN relays** ("never goes dark", part c; docs/fleet.md, "CDN relays"): `sudo umbra cdn on
   [name] [port]` adds a fourth inbound, VLESS + XHTTP + TLS on a Cloudflare HTTPS port (2053 by
   default) with its own certificate (Cloudflare's "Full" mode), its port open only to
@@ -210,9 +221,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
       that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.
    b. ~~Crackdown mode~~ (done, see above).
    c. ~~CDN fallback route~~ (done, see above).
-   d. **The promise:** "if Umbra doesn't work for you for more than a day, that month is free".
-      The app notes hours where the network works but no Umbra route does, reports the total;
-      the owners see who qualifies and refund in Paddle.
+   d. ~~The promise~~ (done, see above). Later: refund automatically through Paddle's API.
 2. **Family on one plan:** add a partner's or kids' phones by scanning a QR code on your own
    phone (device linking, no typing numbers); one payer; see and remove devices.
 3. **Trip passes:** a separate one-off product (no subscription, no renewal) for 1 week, 2 weeks
