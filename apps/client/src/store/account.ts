@@ -21,7 +21,8 @@ import {
 } from "../lib/account/api";
 import { unreachableCloudServers } from "../lib/account/blocked";
 import { engine, type HttpRequest, type Platform } from "../lib/engine";
-import { onConnected, onMetrics, useConnection } from "./connection";
+import { hasOnboarding, onboardingServers } from "../lib/account/onboarding";
+import { connect, disconnect, onConnected, onMetrics, useConnection } from "./connection";
 import { useServers } from "./servers";
 import { toast } from "./toast";
 
@@ -154,6 +155,8 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
     const r = await api().servers();
     const { count } = useServers.getState().replaceCloudServers(r.servers);
     set({ serversAt: Date.now(), refreshAfter: r.refresh_after || 1800, serversError: null });
+    // On a sign-up server: the customer's own servers are here, so move over to them
+    if (count > 0 && useConnection.getState().purpose === "onboarding") void switchToOwnServers();
     if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: `${count} way${count === 1 ? "" : "s"} to connect` });
     return count > 0;
   } catch (e) {
@@ -186,6 +189,26 @@ export async function refreshAll(o: { quiet?: boolean } = {}): Promise<void> {
   } else {
     useServers.getState().replaceCloudServers([]);
     set({ serversError: "payment_required" });
+  }
+}
+
+/**
+ * Umbra Cloud can't be reached from here (a network that blocks it): connect through a built-in
+ * sign-up server, which reaches only the account API, the checkout and Paddle. True if connected.
+ */
+export async function connectForSignup(): Promise<boolean> {
+  if (!hasOnboarding()) return false;
+  if (useConnection.getState().state === "connected") await disconnect();
+  await connect({ servers: onboardingServers(), purpose: "onboarding" });
+  return useConnection.getState().state === "connected";
+}
+
+async function switchToOwnServers() {
+  if (useConnection.getState().purpose !== "onboarding") return;
+  await disconnect();
+  await connect();
+  if (useConnection.getState().state === "connected") {
+    toast({ kind: "success", title: "Switched to your servers", body: "The sign-up connection is no longer needed." });
   }
 }
 

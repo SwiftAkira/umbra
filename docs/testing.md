@@ -14,7 +14,7 @@ pnpm install
 pnpm demo
 ```
 
-Then open <http://localhost:1420>. `pnpm demo` starts:
+Then open <http://127.0.0.1:1420>. `pnpm demo` starts:
 
 - the real account API, with a fresh database (deleted when you stop the demo with Ctrl+C);
 - three demo servers (Tokyo, Singapore, Seoul) that report some data use every few seconds;
@@ -28,12 +28,13 @@ Things to try:
 | --- | --- |
 | New customer | Home → **Get Umbra Cloud** → Create an account → save the number → pick a plan → Continue to payment → **Pay (test)** in the tab that opens → back in the app it moves on by itself → Connect now |
 | The account | Settings → Umbra Cloud: plan, data used (grows every few seconds), devices, account number (show, copy, get a new one), sign out |
-| Second device | A private window (or another browser) → <http://localhost:1420> → Sign in with an account number |
+| Second device | A private window (or another browser) → <http://127.0.0.1:1420> → Sign in with an account number |
 | Too many devices | Sign an account that hasn't paid (2 devices) in on a third browser: it asks which device to sign out |
 | Mistakes | A wrong number; 6 new accounts within an hour (the limit is the real one: restart the demo to reset it) |
 | Not paid yet | Close the "Finish paying" screen before paying: Settings shows "No active plan" with **Choose a plan** |
 | Change plan | Settings → Umbra Cloud → **Change plan** → e.g. Totality, yearly → it switches once "Paddle" confirms |
 | Cancel | Settings → **Manage subscription** → the test portal → Cancel → back in the app, Refresh: no plan, no servers |
+| Blocked network | Open <http://127.0.0.1:1420/?blocked> (the preview pretends Umbra Cloud can't be reached directly) → Get Umbra Cloud → Create an account → **Connect through a sign-up server** → sign up and pay → the app switches to the new servers by itself |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
 
 Everything goes through the app's own address (the API at `/demo/api`, the checkout at

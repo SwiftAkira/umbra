@@ -153,8 +153,14 @@ sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_
   -H 'content-type: application/json' -d @- https://api.example.com/internal/onboarding/onboarding-1
 ```
 
-- The server's own links become the onboarding links: they go into app builds and, later, the
-  signed backup server lists (`GET /internal/onboarding` lists the active ones).
+- The server's own links become the onboarding links: they go into app builds (repository
+  variables `UMBRA_ONBOARDING_LINKS_DEV` for test builds and `UMBRA_ONBOARDING_LINKS` for releases,
+  links separated by spaces or new lines) and, later, the signed backup server lists
+  (`GET /internal/onboarding` lists the active ones). When the app can't reach the account API
+  directly, it offers "Connect through a sign-up server", signs up or fetches servers through it,
+  and switches to the customer's own servers once they arrive.
+- Allow every host the checkout page loads (Paddle's checkout pulls in its own domains and its
+  payment methods'): check them with the browser's developer tools on staging and list them.
 - It routes by the name being visited **and connects to that name** (Xray sniffing with
   `routeOnly: false`), so an allowed name on a connection to some other address leads to the
   allowed host, never the other address. Ports are limited too (`UMBRA_ONBOARDING_PORTS`, default

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, accountApi, describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, NetworkError } from "./api";
 import { unreachableCloudServers } from "./blocked";
+import { onboardingServers } from "./onboarding";
+import { DEMO_LINKS } from "../engine/mock";
 import { formatData, PLANS, yearlySaving } from "./plans";
 import type { HttpRequest } from "../engine";
 import { PLANS as API_PLANS } from "../../../../api/src/plans";
@@ -43,6 +45,17 @@ describe("account API client", () => {
     expect(describeError(new ApiError(401, "wrong_account_number", null))).toContain("no account with that number");
     expect(describeError(new ApiError(403, "data_limit_reached", { resets_on: "2026-12-01" }))).toContain("2026-12-01");
     expect(describeError(new ApiError(500, "internal", null))).toContain("500");
+  });
+});
+
+describe("sign-up servers", () => {
+  it("are read from the build's links, separated by any whitespace", () => {
+    const list = onboardingServers(`  ${DEMO_LINKS[0]}\n\n ${DEMO_LINKS[1]}  `);
+    expect(list.map((s) => s.id)).toEqual(["onboarding-0", "onboarding-1"]);
+    expect(list[0]!.profile.protocol).toBe("vless");
+    expect(list[1]!.profile.protocol).toBe("hysteria2");
+    expect(onboardingServers("")).toEqual([]);
+    expect(onboardingServers("not a link")).toEqual([]);
   });
 });
 

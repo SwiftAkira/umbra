@@ -8,4 +8,6 @@ interface ImportMetaEnv {
   readonly VITE_ANDROID_FEED?: string;
   /** The account API (Umbra Cloud), e.g. https://api.example.com; empty = not set up in this build */
   readonly VITE_UMBRA_API?: string;
+  /** Sign-up (onboarding) server links, whitespace-separated: used when Umbra Cloud can't be reached */
+  readonly VITE_UMBRA_ONBOARDING?: string;
 }

@@ -7,6 +7,8 @@
  *   3. an unpaid account at its device limit: sign one out to get in
  *   4. changing plans, managing the subscription (the portal) and canceling
  *   5. a lost number: the receipt's invoice number and email get a new one
+ *   6. a network that blocks Umbra Cloud: a sign-up server gets a new customer in, then their own
+ *      servers take over
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -181,6 +183,32 @@ try {
   noErrors(lost.page, "recovery");
   await lost.ctx.close();
   ok("a wrong invoice is refused; the right receipt gets a new number and the old one stops working");
+
+  /* 6 ------------------------------------------------------------------ */
+  step("a network that blocks Umbra Cloud");
+  const china = await newPage();
+  await china.page.goto(`${APP}/?blocked`);
+  await china.page.getByRole("button", { name: "Get Umbra Cloud" }).click();
+  await china.page.getByRole("button", { name: /Create an account/ }).click();
+  await china.page.getByText("Couldn't reach Umbra Cloud").waitFor({ timeout: 15_000 });
+  await china.page.getByRole("button", { name: "Connect through a sign-up server" }).click();
+  await china.page.locator(".cloud__number").waitFor({ timeout: 15_000 }); // the same step, tried again
+  await china.page.getByText("Sign-up connection").first().waitFor();
+  await china.page.getByLabel("I've saved my account number").check();
+  await china.page.getByRole("button", { name: "Continue", exact: true }).click();
+  await china.page.locator(".plans").waitFor({ timeout: 15_000 });
+  const chinaCheckout = china.ctx.waitForEvent("page");
+  await china.page.getByRole("button", { name: "Continue to payment" }).click();
+  const pay = await chinaCheckout;
+  await pay.getByRole("button", { name: "Pay (test)" }).click();
+  await pay.getByText("Paid ✓").waitFor();
+  await pay.close();
+  await china.page.locator(".toast", { hasText: "Switched to your servers" }).waitFor({ timeout: 25_000 });
+  await china.page.locator(".nav__foot").getByText("Protected").waitFor({ timeout: 10_000 });
+  expect((await cloudServers(china.page)) === 12, "no cloud servers after paying through the sign-up server");
+  noErrors(china.page, "blocked network");
+  await china.ctx.close();
+  ok("Umbra Cloud unreachable → a sign-up server → sign up and pay → own servers take over");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

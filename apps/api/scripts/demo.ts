@@ -20,7 +20,7 @@
  * Nothing here is part of the real API: the test checkout only exists in this script.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -85,7 +85,7 @@ const api = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "s
     HOST: "127.0.0.1",
     PORT: String(apiPort),
     // With the app, the checkout goes through its dev server (the browser preview opens it there)
-    UMBRA_CHECKOUT_URL: withApp ? `http://localhost:${appPort}/demo/pay/checkout` : `${PAY}/checkout`,
+    UMBRA_CHECKOUT_URL: withApp ? `http://127.0.0.1:${appPort}/demo/pay/checkout` : `${PAY}/checkout`,
     UMBRA_CORS_ORIGINS: `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
     // The stand-in for Paddle's API below: receipts (account recovery), portal, plan changes
     PADDLE_API_KEY: "demo",
@@ -145,6 +145,13 @@ for (const s of servers) {
   });
   agents.push(r.agent_token);
 }
+
+// A sign-up (onboarding) server, built into the app: try the app with ?blocked to see it used
+const signupLinks = [
+  `vless://${randomUUID()}@198.51.100.99:443?type=tcp&security=reality&encryption=none&flow=xtls-rprx-vision&sni=www.microsoft.com&fp=chrome&pbk=Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM&sid=6ba85179#Sign-up%20%C2%B7%20Stealth`,
+  `hysteria2://${randomBytes(16).toString("hex")}@198.51.100.99:443/?sni=www.microsoft.com&obfs=salamander&obfs-password=${randomBytes(16).toString("hex")}&insecure=1&pinSHA256=${randomBytes(32).toString("hex")}#Sign-up%20%C2%B7%20Turbo`,
+];
+await call("PUT", "/internal/onboarding/signup-1", { name: "Sign-up", host: "198.51.100.99", links: signupLinks });
 
 // Data use: each demo server reports a bit of traffic for everyone on it, every few seconds
 setInterval(async () => {
@@ -306,7 +313,7 @@ ${canceled ? "" : `<form method="post" action="cancel"><input type="hidden" name
 await new Promise<void>((resolve) => checkout.listen(payPort, "127.0.0.1", resolve));
 
 // The API's calls to "Paddle": the same paths and shapes as Paddle's API (src/paddle-api.ts)
-const portalBase = withApp ? `http://localhost:${appPort}/demo/pay` : PAY;
+const portalBase = withApp ? `http://127.0.0.1:${appPort}/demo/pay` : PAY;
 const paddle = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://paddle");
   const json = (status: number, body: unknown) => {
@@ -372,6 +379,7 @@ if (withApp) {
     env: {
       ...process.env,
       VITE_UMBRA_API: "/demo/api",
+      VITE_UMBRA_ONBOARDING: signupLinks.join(" "),
       UMBRA_DEMO_API_PORT: String(apiPort),
       UMBRA_DEMO_PAY_PORT: String(payPort),
       UMBRA_DEMO_APP_PORT: String(appPort),
@@ -379,7 +387,8 @@ if (withApp) {
     },
   });
   children.push(app);
-  log(`the app          http://localhost:${appPort}   (Settings → Umbra Cloud, or Home → Get Umbra Cloud)`);
+  log(`the app          http://127.0.0.1:${appPort}   (Settings → Umbra Cloud, or Home → Get Umbra Cloud)`);
+  log(`                 http://127.0.0.1:${appPort}/?blocked   pretends Umbra Cloud is blocked here: the app offers a sign-up server`);
 } else {
   log(`the app: run it yourself with VITE_UMBRA_API=${API}  (e.g. pnpm --filter @umbra/client tauri dev)`);
 }
