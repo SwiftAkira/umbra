@@ -189,6 +189,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Research notes (November 2026)
 
+- **Customers, from the owners (November 2026):** foreigners in China (expats, students,
+  business travellers), overseas Chinese visiting home, and people in other censored countries;
+  they pay for themselves. Stays range from short trips to a few months to living there, alone or
+  with a partner/family. They use it for everything (messaging and calls, work and study,
+  streaming home content, social media) and hit every pain (dies suddenly, too slow for video,
+  breaks Chinese apps, hard to set up and pay). **The one thing that matters most: it never dies
+  mid-trip.** When something goes wrong they want it to fix itself silently, or one clear sentence
+  on what to do; not a helpdesk. So gifting is less important than first thought.
+
 - **Xray 26.10.31 live user changes (tested):** `xray api adu` adds users to all three inbounds
   (VLESS REALITY, VLESS XHTTP, Hysteria2) while running; its JSON must be full inbounds, so give
   each a dummy `"listen": "127.0.0.1", "port": 1`. `rmu` removes; new connections are refused at
