@@ -6,14 +6,14 @@ import { parsePrices, type Config } from "../src/config.ts";
 import { GRACE_SECONDS } from "../src/paddle.ts";
 import { Store } from "../src/store.ts";
 
-const FLEET = "fleet-token-".padEnd(40, "x");
+const ADMIN = "admin-token-".padEnd(40, "x");
 const PADDLE_SECRET = "pdl_ntfset_test_secret_value";
 const config: Config = {
   host: "127.0.0.1",
   port: 0,
   dbPath: ":memory:",
   pepper: "pepper-".padEnd(40, "p"),
-  fleetToken: FLEET,
+  adminToken: ADMIN,
   paddleWebhookSecret: PADDLE_SECRET,
   prices: parsePrices(
     JSON.stringify({
@@ -38,6 +38,7 @@ beforeEach(() => {
   clock = Date.parse("2026-11-13T12:00:00Z");
   store = new Store(":memory:");
   ip = "203.0.113.1";
+  agents = {};
   app = createApp({ store, config, now: () => clock, clientIp: () => ip });
 });
 
@@ -101,9 +102,12 @@ function subscriptionEvent(o: {
   };
 }
 
-function server(id: string, extra: Record<string, unknown> = {}) {
-  return call("PUT", `/internal/servers/${id}`, {
-    token: FLEET,
+/** Agent tokens of the servers registered in this test, by server id */
+let agents: Record<string, string> = {};
+
+async function server(id: string, extra: Record<string, unknown> = {}) {
+  const r = await call("PUT", `/internal/servers/${id}`, {
+    token: ADMIN,
     body: {
       group_id: "g1",
       name: `Tokyo ${id}`,
@@ -118,6 +122,8 @@ function server(id: string, extra: Record<string, unknown> = {}) {
       ...extra,
     },
   });
+  if (r.json?.agent_token) agents[id] = r.json.agent_token;
+  return r;
 }
 
 /** Signs up, logs in and pays for a plan; returns the account number, device token and account id */
@@ -230,7 +236,7 @@ describe("servers", () => {
     expect(hop!.name).toBe("Tokyo s1 · Turbo Hop");
 
     // The credentials are this device's, as the fleet hands them to the servers
-    const users = await call("GET", "/internal/groups/g1/users", { token: FLEET });
+    const users = await call("GET", "/agent/users", { token: agents.s1 });
     expect(users.json.users).toEqual([{ email: expect.stringMatching(/^dev_/), uuid: stealth!.uuid, hy2_password: turbo!.password }]);
   });
 
@@ -264,7 +270,7 @@ describe("servers", () => {
     await server("s1");
     await server("s2");
     const { token } = await paidAccount();
-    expect((await call("DELETE", "/internal/servers/s1", { token: FLEET })).status).toBe(204);
+    expect((await call("DELETE", "/internal/servers/s1", { token: ADMIN })).status).toBe(204);
     const r = await call("GET", "/v1/servers", { token });
     expect(r.json.servers.map((s: { id: string }) => s.id)).toEqual(["s2"]);
   });
@@ -297,7 +303,7 @@ describe("paddle", () => {
     await paddle(subscriptionEvent({ type: "subscription.canceled", status: "canceled" }));
     clock += 1000;
     expect((await call("GET", "/v1/servers", { token })).status).toBe(402);
-    expect((await call("GET", "/internal/groups/g1/users", { token: FLEET })).json.users).toEqual([]);
+    expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toEqual([]);
   });
 
   it("ignores retries and events older than what it already applied", async () => {
@@ -323,12 +329,73 @@ describe("paddle", () => {
   });
 });
 
+describe("server agents", () => {
+  it("hands each server its own token once, and replaces it on request", async () => {
+    const first = await server("s1");
+    expect(first.json.agent_token).toMatch(/^umbs_/);
+    expect((await server("s1")).json.agent_token).toBeUndefined(); // updating doesn't hand it out again
+    const old = agents.s1!;
+    const again = await server("s1", { new_agent_token: true });
+    expect(again.json.agent_token).toMatch(/^umbs_/);
+    expect((await call("GET", "/agent/users", { token: old })).status).toBe(403);
+    expect((await call("GET", "/agent/users", { token: again.json.agent_token })).status).toBe(200);
+  });
+
+  it("shows a server only its own group's users", async () => {
+    await server("a1", { group_id: "ga" });
+    await server("b1", { group_id: "gb" });
+    const first = await paidAccount("pri_umbra_m", "sub_1");
+    const second = await paidAccount("pri_umbra_m", "sub_2");
+    await call("GET", "/v1/servers", { token: first.token }); // joins ga
+    await call("GET", "/v1/servers", { token: second.token }); // joins gb
+    const a = (await call("GET", "/agent/users", { token: agents.a1 })).json.users;
+    const b = (await call("GET", "/agent/users", { token: agents.b1 })).json.users;
+    expect(a).toHaveLength(1);
+    expect(b).toHaveLength(1);
+    expect(a[0].email).not.toBe(b[0].email);
+  });
+
+  it("lets only Totality onto premium servers", async () => {
+    await server("s1");
+    await server("p1", { premium: true });
+    const umbra = await paidAccount("pri_umbra_m", "sub_1");
+    const totality = await paidAccount("pri_totality_y", "sub_2");
+    await call("GET", "/v1/servers", { token: umbra.token });
+    await call("GET", "/v1/servers", { token: totality.token });
+    expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toHaveLength(2);
+    expect((await call("GET", "/agent/users", { token: agents.p1 })).json.users).toHaveLength(1);
+  });
+
+  it("doesn't let a server report usage for another group", async () => {
+    await server("a1", { group_id: "ga" });
+    await server("b1", { group_id: "gb" });
+    const first = await paidAccount("pri_penumbra_m", "sub_1");
+    await call("GET", "/v1/servers", { token: first.token }); // joins ga
+    const deviceId = (await call("GET", "/v1/account", { token: first.token })).json.devices[0].id;
+    const r = await call("POST", "/agent/usage", { token: agents.b1, body: { devices: { [deviceId]: 40 * GB } } });
+    expect(r.json).toEqual({ applied: 0 });
+    expect((await call("GET", "/v1/account", { token: first.token })).json.data.used_bytes).toBe(0);
+  });
+
+  it("empties a retired server", async () => {
+    await server("s1");
+    await server("s2");
+    const { token } = await paidAccount();
+    await call("GET", "/v1/servers", { token });
+    expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toHaveLength(1);
+    await call("DELETE", "/internal/servers/s1", { token: ADMIN });
+    expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toEqual([]);
+    expect((await call("GET", "/agent/users", { token: agents.s2 })).json.users).toHaveLength(1);
+  });
+});
+
 describe("data limits", () => {
   it("cuts off at the plan's monthly data and comes back next month", async () => {
     await server("s1");
     const { token } = await paidAccount("pri_penumbra_m");
     const deviceId = (await call("GET", "/v1/account", { token })).json.devices[0].id;
-    const report = (bytes: number) => call("POST", "/internal/usage", { token: FLEET, body: { devices: { [deviceId]: bytes } } });
+    const report = (bytes: number) => call("POST", "/agent/usage", { token: agents.s1, body: { devices: { [deviceId]: bytes } } });
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(200); // joins the group, as before connecting
 
     expect((await report(20 * GB)).json).toEqual({ applied: 1 });
     expect((await call("GET", "/v1/servers", { token })).status).toBe(200);
@@ -336,24 +403,30 @@ describe("data limits", () => {
     const acct = (await call("GET", "/v1/account", { token })).json;
     expect(acct.data).toMatchObject({ used_bytes: 31 * GB, limit_bytes: 30 * GB, limit_reached: true, resets_on: "2026-12-01" });
     expect((await call("GET", "/v1/servers", { token })).status).toBe(403);
-    expect((await call("GET", "/internal/groups/g1/users", { token: FLEET })).json.users).toEqual([]);
+    expect((await call("GET", "/agent/users", { token: agents.s1 })).json.users).toEqual([]);
 
     clock = Date.parse("2026-12-01T00:00:01Z");
     expect((await call("GET", "/v1/servers", { token })).status).toBe(200);
   });
 
   it("rejects bad usage reports", async () => {
-    expect((await call("POST", "/internal/usage", { token: FLEET, body: { devices: { dev_x: -5 } } })).status).toBe(400);
-    expect((await call("POST", "/internal/usage", { token: FLEET, body: { devices: [] } })).status).toBe(400);
+    await server("s1");
+    expect((await call("POST", "/agent/usage", { token: agents.s1, body: { devices: { dev_x: -5 } } })).status).toBe(400);
+    expect((await call("POST", "/agent/usage", { token: agents.s1, body: { devices: [] } })).status).toBe(400);
   });
 });
 
 describe("protection", () => {
-  it("keeps the fleet endpoints for the fleet", async () => {
-    expect((await call("GET", "/internal/groups/g1/users")).status).toBe(403);
-    expect((await call("GET", "/internal/groups/g1/users", { token: "umb_nope" })).status).toBe(403);
+  it("keeps server and admin endpoints apart", async () => {
+    await server("s1");
+    expect((await call("GET", "/agent/users")).status).toBe(403);
+    expect((await call("GET", "/agent/users", { token: "umbs_nope" })).status).toBe(403);
+    expect((await call("GET", "/agent/users", { token: ADMIN })).status).toBe(403); // admin isn't a server
+    expect((await call("PUT", "/internal/servers/s9", { token: agents.s1, body: {} })).status).toBe(403); // a server isn't admin
+    expect((await call("DELETE", "/internal/servers/s1", { token: agents.s1 })).status).toBe(403);
     const device = await login(await signup());
-    expect((await call("GET", "/internal/groups/g1/users", { token: device.json.device_token })).status).toBe(403);
+    expect((await call("GET", "/agent/users", { token: device.json.device_token })).status).toBe(403);
+    expect((await call("PUT", "/internal/servers/s9", { token: device.json.device_token, body: {} })).status).toBe(403);
   });
 
   it("limits sign-ups per address", async () => {

@@ -11,8 +11,6 @@ work="$(mktemp -d)"
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
 trap cleanup EXIT
-# Never let a system proxy get in the way of local test traffic
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy
 
 PORT=28443
 HOP_FIRST=28500 HOP_LAST=28504 # port hopping range (a relay stands in for the router + iptables rule)
@@ -25,6 +23,9 @@ UMBRA_HOP_PORTS=$HOP_FIRST-$HOP_LAST \
 etc="$work/root/usr/local/etc/umbra"; lib="$work/root/usr/local/lib/umbra"
 test -s "$etc/links/me.txt" || { cat "$work/install.log"; echo "no links written"; exit 1; }
 echo "✓ installer finished, $(wc -l < "$etc/links/me.txt") links"
+# Never let a proxy get in the way of local test traffic (curl applies NO_PROXY even to an
+# explicit --socks5, so that goes too). After the install: it may need a proxy to download Xray.
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy
 
 # Test-only: the server refuses private/loopback destinations by default (good!),
 # but our test website lives on 127.0.0.1.

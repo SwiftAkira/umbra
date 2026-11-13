@@ -17,8 +17,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
-    # the website has its own workflow (pages.yml); the account API and notes aren't in the apps
-    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "docs/progress.md", "CLAUDE.md"]
+    # the website has its own workflow (pages.yml); the API, the server tool and docs aren't in the apps
+    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "apps/server/**", "docs/**", "CLAUDE.md"]
   workflow_dispatch:
 
 # One build per branch at a time: a newer push cancels the branch's older,

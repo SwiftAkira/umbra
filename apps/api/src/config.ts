@@ -14,8 +14,9 @@ export interface Config {
   dbPath: string;
   /** Secret mixed into every account number's hash, kept out of the database */
   pepper: string;
-  /** Bearer token for the fleet (servers syncing their users, reporting usage) */
-  fleetToken: string;
+  /** Bearer token for managing the fleet (adding servers). Never put it on a server: each server
+   *  gets its own agent token instead, which only covers that server's group. */
+  adminToken: string;
   /** Paddle notification destination's secret key, for the webhook signature */
   paddleWebhookSecret: string;
   /** Paddle price id for each plan and billing period, and the reverse */
@@ -66,7 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     dbPath: env.UMBRA_DB || "umbra.db",
     pepper: secret(env, "UMBRA_PEPPER"),
-    fleetToken: secret(env, "UMBRA_FLEET_TOKEN"),
+    adminToken: secret(env, "UMBRA_ADMIN_TOKEN"),
     paddleWebhookSecret: secret(env, "PADDLE_WEBHOOK_SECRET", 16),
     prices: parsePrices(env.UMBRA_PADDLE_PRICES),
     trustProxy: env.TRUST_PROXY === "1",
