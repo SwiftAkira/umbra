@@ -24,6 +24,8 @@ import { unreachableCloudServers } from "../lib/account/blocked";
 import { engine, type HttpRequest, type Platform } from "../lib/engine";
 import { fetchLists, fillLinks, LIST_KEY, LIST_URLS, readGroup } from "../lib/account/backup";
 import { hasOnboarding, onboardingServers, setSignupLinks } from "../lib/account/onboarding";
+import { crackdownOn, parseCrackdown } from "../lib/account/crackdown";
+import { setCrackdown, useCrackdown } from "./crackdown";
 import { connect, disconnect, onConnected, onMetrics, useConnection } from "./connection";
 import { useServers } from "./servers";
 import { toast } from "./toast";
@@ -182,6 +184,7 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
       ...(r.backup?.key ? { backupKey: r.backup.key } : {}),
       ...(r.device ? { device: r.device } : {}),
     });
+    setCrackdown(parseCrackdown(r.crackdown));
     // On a sign-up server: the customer's own servers are here, so move over to them
     if (count > 0 && useConnection.getState().purpose === "onboarding") void switchToOwnServers();
     if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: `${count} way${count === 1 ? "" : "s"} to connect` });
@@ -226,6 +229,8 @@ export async function refreshFromBackups(): Promise<boolean> {
   if (!best) return false;
   set({ mirrors: best.mirrors.slice(0, 20), signupLinks: best.onboarding.slice(0, 10) });
   const s = get();
+  // Crackdown mode, unless the account API has said something newer
+  if (s.serversAt === null || best.issued_at >= Math.floor(s.serversAt / 1000)) setCrackdown(parseCrackdown(best.crackdown));
   if (!signedIn(s) || !s.summary?.active || !s.backupKey || !s.device) return false;
   // Older than what the account API last said: keep that (a list from the same second is as good)
   if (s.serversAt !== null && best.issued_at < Math.floor(s.serversAt / 1000)) return false;
@@ -386,11 +391,12 @@ export function initAccount(): void {
   if (signedIn()) refresh();
   setInterval(() => due() && refresh(), 60_000);
 
-  // A fresh copy of the backup list every few hours, so there's one when it's needed
-  const BACKUP_EVERY_MS = 6 * 3600_000;
+  // A fresh copy of the backup list every few hours (every hour in crackdown mode), so the app
+  // knows the mirrors and sign-up servers when it needs them
+  const backupEvery = () => (crackdownOn(useCrackdown.getState().crackdown) ? 3600_000 : 6 * 3600_000);
   let backupsAt = 0;
   setInterval(() => {
-    if (Date.now() - backupsAt < BACKUP_EVERY_MS) return;
+    if (Date.now() - backupsAt < backupEvery()) return;
     backupsAt = Date.now();
     void refreshFromBackups().catch(() => undefined);
   }, 60_000);

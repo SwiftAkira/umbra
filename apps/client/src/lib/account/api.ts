@@ -98,6 +98,7 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
         refresh_after: number;
         servers: CloudServer[];
         backup?: { key: string | null } | null;
+        crackdown?: unknown;
         device?: { uuid: string; hy2_password: string };
       }>("GET", "/v1/servers"),
     removeDevice: (id: string) => call<null>("DELETE", `/v1/devices/${encodeURIComponent(id)}`),

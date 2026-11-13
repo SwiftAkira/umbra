@@ -7,6 +7,7 @@
  * Only servers that have checked in at least once are watched, so one that was registered but
  * hasn't joined yet doesn't raise an alarm.
  */
+import { currentCrackdown, type CrackdownReason } from "./crackdown.ts";
 import type { Store } from "./store.ts";
 
 export const QUIET_SECONDS = 10 * 60;
@@ -51,6 +52,26 @@ export function discordNotifier(webhookUrl: string, fetchImpl: typeof fetch = fe
 
 export const logNotifier: Notify = async (message) => console.log(message);
 
+const CRACKDOWN_WHY: Record<CrackdownReason, string> = {
+  manual: "turned on by hand",
+  blocks: "servers in several groups got blocked in the last two days",
+  dates: "a sensitive date",
+};
+
+/** Tells the owners when crackdown mode starts, changes or ends; returns the reason now */
+export async function checkCrackdown(store: Store, nowSec: number, notify: Notify, before: string | null): Promise<string | null> {
+  const c = currentCrackdown(store, nowSec);
+  const reason = c?.reason ?? null;
+  if (reason === before) return reason;
+  if (c) {
+    const until = new Date(c.until * 1000).toISOString().slice(0, 16).replace("T", " ");
+    await notify(`🚧 Crackdown mode on: ${CRACKDOWN_WHY[c.reason]}${c.note ? ` (${c.note})` : ""}, until ${until} UTC. Apps stick to their stealthiest connections and check for new servers more often.`);
+  } else {
+    await notify("✅ Crackdown mode off");
+  }
+  return reason;
+}
+
 /**
  * Every minute: retire drained servers whose time is up, alert about quiet ones, and move
  * rotations along (if any provider is set up). Returns a function that stops it.
@@ -61,10 +82,12 @@ export function startMonitor(
   rotator: { tick(): Promise<void> } | null = null,
   now: () => number = Date.now,
 ): () => void {
+  let crackdown: string | null = currentCrackdown(store, Math.floor(now() / 1000))?.reason ?? null;
   const timer = setInterval(() => {
     (async () => {
       store.retireDrained(Math.floor(now() / 1000));
       await checkFleet(store, Math.floor(now() / 1000), notify);
+      crackdown = await checkCrackdown(store, Math.floor(now() / 1000), notify, crackdown);
       await rotator?.tick();
     })().catch((e) => console.error("monitor failed:", e instanceof Error ? e.message : e));
   }, 60_000);

@@ -37,6 +37,18 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Crackdown mode** ("never goes dark", part b; docs/fleet.md, "Crackdown mode"): the API turns
+  it on for sensitive dates in China (1–15 March, 28 May – 5 June, 28 September – 8 October,
+  China time), for a wave of blocks (servers in more than one group marked blocked in 48 hours,
+  at least 3 and a tenth of the fleet), or by hand (`PUT /internal/crackdown`, on or off for some
+  hours, which wins). Apps get it in `/v1/servers` (and refresh every 10 minutes) and in the
+  signed backup list (so also while the API is blocked); they connect only through REALITY
+  (Stealth, Stealth+), quietly taking Turbo back if none of those works for 90 seconds, fetch the
+  backup lists hourly, and Home says it in one sentence ("Censors are usually stricter around
+  the June 4 anniversary, so Umbra is staying extra hidden and keeping spare servers ready.").
+  Alerts when it starts and ends. e2e flow 8 turns it on while the app can't reach the API.
+  119 API tests, 30 app tests. Not done: switching a connection that's already up (it applies
+  from the next connect, so a call isn't cut off).
 - **Signed backup server lists** ("never goes dark", part a; docs/fleet.md, "Backup lists"): the
   API signs a list (Ed25519) with every group's servers, each group's part AES-256-GCM encrypted
   with that group's own key (handed only to its accounts by `/v1/servers`, with the device's
@@ -180,9 +192,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 1. **Never goes dark** (owners' first choice: "it never dies mid-trip"):
    a. ~~Signed backup server lists~~ (done, see above). Still to do: a "before you travel" check
       that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.
-   b. **Crackdown mode:** before sensitive dates (March sessions, June 4, October 1) and during a
-      wave of blocks, the app stocks up on backups, refreshes more often and prefers the
-      stealthiest connections; one plain sentence tells the user.
+   b. ~~Crackdown mode~~ (done, see above).
    c. **CDN fallback route** (XHTTP through a CDN), see the research note.
    d. **The promise:** "if Umbra doesn't work for you for more than a day, that month is free".
       The app notes hours where the network works but no Umbra route does, reports the total;

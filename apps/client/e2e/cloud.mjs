@@ -11,6 +11,8 @@
  *      servers take over
  *   7. Umbra Cloud goes dark for a customer: a new server still reaches the app, through the signed
  *      backup list on a mirror
+ *   8. crackdown mode, turned on while the app still can't reach Umbra Cloud: the list brings it, the
+ *      app says so in one sentence and connects through the stealthiest ways in only
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -283,8 +285,25 @@ try {
   expect(links.some((l) => l.includes("198.51.100.77")), "the new server isn't in the list");
   expect(!links.some((l) => l.includes("UMBRA-DEVICE")), "the backup list's links weren't filled in with this device's credentials");
   noErrors(dark.page, "dark");
-  await dark.ctx.close();
   ok("Umbra Cloud unreachable → the signed list on a mirror → the new server, with this device's credentials");
+
+  /* 8 ------------------------------------------------------------------ */
+  step("crackdown mode");
+  const on = await fetch(`${API}/internal/crackdown`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+    body: JSON.stringify({ on: true, hours: 6, note: "a test" }),
+  });
+  expect(on.ok, `turning crackdown mode on failed (${on.status})`);
+  await dark.page.reload(); // still ?blocked: only the mirror's list can tell it
+  await dark.page.getByText("Censors are stricter than usual right now (a test), so Umbra is staying extra hidden").waitFor({ timeout: 20_000 });
+  await dark.page.getByRole("button", { name: "Connect", exact: true }).click();
+  await dark.page.locator(".nav__foot").getByText("Protected").waitFor({ timeout: 15_000 });
+  const protocols = (await dark.page.evaluate(() => document.documentElement.dataset.previewProtocols ?? "")).split(" ");
+  expect(protocols.length === 8 && protocols.every((p) => p === "vless"), `the tunnel got more than the stealthy ways in: ${protocols.join(", ")}`);
+  noErrors(dark.page, "crackdown");
+  await dark.ctx.close();
+  ok("the list carries crackdown mode; one sentence on Home; 8 stealthy ways in, no Turbo");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

@@ -9,6 +9,7 @@
  *   v, issued_at, expires_at   format, when it was made, until when it counts as fresh
  *   mirrors                    every address this list is published at (apps learn new ones)
  *   onboarding                 the current sign-up servers' links (public anyway: they're in the app)
+ *   crackdown                  crackdown mode, if on: {reason, until, note} (crackdown.ts)
  *   groups                     slot → AES-256-GCM(group key, {servers: [{id, name, premium, links}]})
  *
  * Each group's servers are encrypted with that group's own key, which only its accounts get
@@ -17,6 +18,7 @@
  * device's credentials, which each app fills in with its own.
  */
 import { createCipheriv, createHash, createPrivateKey, createPublicKey, randomBytes, sign, type KeyObject } from "node:crypto";
+import { currentCrackdown } from "./crackdown.ts";
 import { shareLinks } from "./links.ts";
 import type { Store } from "./store.ts";
 
@@ -91,6 +93,7 @@ export function buildBackupList(store: Store, o: { nowSec: number; signingKey: K
       expires_at: o.nowSec + LIST_LIFETIME_SECONDS,
       mirrors: o.mirrors,
       onboarding: store.activeOnboarding().flatMap((s) => s.links),
+      crackdown: currentCrackdown(store, o.nowSec),
       groups,
     }),
     "utf8",

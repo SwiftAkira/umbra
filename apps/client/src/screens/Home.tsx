@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, Sparkles, Timer } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, ShieldHalf, Sparkles, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { describeProfile, stripFlag } from "@umbra/xray-config";
 import { AnimatedValue } from "../components/AnimatedValue";
@@ -11,6 +11,8 @@ import { readClipboard } from "../lib/clipboard";
 import { formatBytes, formatDuration, gradeLatency, LATENCY_LABEL, maskIp, splitBytes, splitSpeed } from "../lib/format";
 import { haptic } from "../lib/haptics";
 import type { ExitInfo } from "../lib/exitInfo";
+import { crackdownOn, crackdownSentence } from "../lib/account/crackdown";
+import { useCrackdown } from "../store/crackdown";
 import { connect, disconnect, HISTORY_SECONDS, useConnection } from "../store/connection";
 import { activeServers, baseName, groupServers, useServers } from "../store/servers";
 import { useAccount } from "../store/account";
@@ -83,9 +85,23 @@ function Hero() {
         <>
           <Vitals view={view} />
           <Route view={view} />
+          <CrackdownNote />
         </>
       )}
     </div>
+  );
+}
+
+/** Crackdown mode: one calm sentence on what's going on and that Umbra handles it */
+function CrackdownNote() {
+  const crackdown = useCrackdown((s) => s.crackdown);
+  const now = useNow(crackdown !== null); // so it goes away when the time is up
+  if (!crackdownOn(crackdown, now)) return null;
+  return (
+    <p className="crackdown" role="status">
+      <ShieldHalf size={15} aria-hidden />
+      <span>{crackdownSentence(crackdown)}</span>
+    </p>
   );
 }
 

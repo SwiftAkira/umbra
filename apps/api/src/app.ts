@@ -33,6 +33,9 @@
  *   PUT    /internal/onboarding/:id     add or change an onboarding server (its links go into the app)
  *   DELETE /internal/onboarding/:id     retire one
  *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
+ *   GET    /internal/crackdown          crackdown mode now, and the owners' switch
+ *   PUT    /internal/crackdown          {on, hours, note?}: turn it on (or off) by hand for a while
+ *   DELETE /internal/crackdown          back to automatic (sensitive dates, waves of blocks)
  *   GET    /internal/servers            every server and when its agent last checked in
  *
  * Nothing here logs requests. Rate limits keep addresses in memory only.
@@ -46,6 +49,7 @@ import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./p
 import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { backupListSource, signingKeyFromSeed, type SignedList } from "./backuplist.ts";
+import { CRACKDOWN_REFRESH_SECONDS, currentCrackdown, manualCrackdown } from "./crackdown.ts";
 import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
 import { PROVIDER_NAMES } from "./providers.ts";
 import { RateLimiter } from "./ratelimit.ts";
@@ -481,9 +485,12 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
       servers.map((s) => s.id),
       month(),
     );
+    const crackdown = currentCrackdown(store, nowSec());
     return c.json({
-      refresh_after: REFRESH_SECONDS,
+      // More often while censors are stricter than usual
+      refresh_after: crackdown ? CRACKDOWN_REFRESH_SECONDS : REFRESH_SECONDS,
       servers: servers.map((s) => ({ id: s.id, name: s.name, premium: s.premium, links: shareLinks(s, me.device) })),
+      crackdown,
       // For the backup lists: this group's key, and the credentials to fill into their links
       backup: backupList ? { key: store.groupBackupKey(groupId) } : null,
       device: { uuid: me.device.uuid, hy2_password: me.device.hy2Password },
@@ -725,6 +732,23 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
   });
 
   app.get("/internal/rotations", (c) => c.json({ rotations: store.recentRotations(50).map(rotationJson) }));
+
+  // Crackdown mode: what it is now, and the owners' switch (on, or off, for some hours)
+  app.get("/internal/crackdown", (c) => c.json({ current: currentCrackdown(store, nowSec()), manual: manualCrackdown(store) }));
+  app.put("/internal/crackdown", async (c) => {
+    const b = await readJson(c);
+    const hours = b?.hours;
+    if (typeof b?.on !== "boolean" || typeof hours !== "number" || !Number.isInteger(hours) || hours < 1 || hours > 24 * 60) {
+      return c.json({ error: "bad_request", expected: "{on: true|false, hours: 1–1440, note?}" }, 400);
+    }
+    const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 80) : null;
+    store.setSetting("crackdown", JSON.stringify({ on: b.on, until: nowSec() + hours * 3600, note }));
+    return c.json({ current: currentCrackdown(store, nowSec()), manual: manualCrackdown(store) });
+  });
+  app.delete("/internal/crackdown", (c) => {
+    store.setSetting("crackdown", null);
+    return c.json({ current: currentCrackdown(store, nowSec()), manual: null });
+  });
 
   // A single-use token a new server trades for its agent token: `sudo umbra fleet enroll <api> <token>`
   app.post("/internal/enrollments", async (c) => {

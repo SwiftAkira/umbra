@@ -21,6 +21,8 @@ export interface BackupList {
   expires_at: number;
   mirrors: string[];
   onboarding: string[];
+  /** Crackdown mode, if on (checked with parseCrackdown before use) */
+  crackdown?: unknown;
   groups: Record<string, string>;
 }
 
