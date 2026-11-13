@@ -15,6 +15,7 @@
  *   rotations      servers being replaced by new ones (new address), step by step
  *   blocked_ranges /24s where one of our servers got blocked, so a new server avoids them
  *   settings       switches the owners set at runtime (crackdown mode by hand)
+ *   link_codes     short-lived codes for adding a device from one that's signed in (hashed)
  *   outages        minutes per account per day when Umbra didn't work for it (the promise:
  *                  more than a day in a month, and that month is free)
  *
@@ -138,6 +139,11 @@ CREATE TABLE IF NOT EXISTS paddle_events (
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS link_codes (
+  code_hash  TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS outages (
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -462,6 +468,30 @@ export class Store {
 
   deleteDevice(deviceId: string, accountId: string): boolean {
     return this.run("DELETE FROM devices WHERE id = ? AND account_id = ?", deviceId, accountId) > 0;
+  }
+
+  renameDevice(deviceId: string, accountId: string, name: string): boolean {
+    return this.run("UPDATE devices SET name = ? WHERE id = ? AND account_id = ?", name, deviceId, accountId) > 0;
+  }
+
+  /* adding a device with a code ----------------------------------------- */
+
+  /** A new code for the account; its earlier ones stop working */
+  createLinkCode(codeHash: string, accountId: string, expiresAt: number): void {
+    this.tx(() => {
+      this.run("DELETE FROM link_codes WHERE account_id = ?", accountId);
+      this.run("INSERT INTO link_codes (code_hash, account_id, expires_at) VALUES (?, ?, ?)", codeHash, accountId, expiresAt);
+    });
+  }
+
+  /** The account a code belongs to, while it's valid */
+  linkCodeAccount(codeHash: string, nowSec: number): string | null {
+    const r = this.get("SELECT account_id FROM link_codes WHERE code_hash = ? AND expires_at > ?", codeHash, nowSec);
+    return r ? str(r.account_id) : null;
+  }
+
+  deleteLinkCode(codeHash: string): void {
+    this.run("DELETE FROM link_codes WHERE code_hash = ?", codeHash);
   }
 
   /* servers ----------------------------------------------------------- */
@@ -921,8 +951,9 @@ export class Store {
     usage: number;
     fleet: number;
   } {
-    // Outage days go with the data use of their month
+    // Outage days go with the data use of their month; link codes once they've run out
     this.run("DELETE FROM outages WHERE day < ?", `${o.usageBefore}-01`);
+    this.run("DELETE FROM link_codes WHERE expires_at <= ?", o.nowSec);
     const day = 86400;
     return {
       events: this.run("DELETE FROM paddle_events WHERE received_day < ?", o.eventsBefore),

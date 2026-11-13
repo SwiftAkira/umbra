@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Add this device to Umbra Cloud</title>
+    <meta name="description" content="Someone added you to their Umbra Cloud plan. Get the app and type the code." />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#0b0a09" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="nav">
+      <div class="nav__bar">
+        <a class="nav__brand" href="../" aria-label="Umbra home">
+          <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+            <defs>
+              <mask id="nav-mask">
+                <rect width="32" height="32" fill="#fff" />
+                <circle cx="19.6" cy="12.4" r="10.4" fill="#000" />
+              </mask>
+            </defs>
+            <circle cx="16" cy="16" r="11.6" fill="none" stroke="#87837a" stroke-opacity=".5" stroke-width="1" />
+            <circle cx="16" cy="16" r="11.6" fill="#de8a6a" mask="url(#nav-mask)" />
+          </svg>
+          <span>umbra</span>
+        </a>
+      </div>
+    </header>
+
+    <main class="container checkout">
+      <p class="eyebrow">Umbra Cloud</p>
+      <h1 class="checkout__title">You've been added to a plan</h1>
+
+      <section class="checkout__plan link__steps">
+        <ol>
+          <li><b>Get the Umbra app</b> on this device (below).</li>
+          <li>Open it, tap <b>Get Umbra Cloud</b>, then <b>I have a code from another device</b>.</li>
+          <li>Type this code:</li>
+        </ol>
+        <p class="link__code mono" id="code" hidden></p>
+        <p class="checkout__status" id="status" role="status">The code works once, for 10 minutes. If it ran out, ask for a new one.</p>
+      </section>
+
+      <div class="dl link__dl">
+        <a class="dl__card" data-os="android" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Android.apk">
+          <b>Android</b><span>Android 7 and later</span>
+        </a>
+        <a class="dl__card" data-os="mac" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-macOS-AppleSilicon.dmg">
+          <b>macOS</b><span>Apple silicon · M1 and later</span>
+        </a>
+        <a class="dl__card" data-os="win" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Windows-Setup.exe">
+          <b>Windows</b><span>10 and 11</span>
+        </a>
+        <a class="dl__card" data-os="linux" href="https://github.com/SwiftAkira/umbra/releases/latest/download/Umbra-Linux.AppImage">
+          <b>Linux</b><span>AppImage</span>
+        </a>
+        <a class="dl__card" data-os="ios" href="https://github.com/SwiftAkira/umbra/blob/main/docs/mobile.md#sideloading-on-ios-read-this-first" rel="noopener">
+          <b>iPhone</b><span>Not in the App Store yet: how it works</span>
+        </a>
+      </div>
+
+      <ul class="checkout__notes">
+        <li><b>No account number needed.</b> The code adds this device to the plan; whoever pays keeps the account number.</li>
+        <li><b>Your own connection.</b> Each device has its own servers and credentials, and can be signed out on its own.</li>
+      </ul>
+    </main>
+
+    <footer class="foot">
+      <div class="container foot__row">
+        <p>Umbra: servers that keep working where VPNs are blocked.</p>
+        <nav aria-label="Footer">
+          <a href="../">Home</a>
+          <a href="https://github.com/SwiftAkira/umbra">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/link.ts"></script>
+  </body>
+</html>

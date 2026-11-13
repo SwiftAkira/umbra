@@ -43,6 +43,7 @@ const config: Config = {
   listMirrors: [],
   listTargets: [],
   cdn: null,
+  linkUrl: "https://swiftakira.github.io/umbra/link/",
 };
 
 const DAY = 24 * 3600;

@@ -39,6 +39,7 @@ export const testConfig: Config = {
   listMirrors: [],
   listTargets: [],
   cdn: null,
+  linkUrl: "https://swiftakira.github.io/umbra/link/",
 };
 
 /** A provider that remembers what it was asked, and fails when told to */

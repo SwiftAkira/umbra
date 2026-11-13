@@ -51,3 +51,22 @@ describe("PLANS", () => {
     }
   });
 });
+
+import { detectOs, readLinkCode } from "../src/link-params";
+
+describe("the add-a-device page", () => {
+  it("reads the code from the QR code's link, and nothing else", () => {
+    expect(readLinkCode("#K7PQ4XMZ")).toBe("K7PQ-4XMZ");
+    expect(readLinkCode("#k7pq-4xmz")).toBe("K7PQ-4XMZ");
+    expect(readLinkCode("")).toBeNull();
+    expect(readLinkCode("#K7PQ4XM0")).toBeNull(); // no zeros in codes
+    expect(readLinkCode("#<script>")).toBeNull();
+  });
+
+  it("puts this device's download first", () => {
+    expect(detectOs("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")).toBe("ios");
+    expect(detectOs("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toBe("android");
+    expect(detectOs("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)")).toBe("mac");
+    expect(detectOs("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("win");
+  });
+});
