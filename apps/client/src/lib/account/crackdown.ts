@@ -3,8 +3,9 @@
  * the server list and the signed backup lists), connect only through the stealthiest ways in,
  * fetch servers and backup lists more often, and say so in one plain sentence.
  *
- * "Stealthiest" is REALITY (Stealth and Stealth+): it looks like visiting a big website and
- * survives active probing. Turbo (Hysteria2, over UDP) is the first thing a crackdown throttles,
+ * "Stealthiest" is REALITY (Stealth and Stealth+), which looks like visiting a big website and
+ * survives active probing, and the CDN relay (XHTTP + TLS through a CDN), which doesn't even go
+ * to our server's address. Turbo (Hysteria2, over UDP) is the first thing a crackdown throttles,
  * so it's left out, unless the stealthy ways all fail: then the app quietly takes everything.
  */
 import type { ObservatoryEntry } from "../engine";
@@ -31,10 +32,14 @@ export function parseCrackdown(raw: unknown): Crackdown | null {
 }
 
 interface WithProfile {
-  profile: { protocol: string; security: { type: string } };
+  profile: { protocol: string; security: { type: string }; transport: { network: string } };
 }
 
-export const isStealthy = (e: WithProfile) => e.profile.security.type === "reality";
+const CDN_TRANSPORTS = new Set(["xhttp", "ws", "grpc", "httpupgrade"]);
+
+export const isStealthy = (e: WithProfile) =>
+  e.profile.protocol !== "hysteria2" &&
+  (e.profile.security.type === "reality" || (e.profile.security.type === "tls" && CDN_TRANSPORTS.has(e.profile.transport.network)));
 
 /**
  * The servers to connect with while it's on: only the stealthy ones, if there are at least two

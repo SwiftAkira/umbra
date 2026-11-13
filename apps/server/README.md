@@ -19,6 +19,7 @@ forwarding, CGNAT and dynamic IPs.
 | Stealth+ | VLESS + XHTTP + REALITY (fallback on the same port) | TCP 443 |
 | Turbo | Hysteria2 + Salamander, self-signed cert pinned in the link | UDP 443 |
 | Turbo Hop *(after `umbra hop on`)* | The same, hopping to a new port every 10–30 s | UDP 20000–20255 |
+| Relay *(after `umbra cdn on <name>`)* | VLESS + XHTTP + TLS through Cloudflare: works when the server's IP is blocked | TCP 2053 (only from Cloudflare) |
 
 All three run in a single Xray-core process (`systemctl status umbra`). The server refuses
 connections to private/home-network addresses, to Chinese IPs and BitTorrent.
@@ -34,6 +35,7 @@ sudo umbra status           running? address? version?
 sudo umbra doctor           checks the service, ports, public IP, CGNAT and config, and explains problems
 sudo umbra address <host>   change the address in links (IP, domain or "auto")
 sudo umbra hop on|off       port hopping for Turbo (forward UDP 20000-20255 too)
+sudo umbra cdn on|off       a relay through Cloudflare (docs/server-setup.md, "a relay through Cloudflare")
 sudo umbra logs             live log
 sudo umbra update           update Xray + this tool
 sudo umbra repair           rebuild config, restart

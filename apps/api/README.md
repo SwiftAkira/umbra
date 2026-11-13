@@ -113,7 +113,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `POST /agent/usage` | Bearer agent token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report; only devices in this server's group count |
 | `POST /agent/address` | Bearer agent token | `{host}`: the server's address changed in place (`umbra address` sends it); clears a blocked mark. → `{blocked_range}`: whether one of ours was blocked in that /24 lately |
 | `POST /agent/enroll` | Bearer enrollment token | A new server registers itself (`umbra fleet enroll`): its `umbra fleet info` settings → `{server_id, agent_token}`. Single use; `409 blocked_range` for an address in a /24 where one of ours was blocked in the last 30 days. |
-| `PUT /internal/servers/:id` | Bearer admin token | Add or change a server (group, address, REALITY and Hysteria2 settings, `umbra fleet info` prints them). The first time, or with `new_agent_token: true`, the answer includes the server's `agent_token`, shown once. |
+| `PUT /internal/servers/:id` | Bearer admin token | Add or change a server (group, address, REALITY and Hysteria2 settings, and the CDN relay's `cdn_port` and `cdn_path` if it has one; `umbra fleet info` prints them). The first time, or with `new_agent_token: true`, the answer includes the server's `agent_token`, shown once. |
 | `DELETE /internal/servers/:id` | Bearer admin token | Take a server out of the lists; its agent then removes everyone |
 | `PATCH /internal/servers/:id` | Bearer admin token | `{placement: {provider, provider_id, region, size}}` (or `null`): where it runs, so rotation can replace it; `{blocked: false}` clears a blocked mark |
 | `POST /internal/servers/:id/drain` | Bearer admin token | `{minutes}` (default 45, 0 = now): out of the lists now; connected apps keep working until then |
@@ -126,7 +126,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `GET /internal/crackdown` | Bearer admin token | `{current, manual}`: crackdown mode now (`{reason: manual\|blocks\|dates, until, note}` or `null`), and the switch set by hand |
 | `PUT /internal/crackdown` | Bearer admin token | `{on, hours, note?}`: crackdown mode on (or off) by hand for 1–1440 hours, over the automatic rules |
 | `DELETE /internal/crackdown` | Bearer admin token | Back to automatic: sensitive dates and waves of blocks (docs/fleet.md, "Crackdown mode") |
-| `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, `quiet` (an active, joined server silent for over 10 minutes), `retire_at` while draining, `blocked_since`, `placement`, `rotatable` |
+| `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, `quiet` (an active, joined server silent for over 10 minutes), `retire_at` while draining, `blocked_since`, `placement`, `rotatable`, `relay` (port, CDN name, the address its record points at) |
 
 ## Built against censors
 

@@ -13,7 +13,9 @@
 #     Stealth+  VLESS + XHTTP + REALITY on the same port: real HTTP/2 traffic, a good backup
 #     Turbo     Hysteria2 + Salamander on UDP 443: fast on slow/lossy networks, and keeps
 #               working if TCP port 443 is ever disturbed
-#   The Umbra app gets all three in one link and fails over between them automatically.
+#     Relay     (optional, `umbra cdn on`) VLESS + XHTTP + TLS through a CDN such as
+#               Cloudflare: keeps working when the server's own address is blocked
+#   The Umbra app gets all of them in one link and fails over between them automatically.
 #
 #   Copyright (c) 2026 SwiftAkira. PolyForm Noncommercial 1.0.0.
 #
@@ -56,6 +58,15 @@ FLEET_TIMER="$PREFIX/etc/systemd/system/umbra-fleet.timer"
 # Paddle), on these ports. Its links go into the app, for signing up and getting fresh servers
 # when nothing else gets through.
 ONBOARDING_HOSTS="" ONBOARDING_PORTS="${UMBRA_ONBOARDING_PORTS:-443}"
+# CDN relay (`umbra cdn on`): a fourth way in, VLESS + XHTTP + TLS on one of Cloudflare's HTTPS
+# ports, reached through the CDN. CDN_HOST is the name links use (fleet servers leave it empty:
+# the account API names them). The port only takes connections from the CDN's address ranges.
+CDN_PORT="" CDN_PATH="" CDN_HOST=""
+CDN_PORTS="2053 2083 2087 2096 8443"
+CDN_UNIT="$PREFIX/etc/systemd/system/umbra-cdn.service"
+# Cloudflare's ranges (www.cloudflare.com/ips), for when they can't be downloaded fresh
+CF_RANGES_V4="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22"
+CF_RANGES_V6="2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
 # The installer tries them in random order so not every Umbra server looks the same.
@@ -440,6 +451,9 @@ FLEET_SID='$FLEET_SID'
 XRAY_API='$XRAY_API'
 ONBOARDING_HOSTS='$ONBOARDING_HOSTS'
 ONBOARDING_PORTS='$ONBOARDING_PORTS'
+CDN_PORT='$CDN_PORT'
+CDN_PATH='$CDN_PATH'
+CDN_HOST='$CDN_HOST'
 EOF
   umask 022
 }
@@ -566,6 +580,30 @@ render_config() {
       { \"network\": \"tcp,udp\", \"outboundTag\": \"block\" }"
   fi
 
+  # The CDN relay: XHTTP behind the CDN's TLS (the CDN connects with TLS too, to a certificate
+  # of our own; Cloudflare's "Full" mode takes any). The server takes every XHTTP mode.
+  local relay=""
+  if [[ -n "$CDN_PORT" ]]; then
+    relay=",
+    {
+      \"tag\": \"cdn\",
+      \"listen\": \"$LISTEN\",
+      \"port\": $CDN_PORT,
+      \"protocol\": \"vless\",
+      \"settings\": { \"clients\": [$xhttp], \"decryption\": \"none\" },
+      \"streamSettings\": {
+        \"network\": \"xhttp\",
+        \"security\": \"tls\",
+        \"tlsSettings\": {
+          \"alpn\": [\"h2\", \"http/1.1\"],
+          \"certificates\": [{ \"certificateFile\": \"$ETC/cdn.crt\", \"keyFile\": \"$ETC/cdn.key\" }]
+        },
+        \"xhttpSettings\": { \"path\": \"$CDN_PATH\", \"mode\": \"auto\" }
+      },
+      \"sniffing\": { \"enabled\": true, \"destOverride\": [\"http\", \"tls\", \"quic\"], \"routeOnly\": $route_only }
+    }"
+  fi
+
   cat > "$ETC/config.next.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
@@ -618,7 +656,7 @@ render_config() {
         "finalmask": { "udp": [{ "type": "salamander", "settings": { "password": "$HY2_OBFS" } }] }
       },
       "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
-    }
+    }$relay
   ],
   "outbounds": [
     { "tag": "direct", "protocol": "freedom", "settings": {}, "streamSettings": { "sockopt": { "domainStrategy": "UseIPv4v6" } } },
@@ -666,6 +704,10 @@ links_for() {
     [[ -n "${HOP_PORTS:-}" ]] &&
       printf 'hysteria2://%s@%s:%s/?sni=%s&obfs=salamander&obfs-password=%s&insecure=1&pinSHA256=%s&mport=%s#%s\n' \
         "$pass" "$host" "$PORT" "$TARGET" "$HY2_OBFS" "$HY2_PIN" "$HOP_PORTS" "$(urlencode "$label · Turbo Hop")"
+    # Through the CDN: its name, its certificate, packet-up (what every CDN passes through)
+    [[ -n "${CDN_HOST:-}" && -n "${CDN_PORT:-}" ]] &&
+      printf 'vless://%s@%s:%s?type=xhttp&security=tls&encryption=none&path=%s&host=%s&mode=packet-up&sni=%s&fp=chrome&alpn=h2%%2Chttp%%2F1.1#%s\n' \
+        "$uuid" "$CDN_HOST" "$CDN_PORT" "$(urlencode "$CDN_PATH")" "$CDN_HOST" "$CDN_HOST" "$(urlencode "$label · Relay")"
     return 0
   done < "$USERS"
   return 1
@@ -850,6 +892,12 @@ cmd_doctor() {
   if [[ -n "$HOP_PORTS" && "$NO_SYSTEM" != "1" ]]; then
     if hop_rules_present; then ok "Port hopping: UDP $HOP_PORTS goes to $PORT"; else warn "Port hopping is on, but its firewall rule is missing → sudo umbra repair"; problems=1; fi
   fi
+  if [[ -n "$CDN_PORT" ]]; then
+    if ss -H -ltn "sport = :$CDN_PORT" 2>/dev/null | grep -q .; then ok "Relay listening on TCP $CDN_PORT${CDN_HOST:+ (through $CDN_HOST)}"; else warn "The relay isn't listening on TCP $CDN_PORT → sudo umbra repair"; problems=1; fi
+    if [[ "$NO_SYSTEM" != "1" ]]; then
+      if cdn_rules_present; then ok "Relay port only open to the CDN"; else warn "The relay's port is open to everyone (its firewall rule is missing) → sudo umbra repair"; problems=1; fi
+    fi
+  fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
   if [[ -n "$FLEET_API" ]]; then
     local last="" age token=""
@@ -977,6 +1025,7 @@ cmd_repair() {
   write_service
   restart_service
   hop_enable
+  cdn_enable
   ok "Config rebuilt and service restarted"
 }
 
@@ -984,6 +1033,7 @@ cmd_uninstall() {
   need_root uninstall
   confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
   hop_disable
+  cdn_disable
   if [[ "$NO_SYSTEM" != "1" ]]; then
     systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
     systemctl disable --now umbra >/dev/null 2>&1 || true
@@ -1038,9 +1088,10 @@ fleet_info() {
   fi
   jq -n --arg group "${1:-}" --arg name "$SERVER_NAME" --arg host "$ADDRESS" --argjson port "$PORT" \
     --arg sni "$TARGET" --arg pbk "$PUBLIC_KEY" --arg sid "$FLEET_SID" --arg path "$XHTTP_PATH" \
-    --arg obfs "$HY2_OBFS" --arg pin "$HY2_PIN" --arg hop "$HOP_PORTS" '
+    --arg obfs "$HY2_OBFS" --arg pin "$HY2_PIN" --arg hop "$HOP_PORTS" --arg cport "$CDN_PORT" --arg cpath "$CDN_PATH" '
     {name: $name, host: $host, port: $port, reality_sni: $sni, reality_pbk: $pbk, reality_sid: $sid,
-     xhttp_path: $path, hy2_obfs: $obfs, hy2_pin: $pin, hop_ports: (if $hop == "" then null else $hop end)}
+     xhttp_path: $path, hy2_obfs: $obfs, hy2_pin: $pin, hop_ports: (if $hop == "" then null else $hop end),
+     cdn_port: (if $cport == "" then null else ($cport | tonumber) end), cdn_path: (if $cpath == "" then null else $cpath end)}
     + (if $group == "" then {} else {group_id: $group} end)'
   {
     say ""
@@ -1176,7 +1227,10 @@ fleet_sync() {
   want="$(jq -r '.users[].email' <<<"$resp" | LC_ALL=C sort -u)"
   local_users="$(awk 'NF && $1 !~ /^#/ { print $1 }' "$USERS" | LC_ALL=C sort -u)"
   declare -A add=() drop=()
-  for tag in stealth stealth-http turbo; do
+  local -a tags=(stealth stealth-http turbo)
+  if [[ -n "$CDN_PORT" ]]; then tags+=(cdn); fi
+  add[cdn]="" drop[cdn]=""
+  for tag in "${tags[@]}"; do
     cur="$(xray_inbound_users "$tag")" || { warn "Xray isn't answering on $XRAY_API; is it running?"; return 1; }
     cur="$(LC_ALL=C sort -u <<<"$cur")"
     # Remove fleet customers no longer on the list; never the server's own devices
@@ -1186,7 +1240,7 @@ fleet_sync() {
   done
 
   local -a gone
-  for tag in stealth stealth-http turbo; do
+  for tag in "${tags[@]}"; do
     [[ -n "${drop[$tag]}" ]] || continue
     mapfile -t gone <<<"${drop[$tag]}"
     if ! "$XRAY" api rmu --server="$XRAY_API" -tag="$tag" "${gone[@]}" >/dev/null 2>&1; then
@@ -1210,9 +1264,9 @@ fleet_sync() {
     add[turbo]="$want" # the restarted inbound only has this server's own devices
   fi
 
-  if [[ -n "${add[stealth]}${add[stealth-http]}${add[turbo]}" ]]; then
+  if [[ -n "${add[stealth]}${add[stealth-http]}${add[turbo]}${add[cdn]}" ]]; then
     jq --argjson s "$(lines_json <<<"${add[stealth]}")" --argjson h "$(lines_json <<<"${add[stealth-http]}")" \
-      --argjson t "$(lines_json <<<"${add[turbo]}")" '
+      --argjson t "$(lines_json <<<"${add[turbo]}")" --argjson c "$(lines_json <<<"${add[cdn]}")" '
       .users as $u | def pick($l): [$u[] | select(.email as $e | $l | index($e))];
       {inbounds: [
         {tag: "stealth", listen: "127.0.0.1", port: 1, protocol: "vless",
@@ -1220,12 +1274,14 @@ fleet_sync() {
         {tag: "stealth-http", listen: "127.0.0.1", port: 1, protocol: "vless",
          settings: {decryption: "none", clients: [pick($h)[] | {id: .uuid, email}]}},
         {tag: "turbo", listen: "127.0.0.1", port: 1, protocol: "hysteria",
-         settings: {version: 2, clients: [pick($t)[] | {auth: .hy2_password, email}]}}
+         settings: {version: 2, clients: [pick($t)[] | {auth: .hy2_password, email}]}},
+        {tag: "cdn", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($c)[] | {id: .uuid, email}]}}
       ] | map(select(.settings.clients | length > 0))}' <<<"$resp" > "$ETC/fleet-add.json"
     chmod 600 "$ETC/fleet-add.json"
     "$XRAY" api adu --server="$XRAY_API" "$ETC/fleet-add.json" >/dev/null 2>&1 || { rm -f "$ETC/fleet-add.json"; warn "Couldn't add customers"; return 1; }
     rm -f "$ETC/fleet-add.json"
-    added=$(( $(lines_json <<<"${add[stealth]}" | jq length) + $(lines_json <<<"${add[stealth-http]}" | jq length) + $(lines_json <<<"${add[turbo]}" | jq length) ))
+    added=$(( $(lines_json <<<"${add[stealth]}" | jq length) + $(lines_json <<<"${add[stealth-http]}" | jq length) + $(lines_json <<<"${add[turbo]}" | jq length) + $(lines_json <<<"${add[cdn]}" | jq length) ))
   fi
 
   fleet_report_usage "$token"
@@ -1380,6 +1436,164 @@ cmd_onboarding() {
   esac
 }
 
+# ------------------------------------------------------------------ #
+# cdn: a relay through a CDN, for when this server's address is blocked #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra cdn on [name] [port]   add the relay: VLESS + XHTTP + TLS on a Cloudflare HTTPS port
+#                                     (default 2053); `name` is the CDN name pointing here (in
+#                                     Cloudflare: an A record with the orange cloud, SSL mode Full).
+#                                     Fleet servers leave it out: the account API names them.
+#   sudo umbra cdn off | status
+
+make_cdn_cert() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 -nodes \
+    -subj "/CN=${CDN_HOST:-umbra-relay}" -keyout "$ETC/cdn.key" -out "$ETC/cdn.crt" >/dev/null 2>&1
+}
+
+# The CDN's current ranges, or the ones built in
+cdn_ranges() {
+  local v="$1" got
+  got="$(curl -fsS -m 10 "https://www.cloudflare.com/ips-$v" 2>/dev/null | tr -s ' \n' ' ' || true)"
+  if [[ "$v" == v4 && "$got" =~ ^([0-9./]+\ ?)+$ ]] || [[ "$v" == v6 && "$got" =~ ^([0-9a-f:/]+\ ?)+$ ]]; then
+    printf '%s' "$got"
+  elif [[ "$v" == v4 ]]; then printf '%s' "$CF_RANGES_V4"; else printf '%s' "$CF_RANGES_V6"; fi
+}
+
+# Only the CDN reaches the relay's port: anyone else probing it gets nothing
+cdn_rules_clear() {
+  local ipt rule args
+  for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    while read -r rule; do
+      [[ -n "$rule" ]] || continue
+      read -ra args <<<"${rule/#-A /-D }"
+      "$ipt" "${args[@]}" 2>/dev/null || true
+    done < <("$ipt" -S INPUT 2>/dev/null | grep -- '--comment umbra-cdn' || true)
+    "$ipt" -F UMBRA-CDN 2>/dev/null || true
+    "$ipt" -X UMBRA-CDN 2>/dev/null || true
+  done
+}
+
+cdn_rules_apply() {
+  [[ -n "$CDN_PORT" ]] || return 0
+  local ipt v r
+  for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    if [[ "$ipt" == iptables ]]; then v=v4; else v=v6; fi
+    "$ipt" -N UMBRA-CDN 2>/dev/null || "$ipt" -F UMBRA-CDN
+    for r in $(cdn_ranges "$v"); do "$ipt" -A UMBRA-CDN -s "$r" -j RETURN; done
+    "$ipt" -A UMBRA-CDN -j DROP
+    "$ipt" -I INPUT -p tcp --dport "$CDN_PORT" -m comment --comment umbra-cdn -j UMBRA-CDN
+  done
+}
+
+cdn_rules_present() { iptables -S INPUT 2>/dev/null | grep -q -- "--dport $CDN_PORT .*--comment umbra-cdn"; }
+
+# A small service puts the rules back after every reboot (and refreshes the ranges)
+cdn_enable() {
+  [[ "$NO_SYSTEM" == "1" || -z "$CDN_PORT" ]] && return 0
+  if ! command -v iptables >/dev/null; then
+    info "Installing iptables…"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
+  fi
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "$CDN_PORT/tcp" >/dev/null
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="$CDN_PORT/tcp" >/dev/null && firewall-cmd --reload >/dev/null
+  fi
+  cat > "$CDN_UNIT" <<EOF
+[Unit]
+Description=Umbra CDN relay (TCP $CDN_PORT only from the CDN)
+Documentation=https://github.com/SwiftAkira/umbra
+After=network-online.target
+Wants=network-online.target
+Before=umbra.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$BIN _cdn up
+ExecStop=$BIN _cdn down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable umbra-cdn >/dev/null 2>&1
+  if ! systemctl restart umbra-cdn || ! cdn_rules_present; then
+    journalctl -u umbra-cdn -n 10 --no-pager || true
+    die "Couldn't limit the relay's port to the CDN (see above). Turn it off again with: sudo umbra cdn off"
+  fi
+}
+
+cdn_disable() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  systemctl disable --now umbra-cdn >/dev/null 2>&1 || true
+  rm -f "$CDN_UNIT"
+  systemctl daemon-reload
+  cdn_rules_clear
+}
+
+cmd_cdn() {
+  case "${1:-status}" in
+    on)
+      need_root cdn on
+      load_state
+      [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server: it doesn't need a relay."
+      local name="" port="${UMBRA_CDN_PORT:-${CDN_PORT:-2053}}" a
+      for a in "${@:2}"; do
+        if [[ "$a" =~ ^[0-9]+$ ]]; then port="$a"; else name="$a"; fi
+      done
+      [[ -z "$name" ]] || { valid_host "$name" && [[ "$name" != \** ]]; } || die "\"$name\" isn't a host name."
+      [[ " $CDN_PORTS " == *" $port "* || "${UMBRA_CDN_ANY_PORT:-0}" == 1 ]] || die "Use one of Cloudflare's HTTPS ports: $CDN_PORTS"
+      [[ "$port" != "$PORT" ]] || die "Port $port is already the main port."
+      CDN_PORT="$port"
+      CDN_HOST="${name:-$CDN_HOST}"
+      [[ -n "$CDN_PATH" ]] || CDN_PATH="/$(openssl rand -hex 6)"
+      [[ -s "$ETC/cdn.crt" ]] || make_cdn_cert
+      save_state
+      render_config
+      fix_permissions
+      cdn_enable
+      restart_service
+      ok "Relay on: VLESS + XHTTP + TLS on TCP $CDN_PORT, only for the CDN's addresses"
+      if [[ -n "$FLEET_API" ]]; then
+        info "The account API gives it a CDN name once it knows (sudo umbra fleet info shows the relay)."
+      elif [[ -n "$CDN_HOST" ]]; then
+        info "In Cloudflare: $CDN_HOST → this server's address, proxied (orange cloud), SSL/TLS mode Full."
+        cmd_share me
+      else
+        info "Add the CDN name to get a link:  sudo umbra cdn on <name.example.com>"
+      fi
+      ;;
+    off)
+      need_root cdn off
+      load_state
+      [[ -n "$CDN_PORT" ]] || { info "The relay is already off."; return 0; }
+      cdn_disable
+      CDN_PORT="" CDN_HOST=""
+      save_state
+      render_config
+      fix_permissions
+      restart_service
+      ok "Relay off. In the app, you can remove the Relay server."
+      ;;
+    status)
+      need_root cdn
+      load_state
+      if [[ -n "$CDN_PORT" ]]; then
+        ok "Relay on: TCP $CDN_PORT${CDN_HOST:+, through $CDN_HOST}"
+      else
+        info "The relay is off. Turn it on with: sudo umbra cdn on <name.example.com>"
+      fi
+      ;;
+    _up) load_state; cdn_rules_clear; cdn_rules_apply ;;
+    _down) cdn_rules_clear ;;
+    *) die "Usage: sudo umbra cdn on [name] [port] | off | status" ;;
+  esac
+}
+
 cmd_help() {
   banner
   cat <<EOF
@@ -1394,6 +1608,7 @@ cmd_help() {
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
     hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
+    cdn on|off         a relay through a CDN (Cloudflare), for when this address gets blocked
     fleet …            run as an Umbra Cloud server: enroll, info, join, sync, status, leave
     onboarding …       only reach the account API (for signing up from blocked places): on, off, info
     logs               live server log (Ctrl+C to stop)
@@ -1424,6 +1639,8 @@ main() {
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
+    cdn | relay) cmd_cdn "$@" ;;
+    _cdn) cmd_cdn "_${1:-}" ;; # used by the umbra-cdn service
     fleet) cmd_fleet "$@" ;;
     onboarding) cmd_onboarding "$@" ;;
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service

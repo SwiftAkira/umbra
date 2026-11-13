@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { crackdownOn, crackdownSentence, noneAlive, parseCrackdown, stealthiest } from "./crackdown";
 
-const entry = (id: string, protocol: string, security: string) => ({ id, profile: { protocol, security: { type: security } } });
+const entry = (id: string, protocol: string, security: string, network = "raw") => ({ id, profile: { protocol, security: { type: security }, transport: { network } } });
 const tokyo = [
   entry("t-stealth", "vless", "reality"),
-  entry("t-stealth+", "vless", "reality"),
-  entry("t-turbo", "hysteria2", "tls"),
-  entry("t-hop", "hysteria2", "tls"),
+  entry("t-stealth+", "vless", "reality", "xhttp"),
+  entry("t-turbo", "hysteria2", "tls", "hysteria"),
+  entry("t-hop", "hysteria2", "tls", "hysteria"),
+  entry("t-relay", "vless", "tls", "xhttp"),
 ];
 
 describe("crackdown mode in the app", () => {
@@ -22,10 +23,12 @@ describe("crackdown mode in the app", () => {
   });
 
   it("keeps only the stealthy ways in, if that leaves something to fail over to", () => {
-    expect(stealthiest(tokyo).map((e) => e.id)).toEqual(["t-stealth", "t-stealth+"]);
+    expect(stealthiest(tokyo).map((e) => e.id)).toEqual(["t-stealth", "t-stealth+", "t-relay"]); // the CDN relay counts
+    expect(stealthiest([entry("plain", "vless", "tls"), entry("s", "vless", "reality"), entry("s2", "vless", "reality")]).map((e) => e.id)).toEqual(["s", "s2"]);
     expect(stealthiest([tokyo[0]!, tokyo[2]!])).toHaveLength(2); // one stealthy way alone: keep both
     expect(stealthiest([tokyo[2]!])).toHaveLength(1); // the user picked Turbo themselves
     expect(stealthiest(tokyo.slice(0, 2))).toHaveLength(2);
+    expect(stealthiest([tokyo[2]!, tokyo[4]!])).toHaveLength(2); // Turbo + one relay: keep both
   });
 
   it("notices when none of them works", () => {

@@ -37,6 +37,22 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **CDN relays** ("never goes dark", part c; docs/fleet.md, "CDN relays"): `sudo umbra cdn on
+  [name] [port]` adds a fourth inbound, VLESS + XHTTP + TLS on a Cloudflare HTTPS port (2053 by
+  default) with its own certificate (Cloudflare's "Full" mode), its port open only to
+  Cloudflare's ranges (iptables, refreshed at boot by `umbra-cdn.service`); `umbra doctor`
+  checks both. The link (**Relay**) uses packet-up through the CDN name. Fleet servers report it
+  in `fleet info`, the agent adds customers to it, and the account API names each relay
+  (random label under `UMBRA_CDN_DOMAIN`) through Cloudflare's DNS API, proxied, follows address
+  changes, deletes the record when the server is retired, and alerts after 30 minutes of
+  failures; rotation carries the relay over to the new server. The app counts it as stealthy in
+  crackdown mode. Tested for real: e2e.sh and fleet.sh send 3 MB through a stand-in CDN edge
+  (HTTP/2 in, HTTP/1.1 + TLS to the server, like Cloudflare); fleet.sh also has a stand-in for
+  Cloudflare's API (naming, following `umbra address`, the customer refused after canceling).
+  125 API tests.
+  **Needs from the owners:** a domain on Cloudflare for relay names (separate from the
+  website's), an API token for its DNS, and a decision on Cloudflare's free plan vs. a paid
+  plan or another CDN for a paid service.
 - **Crackdown mode** ("never goes dark", part b; docs/fleet.md, "Crackdown mode"): the API turns
   it on for sensitive dates in China (1–15 March, 28 May – 5 June, 28 September – 8 October,
   China time), for a wave of blocks (servers in more than one group marked blocked in 48 hours,
@@ -193,7 +209,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    a. ~~Signed backup server lists~~ (done, see above). Still to do: a "before you travel" check
       that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.
    b. ~~Crackdown mode~~ (done, see above).
-   c. **CDN fallback route** (XHTTP through a CDN), see the research note.
+   c. ~~CDN fallback route~~ (done, see above).
    d. **The promise:** "if Umbra doesn't work for you for more than a day, that month is free".
       The app notes hours where the network works but no Umbra route does, reports the total;
       the owners see who qualifies and refund in Paddle.
