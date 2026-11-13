@@ -35,6 +35,9 @@ export const testConfig: Config = {
   rotateOnBlock: true,
   drainMinutes: 45,
   corsOrigins: [],
+  listSigningKey: null,
+  listMirrors: [],
+  listTargets: [],
 };
 
 /** A provider that remembers what it was asked, and fails when told to */

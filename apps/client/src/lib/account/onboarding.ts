@@ -18,7 +18,13 @@ export interface OnboardingServer {
   addedAt: number;
 }
 
-export function onboardingServers(text: string = ONBOARDING_LINKS): OnboardingServer[] {
+/** Fresher sign-up links from a backup list, when there is one (set by the account store) */
+let runtimeLinks: string[] = [];
+export function setSignupLinks(links: string[]): void {
+  runtimeLinks = links;
+}
+
+export function onboardingServers(text: string = runtimeLinks.length ? runtimeLinks.join(" ") : ONBOARDING_LINKS): OnboardingServer[] {
   const { profiles } = parseShareLinks(text.split(/\s+/).filter(Boolean).join("\n"));
   return profiles.map((p, i) => ({ id: `onboarding-${i}`, profile: p.profile, link: p.link, addedAt: 0 }));
 }

@@ -39,6 +39,9 @@ const config: Config = {
   rotateOnBlock: true,
   drainMinutes: 45,
   corsOrigins: [],
+  listSigningKey: null,
+  listMirrors: [],
+  listTargets: [],
 };
 
 const DAY = 24 * 3600;

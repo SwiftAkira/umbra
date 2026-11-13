@@ -9,6 +9,8 @@
  *   - a stand-in for Paddle's API and customer portal: receipts (so "Lost your account number?"
  *     works), changing plans, and canceling
  *   - some data use every few seconds, so the "data this month" bar moves
+ *   - signed backup server lists, and a mirror of them (on the checkout server, at
+ *     /mirror/umbra-list.json) that the app knows: with ?blocked the app still finds its servers
  *   - the app in your browser (http://localhost:1420), pointed at this API
  *
  * Options: --no-app (only the API and checkout, e.g. for `pnpm tauri dev` with
@@ -26,6 +28,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicKeyOf, signingKeyFromSeed } from "../src/backuplist.ts";
 
 const args = process.argv.slice(2);
 const apiPort = Number(args[args.indexOf("--port") + 1] || 0) || 8787;
@@ -41,7 +44,11 @@ const apiDir = join(here, "..");
 const repo = join(apiDir, "..", "..");
 
 const secret = () => randomBytes(24).toString("hex");
-const ADMIN = secret();
+// UMBRA_DEMO_ADMIN_TOKEN: a known admin token, for tests that change the fleet (e2e/cloud.mjs)
+const ADMIN = process.env.UMBRA_DEMO_ADMIN_TOKEN || secret();
+// The backup lists' signing key; the app is built with its public half
+const LIST_SEED = randomBytes(32).toString("hex");
+const LIST_KEY = publicKeyOf(signingKeyFromSeed(LIST_SEED));
 const WEBHOOK = secret();
 const PRICES: Record<string, string> = {};
 // Shaped like Paddle's ids (pri_ + 26 characters), as the real API checks
@@ -90,6 +97,7 @@ const api = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "s
     // The stand-in for Paddle's API below: receipts (account recovery), portal, plan changes
     PADDLE_API_KEY: "demo",
     PADDLE_API_BASE_URL: `http://127.0.0.1:${paddlePort}`,
+    UMBRA_LIST_SIGNING_KEY: LIST_SEED,
   },
 });
 children.push(api);
@@ -249,6 +257,13 @@ const checkout = createServer(async (req, res) => {
     return new URLSearchParams(body);
   };
   try {
+    // A mirror of the backup list (the real ones are copies on big hosts, see docs/fleet.md)
+    if (url.pathname === "/mirror/umbra-list.json") {
+      const r = await fetch(`${API}/v1/list`);
+      res.writeHead(r.status, { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" });
+      res.end(await r.text());
+      return;
+    }
     if (url.pathname === "/checkout") {
       const price = url.searchParams.get("price") ?? "";
       const account = url.searchParams.get("account") ?? "";
@@ -380,6 +395,8 @@ if (withApp) {
       ...process.env,
       VITE_UMBRA_API: "/demo/api",
       VITE_UMBRA_ONBOARDING: signupLinks.join(" "),
+      VITE_UMBRA_LIST_KEY: LIST_KEY,
+      VITE_UMBRA_LIST_URLS: "/demo/pay/mirror/umbra-list.json",
       UMBRA_DEMO_API_PORT: String(apiPort),
       UMBRA_DEMO_PAY_PORT: String(payPort),
       UMBRA_DEMO_APP_PORT: String(appPort),
@@ -391,5 +408,7 @@ if (withApp) {
   log(`                 http://127.0.0.1:${appPort}/?blocked   pretends Umbra Cloud is blocked here: the app offers a sign-up server`);
 } else {
   log(`the app: run it yourself with VITE_UMBRA_API=${API}  (e.g. pnpm --filter @umbra/client tauri dev)`);
+  log(`  backup lists: VITE_UMBRA_LIST_KEY=${LIST_KEY} VITE_UMBRA_LIST_URLS=${PAY}/mirror/umbra-list.json`);
 }
+log(`admin token      ${ADMIN}   (for /internal/…, e.g. adding a server: docs/testing.md)`);
 log("Ctrl+C stops everything and deletes the demo's data.");

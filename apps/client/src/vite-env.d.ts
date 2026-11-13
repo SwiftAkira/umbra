@@ -10,4 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_UMBRA_API?: string;
   /** Sign-up (onboarding) server links, whitespace-separated: used when Umbra Cloud can't be reached */
   readonly VITE_UMBRA_ONBOARDING?: string;
+  /** Backup server lists: the public key they're signed with (base64), and where to look first */
+  readonly VITE_UMBRA_LIST_KEY?: string;
+  readonly VITE_UMBRA_LIST_URLS?: string;
 }

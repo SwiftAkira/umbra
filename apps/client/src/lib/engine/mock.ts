@@ -17,6 +17,7 @@ export const DEMO_LINKS = [
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const MB = 1024 ** 2;
+const API_BASE = import.meta.env.VITE_UMBRA_API ?? "";
 
 /**
  * Browser-only engine used by `pnpm dev`. It pretends to be Xray so the UI
@@ -158,7 +159,10 @@ export class MockEngine implements VpnEngine {
    * through for real while the tunnel itself stays simulated.
    */
   async httpRequest(req: HttpRequest): Promise<HttpResult> {
-    if (this.blocked && (req.direct || this.state.state !== "connected")) {
+    // ?blocked: Umbra Cloud's own address can't be reached except through a tunnel; other hosts
+    // (the backup lists' mirrors) can, as big shared hosts usually are
+    const umbraCloud = req.url.includes("/demo/api") || (!!API_BASE && req.url.startsWith(API_BASE));
+    if (this.blocked && umbraCloud && (req.direct || this.state.state !== "connected")) {
       await sleep(rand(600, 1200));
       throw new Error("Connection timed out (the preview pretends this network blocks Umbra Cloud)");
     }

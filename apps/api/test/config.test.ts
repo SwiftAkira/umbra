@@ -34,6 +34,18 @@ describe("config", () => {
     expect(() => loadConfig({ ...base, UMBRA_SSH_PUBLIC_KEY: "ssh-ed25519 AAAA'; rm -rf /" })).toThrow(ConfigError);
   });
 
+  it("checks the backup list settings", () => {
+    const seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    const targets = JSON.stringify([{ url: "https://s3.example.com/b/umbra-list.json", region: "auto", access_key_id: "a", secret_access_key: "b" }]);
+    expect(loadConfig(base)).toMatchObject({ listSigningKey: null, listMirrors: [], listTargets: [] });
+    expect(() => loadConfig({ ...base, UMBRA_LIST_SIGNING_KEY: "abc" })).toThrow(/64 hex/);
+    expect(() => loadConfig({ ...base, UMBRA_LIST_MIRRORS: "http://mirror.example/l.json" })).toThrow(/https/);
+    expect(() => loadConfig({ ...base, UMBRA_LIST_TARGETS: targets })).toThrow(/UMBRA_LIST_SIGNING_KEY/);
+    const c = loadConfig({ ...base, UMBRA_LIST_SIGNING_KEY: seed, UMBRA_LIST_TARGETS: targets, UMBRA_LIST_MIRRORS: "https://a.example/l.json https://b.example/l.json" });
+    expect(c.listTargets).toHaveLength(1);
+    expect(c.listMirrors).toEqual(["https://a.example/l.json", "https://b.example/l.json"]);
+  });
+
   it("allows browser origins only when asked (the local demo)", () => {
     expect(loadConfig(base).corsOrigins).toEqual([]);
     expect(loadConfig({ ...base, UMBRA_CORS_ORIGINS: "http://localhost:1420, http://127.0.0.1:1420" }).corsOrigins).toEqual([
