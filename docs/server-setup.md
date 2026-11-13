@@ -163,7 +163,7 @@ Write down that local IP (`192.168.1.50` here; yours will differ). You need it i
 <details>
 <summary>What the installer actually does (for the curious)</summary>
 
-- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (checksum-verified) and installs it as a
+- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (only the exact file whose SHA-256 is written in the installer) and installs it as a
   service called `umbra` that starts automatically.
 - Creates fresh encryption keys that never leave your server, except inside your links.
 - Picks a well-known "cover" website. To anyone watching, your connection looks like a visit to it.

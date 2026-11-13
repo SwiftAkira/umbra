@@ -54,6 +54,7 @@ Set before running the installer, e.g. `curl … | sudo UMBRA_PORT=8443 bash`:
 | `UMBRA_TARGET` | random from a vetted list | REALITY cover site |
 | `UMBRA_HOP_PORTS` | off | UDP range for port hopping, e.g. `20000-20255` (same as `umbra hop on`) |
 | `UMBRA_NONINTERACTIVE` | `0` | `1` = never ask questions |
+| `UMBRA_INSTALLER_SHA256` | not checked | SHA-256 the tool must have when it downloads itself (`curl … \| bash`, `umbra update`); anything else is refused |
 
 Files: `/usr/local/etc/umbra` (config, keys, devices; private) and `/usr/local/lib/umbra` (Xray).
 
