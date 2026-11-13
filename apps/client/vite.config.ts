@@ -11,7 +11,12 @@ const host = process.env.TAURI_DEV_HOST;
 // `pnpm demo` (apps/api/scripts/demo.ts): the account API and the test checkout are served
 // through this dev server, so the demo works from one address (also behind a preview proxy)
 const demo = process.env.UMBRA_DEMO_API_PORT
-  ? { api: Number(process.env.UMBRA_DEMO_API_PORT), pay: Number(process.env.UMBRA_DEMO_PAY_PORT), expose: process.env.UMBRA_DEMO_EXPOSE === "1" }
+  ? {
+      api: Number(process.env.UMBRA_DEMO_API_PORT),
+      pay: Number(process.env.UMBRA_DEMO_PAY_PORT),
+      app: Number(process.env.UMBRA_DEMO_APP_PORT) || 1420,
+      expose: process.env.UMBRA_DEMO_EXPOSE === "1",
+    }
   : null;
 const strip = (prefix: string) => (path: string) => path.slice(prefix.length) || "/";
 
@@ -20,7 +25,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   clearScreen: false,
   server: {
-    port: 1420,
+    port: demo?.app ?? 1420,
     strictPort: true,
     host: host || (demo?.expose ? "0.0.0.0" : false),
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,

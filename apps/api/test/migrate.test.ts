@@ -16,6 +16,10 @@ describe("an older database", () => {
     const old = new DatabaseSync(path);
     old.exec(`
       CREATE TABLE server_groups (id TEXT PRIMARY KEY, label TEXT NOT NULL);
+      CREATE TABLE accounts (id TEXT PRIMARY KEY, number_hash TEXT NOT NULL UNIQUE, plan TEXT, access_until INTEGER,
+        group_id TEXT REFERENCES server_groups(id), paddle_subscription_id TEXT UNIQUE, paddle_customer_id TEXT,
+        paddle_event_at INTEGER, created_day TEXT NOT NULL);
+      INSERT INTO accounts (id, number_hash, plan, access_until, created_day) VALUES ('acc_1', 'h', 'umbra', 9999999999, '2026-11-01');
       CREATE TABLE servers (id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES server_groups(id),
         name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, reality_sni TEXT NOT NULL,
         reality_pbk TEXT NOT NULL, reality_sid TEXT NOT NULL, xhttp_path TEXT NOT NULL, hy2_obfs TEXT NOT NULL,
@@ -31,6 +35,9 @@ describe("an older database", () => {
     store.setAgentToken("s1", "hash-1");
     expect(store.allServers()).toEqual([expect.objectContaining({ id: "s1", lastSeen: 1000, joined: true, alerted: false })]);
     expect(() => store.setAgentToken("s1", "hash-1")).not.toThrow();
+    expect(store.accountById("acc_1")).toMatchObject({ plan: "umbra", billing: null });
+    store.applySubscription("acc_1", { plan: "umbra", billing: "year", accessUntil: 9999999999, subscriptionId: "sub_1", customerId: "ctm_1", eventAt: 1 });
+    expect(store.accountById("acc_1")).toMatchObject({ billing: "year", paddleCustomerId: "ctm_1" });
     store.close();
     const again = new Store(path); // opening it again changes nothing
     expect(again.allServers()[0]).toMatchObject({ id: "s1", lastSeen: 1000 });

@@ -18,6 +18,7 @@
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
 import { DatabaseSync } from "node:sqlite";
+import type { Billing } from "./config.ts";
 import type { PlanId } from "./plans.ts";
 
 const SCHEMA = `
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   id                     TEXT PRIMARY KEY,
   number_hash            TEXT NOT NULL UNIQUE,
   plan                   TEXT,
+  billing                TEXT,
   access_until           INTEGER,
   group_id               TEXT REFERENCES server_groups(id),
   paddle_subscription_id TEXT UNIQUE,
@@ -128,10 +130,13 @@ CREATE TABLE IF NOT EXISTS paddle_events (
 export interface Account {
   id: string;
   plan: PlanId | null;
+  /** How the subscription is billed: per month or per year */
+  billing: Billing | null;
   /** Unix seconds; the account has access while now is before this */
   accessUntil: number | null;
   groupId: string | null;
   paddleSubscriptionId: string | null;
+  paddleCustomerId: string | null;
   paddleEventAt: number | null;
   createdDay: string;
 }
@@ -209,9 +214,11 @@ const numOrNull = (v: unknown): number | null => (v === null || v === undefined 
 const toAccount = (r: Row): Account => ({
   id: str(r.id),
   plan: strOrNull(r.plan) as PlanId | null,
+  billing: strOrNull(r.billing) as Billing | null,
   accessUntil: numOrNull(r.access_until),
   groupId: strOrNull(r.group_id),
   paddleSubscriptionId: strOrNull(r.paddle_subscription_id),
+  paddleCustomerId: strOrNull(r.paddle_customer_id),
   paddleEventAt: numOrNull(r.paddle_event_at),
   createdDay: str(r.created_day),
 });
@@ -288,6 +295,7 @@ export class Store {
   /** Columns added after a table first shipped: add them to a database made by an older version */
   private migrate(): void {
     const added: Record<string, [string, string][]> = {
+      accounts: [["billing", "TEXT"]],
       servers: [
         ["agent_token_hash", "TEXT"],
         ["last_seen", "INTEGER"],
@@ -371,14 +379,15 @@ export class Store {
   /** Applies a Paddle subscription change, unless a newer one was already applied */
   applySubscription(
     accountId: string,
-    s: { plan: PlanId | null; accessUntil: number; subscriptionId: string; customerId: string | null; eventAt: number },
+    s: { plan: PlanId | null; billing?: Billing | null; accessUntil: number; subscriptionId: string; customerId: string | null; eventAt: number },
   ): boolean {
     return (
       this.run(
-        `UPDATE accounts SET plan = COALESCE(?, plan), access_until = ?, paddle_subscription_id = ?,
+        `UPDATE accounts SET plan = COALESCE(?, plan), billing = COALESCE(?, billing), access_until = ?, paddle_subscription_id = ?,
            paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_event_at = ?
          WHERE id = ? AND (paddle_event_at IS NULL OR paddle_event_at <= ?)`,
         s.plan,
+        s.billing ?? null,
         s.accessUntil,
         s.subscriptionId,
         s.customerId,

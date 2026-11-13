@@ -35,6 +35,18 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **App integration, second part:** **Change plan** (Settings → the plan sheet marks yours;
+  switching calls `POST /v1/account/plan`, which moves the Paddle subscription to the new price,
+  prorated now; the plan changes here when Paddle's `subscription.updated` arrives; monthly ↔
+  yearly too), **Manage subscription** (`POST /v1/account/portal`: a signed-in link to Paddle's
+  customer portal to cancel, change the card or get invoices; checked against Paddle's API
+  reference), and **Lost your account number?** in the app (email + invoice number from the
+  receipt). Accounts now record the billing period (migration for older databases). The demo got
+  a stand-in for Paddle's API (receipts, portal, plan changes, cancel) so all of it can be clicked.
+  **`pnpm --filter @umbra/client e2e`** (in CI): a real browser clicks through sign-up, payment,
+  connecting, a second device, the device limit, changing plans, canceling and recovery against its
+  own demo, and fails on any error in the page. It caught a crash on the way (a store selector
+  that re-rendered forever once a plan was active), fixed before it shipped.
 - **App integration, first part** (apps/client, "Umbra Cloud"): Home and Servers offer **Get
   Umbra Cloud** when the build has an API address (`VITE_UMBRA_API`, from the repository
   variables `UMBRA_API_URL_DEV` for test builds and `UMBRA_API_URL` for releases; Settings →
@@ -132,11 +144,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 1. **App integration, the rest** (the first part is done, see above):
    - **When nothing works**: connect through the built-in onboarding servers (links baked into
      the build) to sign up, pay or fetch fresh servers, then switch to the real ones.
-   - **Recovery screen** (lost number → invoice number + email from the Paddle receipt; the API
-     endpoint exists) and **changing plans** through Paddle's customer portal (a portal session
-     from the API) instead of the receipt email.
    - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
-     sandbox: test on real phones, Android and iPhone.
+     sandbox: test on real phones, Android and iPhone. The Paddle API key needs
+     `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.write`.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
      fingerprint (like Signal/WhatsApp linking); works everywhere incl. Linux and from China.

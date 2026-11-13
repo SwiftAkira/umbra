@@ -29,6 +29,7 @@ const config: Config = {
   trustProxy: false,
   paddleApiKey: null,
   paddleSandbox: false,
+  paddleApiBase: null,
   checkoutUrl: "https://umbra.example/checkout/",
   discordWebhookUrl: null,
   publicUrl: "https://api.umbra.example",
@@ -412,6 +413,8 @@ describe("account recovery", () => {
   const fakePaddle = (accountId: string): PaddleApi => ({
     transactionByInvoice: async (n) => (n === "INV-1001" ? { customerId: "ctm_alice", subscriptionId: "sub_1", accountId } : null),
     customerEmail: async (id) => (id === "ctm_alice" ? "Alice@Example.com" : null),
+    portalUrl: async () => null,
+    changePrice: async () => undefined,
   });
 
   it("swaps a lost number for a new one with the receipt's invoice number and email", async () => {

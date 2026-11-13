@@ -59,6 +59,22 @@
   height: 18px;
   accent-color: var(--accent);
 }
+.cloud__link {
+  align-self: center;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 13.5px;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--oat-rgb) / 0.25);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.cloud__link:hover {
+  color: var(--text-2);
+}
 .cloud__error {
   margin: 0;
   padding: 10px 12px;

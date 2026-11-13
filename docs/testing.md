@@ -32,11 +32,20 @@ Things to try:
 | Too many devices | Sign an account that hasn't paid (2 devices) in on a third browser: it asks which device to sign out |
 | Mistakes | A wrong number; 6 new accounts within an hour (the limit is the real one: restart the demo to reset it) |
 | Not paid yet | Close the "Finish paying" screen before paying: Settings shows "No active plan" with **Choose a plan** |
+| Change plan | Settings → Umbra Cloud → **Change plan** → e.g. Totality, yearly → it switches once "Paddle" confirms |
+| Cancel | Settings → **Manage subscription** → the test portal → Cancel → back in the app, Refresh: no plan, no servers |
+| Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
 
 Everything goes through the app's own address (the API at `/demo/api`, the checkout at
 `/demo/pay`), so the demo also works when it runs on another machine and you look at it through
 a preview or a tunnel: start it with `pnpm demo --expose` there (it then answers on every network
 interface, so only do that on a machine you trust).
+
+The demo's stand-in for Paddle keeps receipts, the customer portal and plan changes in memory,
+with the same requests and notifications as the real Paddle.
+
+All of the above also runs by itself: `pnpm --filter @umbra/client e2e` clicks through every row in
+a real browser (it starts its own demo on other ports), and CI runs it on every push.
 
 In the browser the connection itself is simulated (the "Protected" screens, speeds and
 locations are made up), and the demo servers have made-up addresses.
@@ -68,7 +77,8 @@ the owners").
 1. **Paddle sandbox** (free, separate from the live account): a product with the 6 prices
    (3 plans × monthly/yearly), a notification destination at
    `https://<api>/webhooks/paddle` for the `subscription.*` events, a client-side token, and an
-   API key with read access to transactions and customers.
+   API key with `transaction.read`, `customer.read`, `customer_portal_session.write` and
+   `subscription.write`.
 2. **Account API:** deploy as in [apps/api/README.md](../apps/api/README.md) with
    `PADDLE_SANDBOX=1`, the sandbox price ids in `UMBRA_PADDLE_PRICES`, and `UMBRA_PUBLIC_URL`.
 3. **Checkout page:** set the repository variable `PADDLE_CLIENT_TOKEN` to the sandbox token

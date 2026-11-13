@@ -19,6 +19,10 @@ export interface DeviceInfo {
 export interface AccountSummary {
   account_id: string;
   plan: { id: PlanId; name: string } | null;
+  /** How the plan is billed, while it's active */
+  billing?: Billing | null;
+  /** True when the subscription can be managed in Paddle's portal */
+  manage?: boolean;
   active: boolean;
   access_until: string | null;
   device_limit: number;
@@ -96,6 +100,8 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
       call<{ price_id: string; url: string }>("GET", `/v1/checkout?plan=${encodeURIComponent(plan)}&billing=${encodeURIComponent(billing)}`),
     recover: (email: string, invoiceNumber: string) =>
       call<{ account_number: string }>("POST", "/v1/recover", { email, invoice_number: invoiceNumber }, false),
+    portal: () => call<{ url: string }>("POST", "/v1/account/portal"),
+    changePlan: (plan: PlanId, billing: Billing) => call<{ ok: boolean }>("POST", "/v1/account/plan", { plan, billing }),
     reportUnreachable: (serverId: string) => call<{ ok: boolean }>("POST", `/v1/servers/${encodeURIComponent(serverId)}/unreachable`),
   };
 }
@@ -140,6 +146,14 @@ export function describeError(e: unknown): string {
         return "That invoice number and email don't match a payment.";
       case "not_available":
         return "This isn't available right now.";
+      case "same_plan":
+        return "That's already your plan.";
+      case "no_subscription":
+        return "There's no subscription on this account to change.";
+      case "paddle_error":
+        return "The payment provider didn't accept that right now. Try again in a few minutes, or use Manage subscription.";
+      case "bad_request":
+        return "Check what you entered and try again.";
       default:
         return `Something went wrong (${e.status}). Try again in a moment.`;
     }

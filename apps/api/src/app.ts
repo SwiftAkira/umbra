@@ -10,6 +10,8 @@
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
  *   POST   /v1/recover           lost the number: invoice number + email from the receipt → a new one
+ *   POST   /v1/account/portal    a signed-in link to Paddle's portal (cancel, payment method, invoices)
+ *   POST   /v1/account/plan      switch plan or billing period (Paddle prorates, then notifies us)
  *   POST   /webhooks/paddle      subscription changes from Paddle (signed)
  *
  *   Servers (Bearer agent token, one per server, only for that server's group):
@@ -39,7 +41,7 @@ import { cors } from "hono/cors";
 import type { Config } from "./config.ts";
 import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
-import { paddleApi, type PaddleApi } from "./paddle-api.ts";
+import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
 import { PROVIDER_NAMES } from "./providers.ts";
@@ -156,7 +158,11 @@ const rotationJson = (r: Rotation) => ({
 export function createApp({ store, config, now = Date.now, clientIp, paddle, notify = logNotifier, rotator = null }: AppDeps): Hono {
   const app = new Hono();
   const paddleClient =
-    paddle !== undefined ? paddle : config.paddleApiKey ? paddleApi(config.paddleApiKey, config.paddleSandbox) : null;
+    paddle !== undefined
+      ? paddle
+      : config.paddleApiKey
+        ? paddleApi(config.paddleApiKey, config.paddleSandbox, fetch, config.paddleApiBase)
+        : null;
   const nowSec = () => Math.floor(now() / 1000);
   const day = () => new Date(now()).toISOString().slice(0, 10);
   const month = () => new Date(now()).toISOString().slice(0, 7);
@@ -182,6 +188,8 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
   // "Can't reach this server" reports: memory only, a few per account per hour
   const reports = new BlockReports(3600_000, now);
   const reportsPerAccount = new RateLimiter(10, 3600_000, now);
+  // Billing changes reach Paddle (and can charge a card): a few per account per hour
+  const billingPerAccount = new RateLimiter(10, 3600_000, now);
 
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
@@ -205,6 +213,8 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
     return {
       account_id: a.id,
       plan: plan ? { id: plan.id, name: plan.name } : null,
+      billing: plan ? a.billing : null,
+      manage: paddleClient !== null && a.paddleCustomerId !== null,
       active: isActive(a),
       access_until: a.accessUntil ? new Date(a.accessUntil * 1000).toISOString() : null,
       device_limit: deviceLimit(a),
@@ -389,6 +399,47 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
       return c.json({ account_number: formatAccountNumber(number) });
     }
     throw new Error("couldn't find a free account number");
+  });
+
+  /* subscription ------------------------------------------------------------ */
+
+  // Paddle's own portal, signed in: cancel, change the card, see invoices
+  app.post("/v1/account/portal", async (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    if (!paddleClient) return c.json({ error: "not_available" }, 503);
+    if (!me.account.paddleCustomerId) return c.json({ error: "no_subscription" }, 404);
+    if (!billingPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
+    try {
+      const url = await paddleClient.portalUrl(me.account.paddleCustomerId, me.account.paddleSubscriptionId);
+      return url ? c.json({ url }) : c.json({ error: "no_subscription" }, 404);
+    } catch (e) {
+      console.error("Paddle portal:", e instanceof Error ? e.message : e);
+      return c.json({ error: "paddle_error", code: e instanceof PaddleApiError ? e.code : "unknown" }, 502);
+    }
+  });
+
+  // Another plan or billing period for the running subscription. Paddle charges or credits the
+  // difference now and sends subscription.updated, which switches the plan here.
+  app.post("/v1/account/plan", async (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    if (!paddleClient) return c.json({ error: "not_available" }, 503);
+    const body = await readJson(c);
+    const want = [...config.prices].find(([, p]) => p.plan === body?.plan && p.billing === body?.billing);
+    if (!want) return c.json({ error: "unknown_plan" }, 400);
+    if (!isActive(me.account) || !me.account.paddleSubscriptionId) return c.json({ error: "no_subscription" }, 404);
+    if (me.account.plan === want[1].plan && me.account.billing === want[1].billing) {
+      return c.json({ error: "same_plan" }, 409);
+    }
+    if (!billingPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
+    try {
+      await paddleClient.changePrice(me.account.paddleSubscriptionId, want[0]);
+      return c.json({ ok: true }, 202);
+    } catch (e) {
+      console.error("Paddle plan change:", e instanceof Error ? e.message : e);
+      return c.json({ error: "paddle_error", code: e instanceof PaddleApiError ? e.code : "unknown" }, 502);
+    }
   });
 
   /* servers ----------------------------------------------------------------- */
