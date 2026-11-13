@@ -4,6 +4,8 @@ import type { RoutingMode } from "@umbra/xray-config";
 import type { TunnelMode } from "../lib/engine";
 
 export interface SettingsState {
+  /** false = Simple: locations instead of protocols, words instead of numbers, no advanced settings */
+  expert: boolean;
   /** smart = China sites go direct (faster), everything else through the VPN */
   routing: RoutingMode;
   /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
@@ -28,6 +30,7 @@ export interface SettingsState {
 export type Accent = "clay" | "sage" | "sky" | "sand";
 
 export const DEFAULT_SETTINGS = {
+  expert: false,
   accent: "clay" as Accent,
   routing: "smart" as RoutingMode,
   tunnelMode: "proxy" as TunnelMode,

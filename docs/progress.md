@@ -31,10 +31,20 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Support | Discord server with a ticket bot, announcements channel as the status page, plus an in-app help page and a support email on a provider that works in China (not Gmail) | Discord is blocked in China |
 | Test builds | `dev` branch → rolling `dev-build` pre-release, versions like `0.1.6-52`, own update feed | Test before the public gets it (docs/updates.md) |
 | Fresh addresses | **Replace whole servers**, not IPs: a new server at the same provider/region/size (cloud-init installs and enrolls it), make-before-break, then delete the old one. Hourly-billed clouds with an API (Hetzner, Vultr, DigitalOcean, Akamai/Linode) are automatic; premium-route hosts without an API change IP in their panel + `umbra address auto`. | Works the same on every provider; reserved/floating IPs differ per provider and some need a restart. Cost: about an hour of extra server time per rotation |
+| Simple and Expert | **Simple is the default** and assumes no technical knowledge ("like Apple"): Home is the button, Protected / Not protected, where websites see you, and the location; three tabs (Home, Locations, Settings); one row per location, speed only mentioned when it's a problem; Settings: the plan and data, block ads, connect on open, version, and an **Expert mode** toggle at the bottom that brings back everything (protocols, milliseconds, charts, Usage, advanced settings) | Owners' request: the most user-friendly VPN, with a switch between basic and expert |
+| Standing out | Built for where VPNs are blocked (three disguised protocols with automatic failover, self-healing servers, sign-up servers), censors can't harvest the server list (small groups), no email/password/logs, smart routing for Chinese apps by default, Umbra Home. Ideas to add: **gift an account number** (pay abroad for family in China), plain-language status ("your network blocks Turbo, using Stealth") and a public "works in China today" page, the "before you travel" check | Owners: it must offer benefits other VPNs don't |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
 
+- **Simple and Expert mode** (Settings → Expert mode, off by default): Simple shows the eclipse,
+  Protected / Not protected, where websites see you and the location; tabs Home, Locations,
+  Settings; locations as one row each (all of a server's protocols, failing over inside it;
+  selection `group:<key>`), speed only when slow or not working, no "…" for cloud servers;
+  Settings with the plan (Monthly/Yearly · renews), data, devices count, block ads, connect on
+  open, version. Expert brings back the protocol rows, milliseconds, charts, Usage, subscriptions
+  and all settings. Cloud server links are never offered for sharing (they carry the device's own
+  credentials). Square flags (1x1) instead of cropped 3:2 ones. The browser e2e checks both modes.
 - **When nothing works** (the app's side of onboarding servers): builds carry sign-up server links
   (`VITE_UMBRA_ONBOARDING` from the repository variables `UMBRA_ONBOARDING_LINKS_DEV` /
   `UMBRA_ONBOARDING_LINKS`). When the account API can't be reached directly, the Umbra Cloud sheet
@@ -166,12 +176,14 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-2. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-3. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+2. **Standing out:** gift an account number (buy abroad, give the number), plain-language
+   connection status in the app, a public "works in China today" status page.
+3. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+4. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
    **"before you travel" check** in the app (sign in, connect once, store everything).
-4. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+5. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-5. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+6. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 

@@ -30,6 +30,7 @@ import {
   waitForPayment,
 } from "../store/account";
 import { connect, useConnection } from "../store/connection";
+import { useSettings } from "../store/settings";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
 import "./Cloud.css";
@@ -552,6 +553,7 @@ export function CloudCard() {
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"signout" | "number" | null>(null);
+  const expert = useSettings((x) => x.expert);
   const isSignedIn = a.token !== null;
 
   // Fresh plan, devices and data whenever the card is shown
@@ -617,7 +619,9 @@ export function CloudCard() {
         }
         hint={
           s?.active && s.access_until
-            ? `${s.billing ? `Billed ${BILLING_LABEL[s.billing]} · ` : ""}until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
+            ? expert
+              ? `${s.billing ? `Billed ${BILLING_LABEL[s.billing]} · ` : ""}until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
+              : `${s.billing ? `${s.billing === "year" ? "Yearly" : "Monthly"} · ` : ""}renews ${new Date(s.access_until).toLocaleDateString()}`
             : "Choose a plan to get your servers"
         }
       >
@@ -642,7 +646,10 @@ export function CloudCard() {
               <motion.i initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6, ease: EASE_OUT }} />
             </div>
           )}
-          <span className="faint cloudcard__reset">Resets on {s.data.resets_on}</span>
+          <span className="faint cloudcard__reset">
+            Resets on {s.data.resets_on}
+            {!expert && ` · ${s.devices.length} of ${s.device_limit} devices`}
+          </span>
         </div>
       )}
       {a.serversError === "data_limit_reached" && <p className="cloud__error">This month's data is used up. It resets on {s?.data.resets_on}.</p>}
@@ -681,7 +688,7 @@ export function CloudCard() {
         )}
       </Row>
 
-      {s && (
+      {s && expert && (
         <div className="cloudcard__devices">
           <span className="row__title">
             Devices <span className="faint">· {s.devices.length} of {s.device_limit}</span>
@@ -728,9 +735,11 @@ export function CloudCard() {
                 <CreditCard size={15} /> Manage subscription
               </button>
             )}
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("number")}>
-              <KeyRound size={15} /> New number
-            </button>
+            {expert && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("number")}>
+                <KeyRound size={15} /> New number
+              </button>
+            )}
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("signout")}>
               <LogOut size={15} /> Sign out
             </button>
@@ -765,7 +774,7 @@ export function CloudCard() {
           </motion.div>
         )}
       </AnimatePresence>
-      {s?.active && (
+      {s?.active && expert && (
         <p className="cloud__fine faint">
           {s.manage
             ? "Manage subscription opens Paddle's page to cancel, change your card or download invoices."

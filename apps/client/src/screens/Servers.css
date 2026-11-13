@@ -383,3 +383,8 @@
   justify-content: center;
   gap: 8px;
 }
+
+.servers__add {
+  display: block;
+  margin: 14px auto 0;
+}
