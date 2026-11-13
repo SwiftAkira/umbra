@@ -1,0 +1,383 @@
+import { createHmac } from "node:crypto";
+import { parseShareLink } from "@umbra/xray-config";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.ts";
+import { parsePrices, type Config } from "../src/config.ts";
+import { GRACE_SECONDS } from "../src/paddle.ts";
+import { Store } from "../src/store.ts";
+
+const FLEET = "fleet-token-".padEnd(40, "x");
+const PADDLE_SECRET = "pdl_ntfset_test_secret_value";
+const config: Config = {
+  host: "127.0.0.1",
+  port: 0,
+  dbPath: ":memory:",
+  pepper: "pepper-".padEnd(40, "p"),
+  fleetToken: FLEET,
+  paddleWebhookSecret: PADDLE_SECRET,
+  prices: parsePrices(
+    JSON.stringify({
+      pri_penumbra_m: "penumbra:month",
+      pri_umbra_m: "umbra:month",
+      pri_umbra_y: "umbra:year",
+      pri_totality_y: "totality:year",
+    }),
+  ),
+  trustProxy: false,
+};
+
+const DAY = 24 * 3600;
+const GB = 1_000_000_000;
+
+let clock: number;
+let store: Store;
+let ip: string;
+let app: ReturnType<typeof createApp>;
+
+beforeEach(() => {
+  clock = Date.parse("2026-11-13T12:00:00Z");
+  store = new Store(":memory:");
+  ip = "203.0.113.1";
+  app = createApp({ store, config, now: () => clock, clientIp: () => ip });
+});
+
+const nowSec = () => Math.floor(clock / 1000);
+const iso = (sec: number) => new Date(sec * 1000).toISOString();
+
+async function call(method: string, path: string, opts: { body?: unknown; token?: string; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { ...opts.headers };
+  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  const res = await app.request(path, {
+    method,
+    headers,
+    body: opts.body === undefined ? undefined : typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+}
+
+async function signup(): Promise<string> {
+  const r = await call("POST", "/v1/accounts");
+  expect(r.status).toBe(201);
+  return r.json.account_number;
+}
+
+async function login(number: string, extra: Record<string, unknown> = {}) {
+  return call("POST", "/v1/login", { body: { account_number: number, device_name: "Phone", platform: "android", ...extra } });
+}
+
+/** A Paddle notification, signed the way Paddle signs them */
+async function paddle(event: Record<string, unknown>, opts: { ts?: number; secret?: string } = {}) {
+  const raw = JSON.stringify(event);
+  const ts = opts.ts ?? nowSec();
+  const h1 = createHmac("sha256", opts.secret ?? PADDLE_SECRET).update(`${ts}:${raw}`).digest("hex");
+  return call("POST", "/webhooks/paddle", { body: raw, headers: { "paddle-signature": `ts=${ts};h1=${h1}` } });
+}
+
+let eventN = 0;
+function subscriptionEvent(o: {
+  type?: string;
+  status?: string;
+  price?: string;
+  accountId?: string;
+  subscriptionId?: string;
+  periodEnd?: number;
+  occurredAt?: number;
+  eventId?: string;
+}) {
+  return {
+    event_id: o.eventId ?? `evt_${++eventN}`,
+    event_type: o.type ?? "subscription.created",
+    occurred_at: iso(o.occurredAt ?? nowSec()),
+    data: {
+      id: o.subscriptionId ?? "sub_1",
+      status: o.status ?? "active",
+      customer_id: "ctm_1",
+      custom_data: o.accountId ? { account_id: o.accountId } : null,
+      items: [{ price: { id: o.price ?? "pri_umbra_m" } }],
+      current_billing_period: { starts_at: iso(nowSec()), ends_at: iso(o.periodEnd ?? nowSec() + 30 * DAY) },
+    },
+  };
+}
+
+function server(id: string, extra: Record<string, unknown> = {}) {
+  return call("PUT", `/internal/servers/${id}`, {
+    token: FLEET,
+    body: {
+      group_id: "g1",
+      name: `Tokyo ${id}`,
+      host: "198.51.100.7",
+      port: 443,
+      reality_sni: "www.microsoft.com",
+      reality_pbk: "pubKeyAbc123",
+      reality_sid: "a1b2c3d4",
+      xhttp_path: "/x9y8",
+      hy2_obfs: "obfsSecret",
+      hy2_pin: "AB:CD:EF",
+      ...extra,
+    },
+  });
+}
+
+/** Signs up, logs in and pays for a plan; returns the account number, device token and account id */
+async function paidAccount(price = "pri_umbra_m", subscriptionId = "sub_1") {
+  const number = await signup();
+  const l = await login(number);
+  expect(l.status).toBe(201);
+  const accountId = l.json.account.account_id as string;
+  expect((await paddle(subscriptionEvent({ accountId, price, subscriptionId }))).status).toBe(200);
+  return { number, token: l.json.device_token as string, accountId };
+}
+
+describe("accounts", () => {
+  it("hands out a 16-digit account number, and nothing else", async () => {
+    const r = await call("POST", "/v1/accounts");
+    expect(r.status).toBe(201);
+    expect(r.json.account_number).toMatch(/^\d{4} \d{4} \d{4} \d{4}$/);
+    expect(Object.keys(r.json)).toEqual(["account_number"]);
+  });
+
+  it("signs in with the number, spaces or not", async () => {
+    const number = await signup();
+    const r = await login(number.replace(/ /g, ""));
+    expect(r.status).toBe(201);
+    expect(r.json.device_token).toMatch(/^umb_/);
+    expect(r.json.account).toMatchObject({ active: false, plan: null, device_limit: 2 });
+    expect(r.json.account.devices).toEqual([expect.objectContaining({ name: "Phone", platform: "android", this_device: true })]);
+  });
+
+  it("refuses wrong and malformed numbers", async () => {
+    await signup();
+    expect((await login("0000 0000 0000 0000")).status).toBe(401);
+    expect((await login("1234")).status).toBe(400);
+    expect((await login("")).status).toBe(400);
+  });
+
+  it("stores only a hash of the account number", async () => {
+    const number = (await signup()).replace(/ /g, "");
+    const dump = JSON.stringify(store.db.prepare("SELECT * FROM accounts").all());
+    expect(dump).not.toContain(number);
+  });
+
+  it("swaps the number for a new one, and the old one stops working", async () => {
+    const number = await signup();
+    const { json } = await login(number);
+    const r = await call("POST", "/v1/account/number", { token: json.device_token });
+    expect(r.status).toBe(200);
+    expect(r.json.account_number).not.toBe(number);
+    expect((await login(number)).status).toBe(401);
+    expect((await login(r.json.account_number)).status).toBe(201);
+  });
+});
+
+describe("devices", () => {
+  it("stops at the device limit and lets you replace one", async () => {
+    const number = await signup();
+    await login(number);
+    await login(number);
+    const full = await login(number);
+    expect(full.status).toBe(409);
+    expect(full.json).toMatchObject({ error: "device_limit", limit: 2 });
+    expect(full.json.devices).toHaveLength(2);
+    const r = await login(number, { replace_device_id: full.json.devices[0].id });
+    expect(r.status).toBe(201);
+    expect(r.json.account.devices).toHaveLength(2);
+  });
+
+  it("allows more devices on a paid plan", async () => {
+    const { number } = await paidAccount("pri_umbra_m");
+    for (let i = 0; i < 4; i++) expect((await login(number)).status).toBe(201);
+    expect((await login(number)).status).toBe(409); // 5 devices on Umbra
+  });
+
+  it("signs a device out, after which its token is useless", async () => {
+    const number = await signup();
+    const { json } = await login(number);
+    expect((await call("GET", "/v1/account", { token: json.device_token })).status).toBe(200);
+    expect((await call("DELETE", `/v1/devices/${json.device.id}`, { token: json.device_token })).status).toBe(204);
+    expect((await call("GET", "/v1/account", { token: json.device_token })).status).toBe(401);
+  });
+
+  it("can't touch another account's devices", async () => {
+    const a = await login(await signup());
+    const b = await login(await signup());
+    const r = await call("DELETE", `/v1/devices/${b.json.device.id}`, { token: a.json.device_token });
+    expect(r.status).toBe(404);
+  });
+});
+
+describe("servers", () => {
+  it("asks for payment first", async () => {
+    const { json } = await login(await signup());
+    expect((await call("GET", "/v1/servers", { token: json.device_token })).status).toBe(402);
+  });
+
+  it("gives a paying device links the app can import, with its own credentials", async () => {
+    await server("s1", { hop_ports: "20000-20255" });
+    const { token } = await paidAccount();
+    const r = await call("GET", "/v1/servers", { token });
+    expect(r.status).toBe(200);
+    expect(r.json.servers).toHaveLength(1);
+    const links: string[] = r.json.servers[0].links;
+    expect(links).toHaveLength(4);
+    const [stealth, stealthPlus, turbo, hop] = links.map(parseShareLink);
+    expect(stealth).toMatchObject({ protocol: "vless", address: "198.51.100.7", port: 443, flow: "xtls-rprx-vision", name: "Tokyo s1 · Stealth" });
+    expect(stealth!.security).toMatchObject({ type: "reality", sni: "www.microsoft.com", publicKey: "pubKeyAbc123", shortId: "a1b2c3d4" });
+    expect(stealthPlus).toMatchObject({ protocol: "vless", name: "Tokyo s1 · Stealth+" });
+    expect(stealthPlus!.transport).toMatchObject({ network: "xhttp", path: "/x9y8" });
+    expect(turbo).toMatchObject({ protocol: "hysteria2", name: "Tokyo s1 · Turbo" });
+    expect(hop!.name).toBe("Tokyo s1 · Turbo Hop");
+
+    // The credentials are this device's, as the fleet hands them to the servers
+    const users = await call("GET", "/internal/groups/g1/users", { token: FLEET });
+    expect(users.json.users).toEqual([{ email: expect.stringMatching(/^dev_/), uuid: stealth!.uuid, hy2_password: turbo!.password }]);
+  });
+
+  it("only shows premium servers to Totality", async () => {
+    await server("s1");
+    await server("p1", { premium: true });
+    const umbra = await paidAccount("pri_umbra_m", "sub_1");
+    const totality = await paidAccount("pri_totality_y", "sub_2");
+    const names = async (token: string) => (await call("GET", "/v1/servers", { token })).json.servers.map((s: { id: string }) => s.id);
+    expect(await names(umbra.token)).toEqual(["s1"]);
+    expect(await names(totality.token)).toEqual(["p1", "s1"]);
+  });
+
+  it("keeps each account in one group, so it never sees the rest of the fleet", async () => {
+    await server("a1", { group_id: "ga" });
+    await server("b1", { group_id: "gb" });
+    const first = await paidAccount("pri_umbra_m", "sub_1");
+    const second = await paidAccount("pri_umbra_m", "sub_2");
+    const ids = async (token: string) => (await call("GET", "/v1/servers", { token })).json.servers.map((s: { id: string }) => s.id);
+    const a = await ids(first.token);
+    const b = await ids(second.token);
+    expect(a).toHaveLength(1);
+    expect(b).toHaveLength(1);
+    expect(a).not.toEqual(b); // spread over the two groups
+    expect(await ids(first.token)).toEqual(a); // and refreshing shows nothing new
+    const seen = store.db.prepare("SELECT account_id, server_id FROM exposures").all();
+    expect(seen).toHaveLength(2);
+  });
+
+  it("drops retired servers from the list", async () => {
+    await server("s1");
+    await server("s2");
+    const { token } = await paidAccount();
+    expect((await call("DELETE", "/internal/servers/s1", { token: FLEET })).status).toBe(204);
+    const r = await call("GET", "/v1/servers", { token });
+    expect(r.json.servers.map((s: { id: string }) => s.id)).toEqual(["s2"]);
+  });
+});
+
+describe("paddle", () => {
+  it("refuses unsigned, wrongly signed and old notifications", async () => {
+    const number = await signup();
+    const accountId = (await login(number)).json.account.account_id;
+    const e = subscriptionEvent({ accountId });
+    expect((await call("POST", "/webhooks/paddle", { body: e })).status).toBe(401);
+    expect((await paddle(e, { secret: "someone-elses-secret" })).status).toBe(401);
+    expect((await paddle(e, { ts: nowSec() - 3600 })).status).toBe(401);
+  });
+
+  it("gives access until the period ends, plus grace for a late renewal", async () => {
+    const { token } = await paidAccount();
+    const acct = (await call("GET", "/v1/account", { token })).json;
+    expect(acct).toMatchObject({ active: true, plan: { id: "umbra" }, device_limit: 5 });
+    expect(Date.parse(acct.access_until) / 1000).toBe(nowSec() + 30 * DAY + GRACE_SECONDS);
+    clock += (30 * DAY + GRACE_SECONDS + 60) * 1000;
+    expect((await call("GET", "/v1/account", { token })).json.active).toBe(false);
+  });
+
+  it("ends access when the subscription is canceled", async () => {
+    await server("s1");
+    const { token } = await paidAccount();
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(200);
+    clock += 1000;
+    await paddle(subscriptionEvent({ type: "subscription.canceled", status: "canceled" }));
+    clock += 1000;
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(402);
+    expect((await call("GET", "/internal/groups/g1/users", { token: FLEET })).json.users).toEqual([]);
+  });
+
+  it("ignores retries and events older than what it already applied", async () => {
+    const { token, accountId } = await paidAccount();
+    // A retry of an event already handled changes nothing
+    const upgrade = subscriptionEvent({ type: "subscription.updated", price: "pri_totality_y", occurredAt: nowSec() + 10, eventId: "evt_up" });
+    clock += 20_000;
+    await paddle(upgrade);
+    expect((await call("GET", "/v1/account", { token })).json.plan.id).toBe("totality");
+    // An older "canceled" arriving late doesn't undo the newer upgrade
+    await paddle(subscriptionEvent({ type: "subscription.canceled", status: "canceled", occurredAt: nowSec() - 15, accountId }));
+    expect((await call("GET", "/v1/account", { token })).json.active).toBe(true);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM paddle_events").get()).toEqual({ n: 3 });
+    expect((await paddle(upgrade)).status).toBe(200);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM paddle_events").get()).toEqual({ n: 3 });
+  });
+
+  it("gives the app what it needs to open the checkout", async () => {
+    const { json } = await login(await signup());
+    const r = await call("GET", "/v1/checkout?plan=umbra&billing=year", { token: json.device_token });
+    expect(r.json).toEqual({ price_id: "pri_umbra_y", custom_data: { account_id: json.account.account_id } });
+    expect((await call("GET", "/v1/checkout?plan=gold", { token: json.device_token })).status).toBe(404);
+  });
+});
+
+describe("data limits", () => {
+  it("cuts off at the plan's monthly data and comes back next month", async () => {
+    await server("s1");
+    const { token } = await paidAccount("pri_penumbra_m");
+    const deviceId = (await call("GET", "/v1/account", { token })).json.devices[0].id;
+    const report = (bytes: number) => call("POST", "/internal/usage", { token: FLEET, body: { devices: { [deviceId]: bytes } } });
+
+    expect((await report(20 * GB)).json).toEqual({ applied: 1 });
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(200);
+    await report(11 * GB); // 31 GB of 30
+    const acct = (await call("GET", "/v1/account", { token })).json;
+    expect(acct.data).toMatchObject({ used_bytes: 31 * GB, limit_bytes: 30 * GB, limit_reached: true, resets_on: "2026-12-01" });
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(403);
+    expect((await call("GET", "/internal/groups/g1/users", { token: FLEET })).json.users).toEqual([]);
+
+    clock = Date.parse("2026-12-01T00:00:01Z");
+    expect((await call("GET", "/v1/servers", { token })).status).toBe(200);
+  });
+
+  it("rejects bad usage reports", async () => {
+    expect((await call("POST", "/internal/usage", { token: FLEET, body: { devices: { dev_x: -5 } } })).status).toBe(400);
+    expect((await call("POST", "/internal/usage", { token: FLEET, body: { devices: [] } })).status).toBe(400);
+  });
+});
+
+describe("protection", () => {
+  it("keeps the fleet endpoints for the fleet", async () => {
+    expect((await call("GET", "/internal/groups/g1/users")).status).toBe(403);
+    expect((await call("GET", "/internal/groups/g1/users", { token: "umb_nope" })).status).toBe(403);
+    const device = await login(await signup());
+    expect((await call("GET", "/internal/groups/g1/users", { token: device.json.device_token })).status).toBe(403);
+  });
+
+  it("limits sign-ups per address", async () => {
+    for (let i = 0; i < 5; i++) expect((await call("POST", "/v1/accounts")).status).toBe(201);
+    expect((await call("POST", "/v1/accounts")).status).toBe(429);
+    ip = "203.0.113.2";
+    expect((await call("POST", "/v1/accounts")).status).toBe(201);
+    ip = "203.0.113.1";
+    clock += 3600_000;
+    expect((await call("POST", "/v1/accounts")).status).toBe(201);
+  });
+
+  it("slows down guessing, without punishing the right number", async () => {
+    const number = await signup();
+    for (let i = 0; i < 20; i++) expect((await login("1111 2222 3333 4444")).status).toBe(401);
+    expect((await login("1111 2222 3333 4444")).status).toBe(429);
+    expect((await login(number)).status).toBe(429); // the address is cooling down
+    ip = "203.0.113.9";
+    expect((await login(number)).status).toBe(201);
+  });
+
+  it("answers unknown paths and oversized bodies plainly", async () => {
+    expect((await call("GET", "/nope")).status).toBe(404);
+    const big = "x".repeat(70 * 1024);
+    expect((await call("POST", "/v1/login", { body: { account_number: big } })).status).toBe(413);
+  });
+});

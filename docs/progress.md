@@ -1,0 +1,97 @@
+# Umbra: progress and plan
+
+Working notes for turning Umbra into a paid service. Read this first when picking the work back
+up; update it whenever something is done or decided. Newest status at the top of each list.
+
+Last updated: 2026-11-13
+
+## The goal
+
+Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
+
+- **Main priority:** once installed, Umbra must start and recover **from inside China** (and
+  other countries that block VPNs), including signing up, paying and getting fresh servers when
+  all of yours are blocked.
+- **Out of scope for now:** downloading the app inside China. Customers install it abroad,
+  before they travel.
+- **Bootstrap:** start with a few hundred euros, sell by hand to the first 50–100 customers,
+  automate when manual work gets too much. Two people run it up to ~20,000 users.
+
+## Decisions
+
+| Topic | Decision | Why |
+| --- | --- | --- |
+| Products | **Umbra Cloud** (our servers, subscription) and **Umbra Home** (a Raspberry Pi with everything installed, €149 incl. the first year, then €29.99/yr). Self-hosting stays free. | Home keeps the home-IP advantage and costs almost nothing to run |
+| Plans (Cloud) | **Penumbra** €4.99/mo or €39.99/yr: 30 GB, shared servers, 2 devices. **Umbra** €9.99/mo or €69.99/yr: 200 GB, full-speed servers, 5 devices. **Totality** €19.99/mo or €149.99/yr: unlimited (fair use), premium routes into China, 10 devices. | Data limits via Xray's per-user counters; speed via separate server pools, not throttling |
+| Accounts | **Mullvad-style 16-digit account numbers**: no email, no password. Stored as HMAC with a pepper outside the DB. | Privacy; nothing to leak; no email confirmation that fails from China |
+| Login providers | Not Firebase/Auth0/Clerk/Supabase Auth | Google blocked in China; Auth0 CDN blocks reported; Supabase blocked in India (Feb 2026) and UAE (2025); we need to control the domains |
+| Logs | No activity logs. The server installer already sets Xray's access log to `none`. Only monthly data totals per account. | Selling point; NL has no data-retention duty since 2015 |
+| Payments | Paddle (merchant of record, handles VAT). Mollie for the boxes (Paddle is digital only). Later: Apple in-app purchase, and a processor with UnionPay/Alipay (e.g. FastSpring) for people renewing from China. | Paddle lacks Alipay/PayPal China |
+| Free trial | **No free trial**; money-back guarantee instead | Free trials let censors harvest server addresses for free |
+| Support | Discord server with a ticket bot, announcements channel as the status page, plus an in-app help page and a support email on a provider that works in China (not Gmail) | Discord is blocked in China |
+| Test builds | `dev` branch → rolling `dev-build` pre-release, versions like `0.1.6-52`, own update feed | Test before the public gets it (docs/updates.md) |
+
+## Done
+
+- **Account API, first version** (`apps/api`, on `dev`): Hono + Node's built-in SQLite, runs
+  the TypeScript directly (`node src/main.ts`). Account numbers (HMAC + pepper), devices with
+  their own token and Xray credentials (VLESS uuid + Hysteria2 password), device limits per plan,
+  server list per account group (share links in the installer's format, verified with the app's
+  parser), exposures, Paddle webhooks (signature + timestamp, retries, out-of-order events,
+  3-day grace), data limits from fleet usage reports, fleet endpoints, rate limits in memory,
+  no request logs. 25 tests in apps/api/test. See apps/api/README.md.
+- **Test builds from `dev`** (commits 2c07519, 52236e4): first run failed only on Linux (RPM
+  refuses `-` in versions); fixed by building just .deb + AppImage for test builds.
+- **Research** (summarised below).
+- **Business case** with costs and revenue for 1k–1M users, as a shared page (outside the repo).
+
+## Next (in order)
+
+1. **Account API, follow-ups:**
+   - Account recovery from the Paddle receipt (check what the receipt actually shows: transaction
+     id? subscription id?)
+   - Paddle checkout page on our own domain (or server-created transactions)
+   - Deployment: small EU server, Caddy in front with no access log, backups of the DB and,
+     separately, the pepper
+   - Pruning: exposures older than ~90 days, paddle_events older than ~30 days
+2. **Onboarding servers** — a few servers built into the app, running the same disguises, that
+   only reach the account API (and the payment page): Xray routing on a separate inbound,
+   everything else blackholed. Used for sign-up, payment and fresh servers from inside China.
+3. **Fleet agent** on each server — pulls its group's users from `/internal/groups/:id/users`
+   and applies the difference live through Xray's API (HandlerService add/remove user); reports
+   per-user traffic (StatsService) to `/internal/usage`. **Verify first:** Hysteria2 user
+   add/remove through the API on Xray 26.10.31 (VLESS is fine; for Hysteria2 only a third-party
+   report says it works on 26.7.11).
+4. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
+   in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
+5. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+6. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+   **"before you travel" check** in the app (sign in, connect once, store everything).
+7. **App integration** — sign-in screen with the account number, fetch the server list
+   through the tunnel every 15–30 min, show plan/data used, device list.
+8. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+   get moved to a quarantine group (uses the `exposures` table).
+9. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+   UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
+   use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
+
+## Research notes (November 2026)
+
+- **Censors harvest server lists from VPN apps.** Geedge leak analyses: ProtonVPN's server-list
+  API found via debug output and queried directly (~5,800 IPs, ~200 more by reconnecting
+  repeatedly); Windscribe's fleet scraped; Psiphon IPs pushed to a blocklist hourly (~70k);
+  Lantern blocked by domain plus IPs clustered in 38 /16s on one cloud; a program extracts
+  signatures from VPN apps. → API returns only the account's own group, needs a paid account,
+  rate-limited, no debug output, refreshes reveal nothing new, spread IP ranges, assume the
+  app's contents are known. Source: geedge.lantern.io findings.
+- **Chinese "airports" since the April 2026 crackdown:** closed shareable subscription links,
+  moved to their own app + login code, one-time subscription links that expire in ~5 min, some
+  only serve the list to allow-listed IPs, update subscriptions through a working node.
+- **Late-October 2026 wave:** mostly by port; VLESS and Hysteria2 hit hardest (most used); IPs
+  blocked after repeated port changes; some carriers throttle UDP. Advice: three methods side
+  by side plus a CDN node.
+- **Most common failure of commercial VPNs in China:** the app can't reach its own website to
+  sign in or fetch servers. Public DoH resolvers (1.1.1.1, 8.8.8.8, …) are blocked in China
+  since 2023; Umbra already sends DoH through the tunnel (packages/xray-config/src/build.ts).
+- **Reddit can't be read** by the research tools (requests refused); findings come from X
+  posts, Chinese community blogs, guides and the Geedge leak analyses.

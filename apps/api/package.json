@@ -1,0 +1,27 @@
+{
+  "name": "@umbra/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Umbra's account API: account numbers, devices, server lists and Paddle billing.",
+  "license": "SEE LICENSE IN ../../LICENSE.md",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@umbra/xray-config": "workspace:*",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.8",
+    "hono": "^4.13.18"
+  }
+}
