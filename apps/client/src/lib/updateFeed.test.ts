@@ -41,4 +41,12 @@ describe("isNewerVersion", () => {
     expect(isNewerVersion("0.1.4", "0.1.5")).toBe(false);
     expect(isNewerVersion("v1.0", "0.9.9")).toBe(true);
   });
+
+  it("orders test builds from the dev branch", () => {
+    // The app knows itself as 0.1.6-42; the dev-build feed says 0.1.6.43
+    expect(parseAndroidFeed(feed({ version: "0.1.6.43" }))).toMatchObject({ version: "0.1.6.43" });
+    expect(isNewerVersion("0.1.6.43", "0.1.6-42")).toBe(true);
+    expect(isNewerVersion("0.1.6.42", "0.1.6-42")).toBe(false);
+    expect(isNewerVersion("0.1.6.42", "0.1.5")).toBe(true);
+  });
 });
