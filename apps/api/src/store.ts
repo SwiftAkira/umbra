@@ -318,6 +318,11 @@ export class Store {
     this.run("UPDATE servers SET agent_token_hash = ? WHERE id = ?", hash, serverId);
   }
 
+  /** True if a request comes from one of our own servers (many customers share its address) */
+  isFleetAddress(ip: string): boolean {
+    return !!this.get("SELECT 1 FROM servers WHERE host = ? AND active = 1", ip);
+  }
+
   retireServer(id: string): boolean {
     return this.run("UPDATE servers SET active = 0 WHERE id = ?", id) > 0;
   }

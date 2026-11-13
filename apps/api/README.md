@@ -42,6 +42,46 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 In production put a TLS reverse proxy in front with its access log switched off (with Caddy:
 no `log` directive), and back up the database and the pepper separately.
 
+## Deploy
+
+A small server in the EU is plenty (1 vCPU, 1 GB). Debian 12 or Ubuntu 24.04, with a domain
+pointing at it. The files are in [deploy/](deploy).
+
+```bash
+# Node 22 (NodeSource), Caddy, git
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
+sudo apt-get install -y nodejs caddy git
+
+# The code, and only the API's own dependencies
+sudo git clone https://github.com/SwiftAkira/umbra /opt/umbra
+cd /opt/umbra && sudo corepack enable && sudo pnpm install --frozen-lockfile --prod --filter @umbra/api
+
+# Its own system user, and its settings (fill in the secrets: openssl rand -hex 32)
+sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin umbra-api
+sudo install -d -m 700 /etc/umbra-api
+sudo install -m 600 apps/api/deploy/env.example /etc/umbra-api/env
+sudo nano /etc/umbra-api/env
+
+# The service, its daily backup, and Caddy in front (edit the domain first)
+sudo cp apps/api/deploy/umbra-api.service apps/api/deploy/umbra-api-backup.* /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now umbra-api umbra-api-backup.timer
+sudo cp apps/api/deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+curl https://api.example.com/health   # {"ok":true}
+```
+
+- **Update:** `cd /opt/umbra && sudo git pull && sudo pnpm install --frozen-lockfile --prod --filter @umbra/api && sudo systemctl restart umbra-api`
+- **Backups** land in `/var/lib/umbra-api-backups` every night (14 kept). Copy them off the server
+  encrypted (for example with [age](https://age-encryption.org)), and keep `UMBRA_PEPPER` in a
+  password manager: never in the same place as the copies.
+- **The service is locked down:** its own user, read-only system, no new privileges, only network
+  sockets; the backup job has no network at all. Caddy writes no access log.
+- **Paddle:** create the six prices (three plans × month/year) and put their ids in
+  `UMBRA_PADDLE_PRICES`. Add a notification destination `https://api.example.com/webhooks/paddle`
+  for the `subscription.*` events and put its secret key in `PADDLE_WEBHOOK_SECRET`. For recovery,
+  an API key with read access to transactions and customers in `PADDLE_API_KEY`. The website's
+  checkout page needs the client-side token (repository variable `PADDLE_CLIENT_TOKEN`), and Paddle
+  has to approve the website's domain.
+
 ## Endpoints
 
 | | | |

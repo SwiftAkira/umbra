@@ -4,7 +4,7 @@
  */
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { createApp } from "./app.ts";
+import { createApp, forwardedFor } from "./app.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { startHousekeeping } from "./housekeeping.ts";
 import { Store } from "./store.ts";
@@ -26,7 +26,7 @@ const app = createApp({
   store,
   config,
   clientIp: (c) => {
-    if (config.trustProxy) return (c.req.header("x-forwarded-for") ?? "").split(",")[0]!.trim() || "unknown";
+    if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
     try {
       return getConnInfo(c).remote.address ?? "unknown";
     } catch {

@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { parseShareLink } from "@umbra/xray-config";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createApp } from "../src/app.ts";
+import { createApp, forwardedFor } from "../src/app.ts";
 import { parsePrices, type Config } from "../src/config.ts";
 import { GRACE_SECONDS } from "../src/paddle.ts";
 import { paddleApi, type PaddleApi } from "../src/paddle-api.ts";
@@ -527,6 +527,21 @@ describe("protection", () => {
     expect((await login(number)).status).toBe(429); // the address is cooling down
     ip = "203.0.113.9";
     expect((await login(number)).status).toBe(201);
+  });
+
+  it("trusts only the address our own proxy added", () => {
+    expect(forwardedFor("198.51.100.9")).toBe("198.51.100.9");
+    expect(forwardedFor("6.6.6.6, 198.51.100.9")).toBe("198.51.100.9"); // the client made up the first one
+    expect(forwardedFor(undefined)).toBe("unknown");
+    expect(forwardedFor(" , ")).toBe("unknown");
+  });
+
+  it("doesn't let one customer lock out everyone behind an Umbra server", async () => {
+    await server("s1"); // host 198.51.100.7
+    ip = "198.51.100.7";
+    for (let i = 0; i < 8; i++) expect((await call("POST", "/v1/accounts")).status).toBe(201);
+    for (let i = 0; i < 25; i++) expect((await login("1111 2222 3333 4444")).status).toBe(401);
+    expect((await login(await signup())).status).toBe(201); // still let in: only the overall limits apply here
   });
 
   it("answers unknown paths and oversized bodies plainly", async () => {

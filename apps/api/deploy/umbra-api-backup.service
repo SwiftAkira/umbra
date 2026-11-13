@@ -1,0 +1,24 @@
+# Daily database backup into /var/lib/umbra-api-backups (14 days kept). Copy them off the server
+# encrypted (e.g. with age), and keep UMBRA_PEPPER backed up separately: without it the copies
+# can't be used to sign in, and with it they must never sit side by side.
+[Unit]
+Description=Back up the Umbra account API database
+
+[Service]
+Type=oneshot
+User=umbra-api
+Group=umbra-api
+StateDirectory=umbra-api umbra-api-backups
+Environment=UMBRA_DB=/var/lib/umbra-api/umbra.db
+WorkingDirectory=/opt/umbra/apps/api
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/backup-cli.ts /var/lib/umbra-api-backups 14
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

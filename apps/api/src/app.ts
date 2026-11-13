@@ -55,6 +55,15 @@ export interface AppDeps {
   paddle?: PaddleApi | null;
 }
 
+/**
+ * The client's address from X-Forwarded-For, behind a reverse proxy we run. The last entry is
+ * the one our proxy added; anything before it came from the client and could be made up.
+ */
+export function forwardedFor(header: string | undefined): string {
+  const parts = (header ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+  return parts[parts.length - 1] ?? "unknown";
+}
+
 /** How often the app should fetch its server list again */
 export const REFRESH_SECONDS = 30 * 60;
 
@@ -74,9 +83,10 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
   };
 
-  const ipOf =
-    clientIp ??
-    ((c: Context) => (config.trustProxy ? (c.req.header("x-forwarded-for") ?? "").split(",")[0]!.trim() || "unknown" : "unknown"));
+  const ipOf = clientIp ?? ((c: Context) => (config.trustProxy ? forwardedFor(c.req.header("x-forwarded-for")) : "unknown"));
+  // Customers reach the API through Umbra's own servers too, many behind one address: per-address
+  // limits would let one person lock out everyone there, so those addresses only get the overall ones
+  const shared = (ip: string) => ip !== "unknown" && store.isFleetAddress(ip);
 
   // Signing up: a few per address per hour, and a ceiling for everyone together
   const signupPerIp = new RateLimiter(5, 3600_000, now);
@@ -172,7 +182,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
 
   app.post("/v1/accounts", (c) => {
     const ip = ipOf(c);
-    if (!signupAll.available("all") || !signupPerIp.take(ip) || !signupAll.take("all")) {
+    if (!signupAll.available("all") || (!shared(ip) && !signupPerIp.take(ip)) || !signupAll.take("all")) {
       return c.json({ error: "slow_down" }, 429);
     }
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -190,11 +200,12 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     const number = normalizeAccountNumber(body?.account_number);
     if (!number) return c.json({ error: "invalid_account_number" }, 400);
     const ip = ipOf(c);
-    if (!failPerIp.available(ip) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
+    const viaFleet = shared(ip);
+    if ((!viaFleet && !failPerIp.available(ip)) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
 
     const account = store.accountByNumberHash(hashAccountNumber(config.pepper, number));
     if (!account) {
-      failPerIp.take(ip);
+      if (!viaFleet) failPerIp.take(ip);
       failAll.take("all");
       return c.json({ error: "wrong_account_number" }, 401);
     }
@@ -265,7 +276,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
       return c.json({ error: "bad_request" }, 400);
     }
     const ip = ipOf(c);
-    if (!recoverAll.available("all") || !recoverPerIp.take(ip) || !recoverAll.take("all")) {
+    if (!recoverAll.available("all") || (!shared(ip) && !recoverPerIp.take(ip)) || !recoverAll.take("all")) {
       return c.json({ error: "slow_down" }, 429);
     }
     const receipt = await paddleClient.transactionByInvoice(invoice);
