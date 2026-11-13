@@ -21,6 +21,20 @@ yourself, see [the server guide](server-setup.md) instead; nothing here applies 
 
 ## Adding a server
 
+The quick way: an enrollment token. From your own computer (where the admin token lives):
+
+```bash
+curl -X POST -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"server_id": "tokyo-3", "group_id": "tokyo-a"}' https://api.example.com/internal/enrollments
+# → {"enroll_token": "umbe_…", "command": "sudo umbra fleet enroll https://api.example.com umbe_…"}
+```
+
+Then install Umbra on the server and run that command there within 2 hours. The server sends
+its settings, gets its agent token and joins, all in one go; the token works once. Add
+`"premium": true` for a server on premium routes (Totality only).
+
+The long way, step by step:
+
 1. Install Umbra on it as usual (pick a provider and region that isn't on the same IP ranges as
    your other servers):
 
@@ -63,10 +77,64 @@ yourself, see [the server guide](server-setup.md) instead; nothing here applies 
   `DISCORD_WEBHOOK_URL` on the API to get one message in a Discord channel when a server goes
   quiet and one when it's back.
 
+## Rotation (fresh addresses)
+
+A censor that learns a server's address blocks it. The fix is a fresh address, and the account
+API can arrange that by itself on cloud providers that bill by the hour and have an API:
+Hetzner, Vultr, DigitalOcean and Akamai (Linode). It replaces **the whole server**: a new one at
+the same provider, region and size, installed by a cloud-init script (installer plus
+`umbra fleet enroll`), then the old one is deleted. Make-before-break:
+
+1. The new server is ordered and enrolls itself (a few minutes). From then on it's in its
+   group's lists. If its address is in a /24 where one of ours was blocked in the last 30 days,
+   the API refuses it and another server is ordered.
+2. The old server leaves the lists. Apps fetch their list every 30 minutes, so the old one keeps
+   its customers for `UMBRA_DRAIN_MINUTES` (45; 10 when it was blocked anyway).
+3. The old server is retired and deleted at the provider.
+
+When it happens:
+
+- **Blocked:** apps report servers they can't reach while another one works
+  (`POST /v1/servers/:id/unreachable`); two accounts within an hour (one, in a group with a single
+  paying account) mark it blocked. A Discord alert, then rotation. At most 4 a day per group: more
+  than that points at a censor's account in the group, and you get an alert instead.
+- **On a schedule:** `UMBRA_ROTATE_HOURS=24` replaces every server daily, so a harvested
+  address is worth little. Off by default: try it once you see how often servers get blocked
+  (it costs about an extra hour of server time per rotation).
+- **By hand:** `POST /internal/servers/<id>/rotate`. `GET /internal/rotations` shows progress.
+
+Setting it up:
+
+1. On the API server, set the provider tokens you use (`HCLOUD_TOKEN`, `VULTR_API_KEY`,
+   `DIGITALOCEAN_TOKEN`, `LINODE_TOKEN`) and `UMBRA_PUBLIC_URL`. Optionally
+   `UMBRA_SSH_PUBLIC_KEY`, so you can log in to the servers it creates. These tokens can create
+   and delete servers: give them only the access they need where the provider allows (Hetzner
+   tokens are per project; Vultr keys can be limited to the API server's IP).
+2. Tell the API where each existing server runs (its id at the provider, region and size).
+   Servers that rotation created already have this:
+
+   ```bash
+   curl -X PATCH -H "Authorization: Bearer $UMBRA_ADMIN_TOKEN" -H 'content-type: application/json' \
+     -d '{"placement": {"provider": "vultr", "provider_id": "cb676a46-…", "region": "nrt", "size": "vc2-1c-1gb"}}' \
+     https://api.example.com/internal/servers/tokyo-3
+   ```
+
+   **Rotation deletes the old server at the provider** once its replacement is live: only set a
+   placement for servers that are Umbra fleet servers and nothing else.
+3. Keep a few servers per group at different providers or regions, so a group never depends on one.
+
+**Providers without an API** (premium-route hosts such as those with CN2 GIA/CMI lines, whose
+panels offer an "IP change"): when one is blocked, change its IP in the panel, then run
+`sudo umbra address auto` on the server. That tells the API the new address (and clears the
+blocked mark); apps pick it up at their next refresh.
+
 ## Retiring or replacing a server
 
 - **Blocked or retired:** `DELETE /internal/servers/<id>` with the admin token. Customers stop
   seeing it in their lists right away, and its agent removes everyone on the next sync.
+- **Gently:** `POST /internal/servers/<id>/drain` with `{"minutes": 45}`: out of the lists now,
+  its customers stay connected until then (moving over to the group's other servers at their
+  next refresh).
 - **New agent token** (if a server might be compromised): `PUT` it again with
   `"new_agent_token": true`; the old token stops working at once. Then `umbra fleet join` again.
 - **Leave the fleet:** `sudo umbra fleet leave` on the server.
@@ -103,6 +171,11 @@ sudo umbra onboarding info | curl -X PUT -H "Authorization: Bearer $UMBRA_ADMIN_
 the checkout host are reachable (and signing up works), while other names on the same machine,
 bare IPs, other ports and domain fronting (with an attacker's client that doesn't rewrite
 connections the way the app does) are not.
+
+`apps/server/test/rotation.sh` runs the API's own rotation engine with a stand-in provider that
+boots the "new server" on the same machine from the exact cloud-init script the API generates:
+it installs, enrolls and takes the customer over while the old server drains, then the old one is
+retired and deleted and the customer carries on through the new one.
 
 `apps/server/test/fleet.sh` runs the whole thing on one machine: the account API, a server in
 fleet mode, a customer who pays (a signed Paddle webhook), downloads through every protocol, data

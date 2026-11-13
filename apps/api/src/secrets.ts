@@ -36,6 +36,9 @@ export const hashToken = (token: string): string => createHash("sha256").update(
 /** A server's own token for /agent: it only ever sees and reports for that server's group */
 export const newAgentToken = (): string => `umbs_${randomBytes(32).toString("base64url")}`;
 
+/** Single-use, short-lived: a new server trades it for its agent token (`umbra fleet enroll`) */
+export const newEnrollToken = (): string => `umbe_${randomBytes(32).toString("base64url")}`;
+
 /** Opaque ids: "acc_…", "dev_…" */
 export const newId = (prefix: string): string => `${prefix}_${randomBytes(12).toString("hex")}`;
 

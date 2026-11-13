@@ -31,6 +31,12 @@ const config: Config = {
   paddleSandbox: false,
   checkoutUrl: "https://umbra.example/checkout/",
   discordWebhookUrl: null,
+  publicUrl: "https://api.umbra.example",
+  installerUrl: "https://umbra.example/install.sh",
+  sshPublicKey: null,
+  rotateHours: 0,
+  rotateOnBlock: true,
+  drainMinutes: 45,
 };
 
 const DAY = 24 * 3600;
@@ -466,7 +472,7 @@ describe("housekeeping", () => {
     store.db.prepare("INSERT INTO usage (account_id, month, bytes) VALUES (?, '2026-06', 5)").run(accountId);
     store.db.prepare("INSERT INTO usage (account_id, month, bytes) VALUES (?, '2026-11', 7)").run(accountId);
     store.db.prepare("UPDATE exposures SET first_month = '2026-07'").run();
-    expect(pruneOld(store, clock)).toEqual({ events: 1, exposures: 1, usage: 1 });
+    expect(pruneOld(store, clock)).toEqual({ events: 1, exposures: 1, usage: 1, fleet: 0 });
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM paddle_events").get()).toEqual({ n: 1 });
     expect(store.usage(accountId, "2026-11")).toBe(7);
   });

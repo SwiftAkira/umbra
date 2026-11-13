@@ -35,6 +35,18 @@ export interface Config {
   checkoutUrl: string;
   /** Optional Discord incoming webhook for fleet alerts (a server that stopped checking in) */
   discordWebhookUrl: string | null;
+  /** This API's public https address; new servers enroll with it (needed for rotation) */
+  publicUrl: string | null;
+  /** Where new servers download the server installer from */
+  installerUrl: string;
+  /** Optional SSH public key put on servers that rotation creates */
+  sshPublicKey: string | null;
+  /** Replace each server with a fresh one after this many hours; 0 = only when blocked or asked */
+  rotateHours: number;
+  /** Replace servers that apps report as blocked (when their provider has a token set) */
+  rotateOnBlock: boolean;
+  /** How long a replaced server keeps its customers after it leaves the lists */
+  drainMinutes: number;
 }
 
 export class ConfigError extends Error {}
@@ -76,6 +88,36 @@ function discordWebhook(url: string | undefined): string | null {
   return url;
 }
 
+const PROVIDER_TOKENS = ["HCLOUD_TOKEN", "VULTR_API_KEY", "DIGITALOCEAN_TOKEN", "LINODE_TOKEN"];
+
+function wholeNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) throw new ConfigError(`${name} must be a whole number from ${min} to ${max}`);
+  return n;
+}
+
+function publicUrl(env: NodeJS.ProcessEnv): string | null {
+  const url = env.UMBRA_PUBLIC_URL?.replace(/\/+$/, "");
+  if (!url) {
+    if (PROVIDER_TOKENS.some((k) => env[k])) {
+      throw new ConfigError("UMBRA_PUBLIC_URL (this API's https address) is needed when a provider token is set: new servers enroll with it");
+    }
+    return null;
+  }
+  if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/.test(url)) throw new ConfigError("UMBRA_PUBLIC_URL should look like https://api.example.com");
+  return url;
+}
+
+function sshKey(key: string | undefined): string | null {
+  if (!key) return null;
+  if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+={0,2}( [^\n\r]{0,100})?$/.test(key.trim())) {
+    throw new ConfigError("UMBRA_SSH_PUBLIC_KEY should be one OpenSSH public key line (ssh-ed25519 AAAA… comment)");
+  }
+  return key.trim();
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a port number");
@@ -92,5 +134,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     paddleSandbox: env.PADDLE_SANDBOX === "1",
     checkoutUrl: env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/",
     discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
+    publicUrl: publicUrl(env),
+    installerUrl: env.UMBRA_INSTALLER_URL || "https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh",
+    sshPublicKey: sshKey(env.UMBRA_SSH_PUBLIC_KEY),
+    rotateHours: wholeNumber(env, "UMBRA_ROTATE_HOURS", 0, 0, 24 * 30),
+    rotateOnBlock: env.UMBRA_ROTATE_ON_BLOCK !== "0",
+    drainMinutes: wholeNumber(env, "UMBRA_DRAIN_MINUTES", 45, 0, 24 * 60),
   };
 }

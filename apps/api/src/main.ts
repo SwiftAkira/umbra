@@ -8,6 +8,8 @@ import { createApp, forwardedFor } from "./app.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { startHousekeeping } from "./housekeeping.ts";
 import { discordNotifier, logNotifier, startMonitor } from "./monitor.ts";
+import { providersFromEnv } from "./providers.ts";
+import { Rotator } from "./rotation.ts";
 import { Store } from "./store.ts";
 
 let config: Config;
@@ -23,10 +25,26 @@ try {
 
 const store = new Store(config.dbPath);
 startHousekeeping(store);
-startMonitor(store, config.discordWebhookUrl ? discordNotifier(config.discordWebhookUrl) : logNotifier);
+const notify = config.discordWebhookUrl ? discordNotifier(config.discordWebhookUrl) : logNotifier;
+const providers = providersFromEnv(process.env);
+const rotator =
+  providers.size && config.publicUrl
+    ? new Rotator(store, providers, {
+        publicUrl: config.publicUrl,
+        installerUrl: config.installerUrl,
+        sshPublicKey: config.sshPublicKey,
+        rotateHours: config.rotateHours,
+        onBlock: config.rotateOnBlock,
+        drainMinutes: config.drainMinutes,
+      }, notify)
+    : null;
+if (rotator) console.log(`Rotation on: ${[...providers.keys()].join(", ")}`);
+startMonitor(store, notify, rotator);
 const app = createApp({
   store,
   config,
+  notify,
+  rotator,
   clientIp: (c) => {
     if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
     try {

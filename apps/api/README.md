@@ -36,6 +36,13 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
 | `UMBRA_CHECKOUT_URL` | The website's checkout page (default `https://swiftakira.github.io/umbra/checkout/`); `/v1/checkout` returns a link to it |
 | `DISCORD_WEBHOOK_URL` | Optional. A Discord channel's webhook for fleet alerts: a server whose agent hasn't checked in for 10 minutes, and when it's back. Without it, alerts only go to the log. |
+| `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, `LINODE_TOKEN` | Optional. API tokens of the cloud providers whose servers [rotation](../../docs/fleet.md#rotation-fresh-addresses) may replace (it creates and deletes servers there) |
+| `UMBRA_PUBLIC_URL` | This API's public `https://` address; required with a provider token (new servers enroll with it) |
+| `UMBRA_ROTATE_HOURS` | Replace every rotatable server after this many hours (default `0`: only when blocked, or by hand) |
+| `UMBRA_ROTATE_ON_BLOCK` | `0` to stop replacing servers that apps report as blocked (default on) |
+| `UMBRA_DRAIN_MINUTES` | How long a replaced server keeps its customers after leaving the lists (default `45`) |
+| `UMBRA_SSH_PUBLIC_KEY` | Optional. An SSH key put on servers that rotation creates, to log in to them |
+| `UMBRA_INSTALLER_URL` | Where new servers get the installer (default: `apps/server/install.sh` on `main`). It needs `umbra fleet enroll`: until that reaches `main` in a release, use the `dev` branch's copy. |
 | `UMBRA_DB` | SQLite file (default `umbra.db`) |
 | `HOST`, `PORT` | Where to listen (default `127.0.0.1:8080`) |
 | `TRUST_PROXY` | `1` behind a reverse proxy that sets `X-Forwarded-For` (used for rate limits only) |
@@ -91,6 +98,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `POST /v1/login` | `{account_number, device_name, platform, replace_device_id?}` | → `{device_token, device, account}`. At the device limit: `409 device_limit` with the devices, so one can be replaced. |
 | `GET /v1/account` | Bearer device token | Plan, access, devices, data used this month |
 | `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}]}`: share links with this device's credentials, in the installer's format. `402` unpaid, `403` data limit reached. |
+| `POST /v1/servers/:id/unreachable` | Bearer device token | The app couldn't connect to this server but got through another one. Two accounts (one in a group with a single paying account) within an hour mark it blocked: an alert, and rotation if set up. Kept in memory only; 10 per account per hour. → `202` |
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
 | `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data, url}`: the app opens `url`, the website's checkout page, which opens Paddle's checkout for this account |
@@ -98,12 +106,19 @@ curl https://api.example.com/health   # {"ok":true}
 | `POST /webhooks/paddle` | Paddle-Signature | Subscription changes |
 | `GET /agent/users` | Bearer agent token | `{users: [{email, uuid, hy2_password}]}`: who may connect to this server right now (its own group only; premium servers only Totality; a retired server gets nobody) |
 | `POST /agent/usage` | Bearer agent token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report; only devices in this server's group count |
+| `POST /agent/address` | Bearer agent token | `{host}`: the server's address changed in place (`umbra address` sends it); clears a blocked mark. → `{blocked_range}`: whether one of ours was blocked in that /24 lately |
+| `POST /agent/enroll` | Bearer enrollment token | A new server registers itself (`umbra fleet enroll`): its `umbra fleet info` settings → `{server_id, agent_token}`. Single use; `409 blocked_range` for an address in a /24 where one of ours was blocked in the last 30 days. |
 | `PUT /internal/servers/:id` | Bearer admin token | Add or change a server (group, address, REALITY and Hysteria2 settings, `umbra fleet info` prints them). The first time, or with `new_agent_token: true`, the answer includes the server's `agent_token`, shown once. |
 | `DELETE /internal/servers/:id` | Bearer admin token | Take a server out of the lists; its agent then removes everyone |
+| `PATCH /internal/servers/:id` | Bearer admin token | `{placement: {provider, provider_id, region, size}}` (or `null`): where it runs, so rotation can replace it; `{blocked: false}` clears a blocked mark |
+| `POST /internal/servers/:id/drain` | Bearer admin token | `{minutes}` (default 45, 0 = now): out of the lists now; connected apps keep working until then |
+| `POST /internal/servers/:id/rotate` | Bearer admin token | Replace it with a fresh server at the same provider, region and size (new address), make-before-break. `409` with the reason when it can't. |
+| `GET /internal/rotations` | Bearer admin token | The last 50 rotations, their state and notes |
+| `POST /internal/enrollments` | Bearer admin token | `{server_id, group_id, group_label?, premium?}` → `{enroll_token, expires_at, command}`: run `command` on the new server within 2 hours |
 | `PUT /internal/onboarding/:id` | Bearer admin token | Add or change an onboarding server: `{name, host, links}` from `umbra onboarding info`. Never handed to accounts; its address counts as shared for rate limits. |
 | `DELETE /internal/onboarding/:id` | Bearer admin token | Retire an onboarding server |
 | `GET /internal/onboarding` | Bearer admin token | The active onboarding servers and their links, for app builds and the signed backup lists |
-| `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, and `quiet` (an active, joined server silent for over 10 minutes) |
+| `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, `quiet` (an active, joined server silent for over 10 minutes), `retire_at` while draining, `blocked_since`, `placement`, `rotatable` |
 
 ## Built against censors
 
@@ -115,6 +130,11 @@ curl https://api.example.com/health   # {"ok":true}
   and can't report usage for anyone else or touch the server list; replacing it is one call.
 - **Exposures** (which account was shown which server) are kept for spotting accounts whose
   servers keep getting blocked soon after.
+- **Fresh addresses.** Apps report servers they can't reach; a server reported by two accounts
+  is marked blocked and (if its provider is set up) replaced by a new server with a new address,
+  make-before-break. New addresses in a /24 where one of ours was blocked lately are refused.
+  At most 4 such replacements per group per day: a group that keeps getting blocked likely has
+  a censor's account in it, and new addresses would only feed it.
 
 ## Watching the fleet
 

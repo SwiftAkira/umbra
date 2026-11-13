@@ -15,7 +15,7 @@ export type Notify = (message: string) => Promise<void>;
 
 export async function checkFleet(store: Store, nowSec: number, notify: Notify): Promise<number> {
   let sent = 0;
-  for (const s of store.serverStatus()) {
+  for (const s of store.allServers()) {
     if (!s.active || !s.joined || s.lastSeen === null) continue;
     const quietFor = nowSec - s.lastSeen;
     if (quietFor > QUIET_SECONDS && !s.alerted) {
@@ -51,12 +51,22 @@ export function discordNotifier(webhookUrl: string, fetchImpl: typeof fetch = fe
 
 export const logNotifier: Notify = async (message) => console.log(message);
 
-/** Checks every minute; returns a function that stops it */
-export function startMonitor(store: Store, notify: Notify, now: () => number = Date.now): () => void {
+/**
+ * Every minute: retire drained servers whose time is up, alert about quiet ones, and move
+ * rotations along (if any provider is set up). Returns a function that stops it.
+ */
+export function startMonitor(
+  store: Store,
+  notify: Notify,
+  rotator: { tick(): Promise<void> } | null = null,
+  now: () => number = Date.now,
+): () => void {
   const timer = setInterval(() => {
-    checkFleet(store, Math.floor(now() / 1000), notify).catch((e) =>
-      console.error("monitor failed:", e instanceof Error ? e.message : e),
-    );
+    (async () => {
+      store.retireDrained(Math.floor(now() / 1000));
+      await checkFleet(store, Math.floor(now() / 1000), notify);
+      await rotator?.tick();
+    })().catch((e) => console.error("monitor failed:", e instanceof Error ? e.message : e));
   }, 60_000);
   timer.unref();
   return () => clearInterval(timer);

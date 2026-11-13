@@ -30,9 +30,31 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Free trial | **No free trial**; money-back guarantee instead | Free trials let censors harvest server addresses for free |
 | Support | Discord server with a ticket bot, announcements channel as the status page, plus an in-app help page and a support email on a provider that works in China (not Gmail) | Discord is blocked in China |
 | Test builds | `dev` branch → rolling `dev-build` pre-release, versions like `0.1.6-52`, own update feed | Test before the public gets it (docs/updates.md) |
+| Fresh addresses | **Replace whole servers**, not IPs: a new server at the same provider/region/size (cloud-init installs and enrolls it), make-before-break, then delete the old one. Hourly-billed clouds with an API (Hetzner, Vultr, DigitalOcean, Akamai/Linode) are automatic; premium-route hosts without an API change IP in their panel + `umbra address auto`. | Works the same on every provider; reserved/floating IPs differ per provider and some need a restart. Cost: about an hour of extra server time per rotation |
+| When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
 
+- **IP rotation** (docs/fleet.md "Rotation"): the API replaces servers with fresh ones on its own,
+  make-before-break. New pieces: enrollment tokens (`POST /internal/enrollments`, single use,
+  2 h; `sudo umbra fleet enroll <api> <token>` registers and joins in one go); draining
+  (`POST /internal/servers/:id/drain`: out of the lists now, customers kept until `retire_at`);
+  placements (`PATCH /internal/servers/:id`: provider, id, region, size); provider adapters for
+  Hetzner, Vultr, DigitalOcean and Akamai/Linode (create + delete only, Debian 12, request
+  shapes checked against Hetzner's OpenAPI spec, Vultr's Terraform provider and OS list, Linode's
+  public image/region lists and DigitalOcean's reference); the rotation engine (ordering,
+  waiting for enrollment, draining, deleting; retries, 20-min join timeout, refusing addresses in
+  a /24 blocked in the last 30 days, at most 3 at once, one scheduled per group, 4 blocked per
+  group per day, alerts); "can't reach this server" reports from apps
+  (`POST /v1/servers/:id/unreachable`, memory only) that mark a server blocked; `umbra address` on
+  a fleet server tells the API (`POST /agent/address`) for hosts that change IP in their panel.
+  `apps/server/test/rotation.sh` (in CI) runs the real engine with a stand-in provider that boots
+  the new server on the same machine from the API's own cloud-init script: A enrolls, carries a
+  customer; B boots, enrolls, takes over; A drains (still working), retires, gets deleted; the
+  customer carries on through B. 88 API tests.
+  **Needs from the owners:** accounts and API tokens at 2–4 of these providers, then
+  placements for the servers (or let rotation create them). Until a release brings
+  `umbra fleet enroll` to `main`, set `UMBRA_INSTALLER_URL` to the `dev` branch's installer.
 - **Fleet follow-ups:** `sudo umbra doctor` on a fleet server now checks the sync timer, the age
   of the last successful sync (warns after 5 min), that the account API accepts the server's
   token, that Xray's API answers, and data use waiting to be reported; on an onboarding server it
@@ -88,13 +110,13 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
-   in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
-2. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-3. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+1. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+2. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
    **"before you travel" check** in the app (sign in, connect once, store everything).
-4. **App integration** — sign-in screen with the account number, fetch the server list
-   through the tunnel every 15–30 min, show plan/data used, device list.
+3. **App integration** — sign-in screen with the account number, fetch the server list
+   through the tunnel every 15–30 min (drop servers that left the list), show plan/data used,
+   device list; report a server it couldn't reach once another one works
+   (`POST /v1/servers/:id/unreachable`), which drives rotation.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
      fingerprint (like Signal/WhatsApp linking); works everywhere incl. Linux and from China.
@@ -105,9 +127,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-5. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+4. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-6. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+5. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 
@@ -140,3 +162,12 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
   since 2023; Umbra already sends DoH through the tunnel (packages/xray-config/src/build.ts).
 - **Reddit can't be read** by the research tools (requests refused); findings come from X
   posts, Chinese community blogs, guides and the Geedge leak analyses.
+- **IP changes at providers (November 2026):** hourly-billed clouds give a new address by
+  deleting and recreating a server (free apart from the overlap). Premium China-route hosts
+  (CN2 GIA / CMI lines) change IPs only in their panels, e.g. one host allows a free change every
+  15 days, others charge $5–8 per change. A whole range can be blocked at once, and if the
+  traffic itself is detected a new IP gets blocked again, so rotation complements, not replaces,
+  the protocols. Telling a block from an outage needs a test from inside China (multi-province
+  ping/TCP sites); Umbra uses its own apps' reports instead (they connect from inside, and only
+  report when another server works). Hetzner's API even marks IPs it blocks itself
+  (`public_net.ipv4.blocked`), unrelated to the GFW.
