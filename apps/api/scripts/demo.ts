@@ -203,7 +203,7 @@ const checkout = createServer(async (req, res) => {
         200,
         page(
           "Test checkout",
-          `<span class="tag">Test checkout · no money moves</span><h1>Umbra ${esc(plan[0]!.toUpperCase() + plan.slice(1))}</h1>
+          `<span class="tag">Test checkout · no money moves</span><h1>Umbra Cloud · ${esc(plan[0]!.toUpperCase() + plan.slice(1))}</h1>
 <p>Billed ${billing === "year" ? "yearly" : "monthly"}. In the real app this is Paddle's checkout (card, PayPal, Apple Pay).</p>
 <form method="post" action="pay"><input type="hidden" name="price" value="${esc(price)}"><input type="hidden" name="account" value="${esc(account)}">
 <button>Pay (test)</button></form><small>The demo sends the same signed notification Paddle would.</small>`,
