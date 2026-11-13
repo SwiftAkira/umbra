@@ -33,6 +33,8 @@ export interface Config {
   paddleSandbox: boolean;
   /** The website's checkout page (apps/web/checkout), which opens Paddle's checkout */
   checkoutUrl: string;
+  /** Optional Discord incoming webhook for fleet alerts (a server that stopped checking in) */
+  discordWebhookUrl: string | null;
 }
 
 export class ConfigError extends Error {}
@@ -66,6 +68,14 @@ function secret(env: NodeJS.ProcessEnv, name: string, min = 32): string {
   return v;
 }
 
+function discordWebhook(url: string | undefined): string | null {
+  if (!url) return null;
+  if (!/^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/.test(url)) {
+    throw new ConfigError("DISCORD_WEBHOOK_URL should be a Discord webhook URL (https://discord.com/api/webhooks/…)");
+  }
+  return url;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a port number");
@@ -81,5 +91,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     paddleApiKey: env.PADDLE_API_KEY || null,
     paddleSandbox: env.PADDLE_SANDBOX === "1",
     checkoutUrl: env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/",
+    discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
   };
 }

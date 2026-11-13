@@ -6,6 +6,7 @@ import { parsePrices, type Config } from "../src/config.ts";
 import { GRACE_SECONDS } from "../src/paddle.ts";
 import { paddleApi, type PaddleApi } from "../src/paddle-api.ts";
 import { pruneOld } from "../src/housekeeping.ts";
+import { checkFleet, discordNotifier } from "../src/monitor.ts";
 import { Store } from "../src/store.ts";
 
 const ADMIN = "admin-token-".padEnd(40, "x");
@@ -29,6 +30,7 @@ const config: Config = {
   paddleApiKey: null,
   paddleSandbox: false,
   checkoutUrl: "https://umbra.example/checkout/",
+  discordWebhookUrl: null,
 };
 
 const DAY = 24 * 3600;
@@ -502,6 +504,49 @@ describe("onboarding servers", () => {
     await call("PUT", "/internal/onboarding/ob1", { token: ADMIN, body: { name: "Onboarding 1", host: "203.0.113.50", links } });
     ip = "203.0.113.50";
     for (let i = 0; i < 8; i++) expect((await call("POST", "/v1/accounts")).status).toBe(201);
+  });
+});
+
+describe("fleet monitoring", () => {
+  it("shows when each server's agent last checked in", async () => {
+    await server("s1");
+    await server("s2");
+    await call("GET", "/agent/users", { token: agents.s1 });
+    clock += 30_000;
+    const list = (await call("GET", "/internal/servers", { token: ADMIN })).json.servers;
+    expect(list).toEqual([
+      expect.objectContaining({ id: "s1", joined: true, last_seen_seconds_ago: 30, quiet: false }),
+      expect.objectContaining({ id: "s2", joined: true, last_seen_seconds_ago: null, quiet: true }),
+    ]);
+    expect((await call("GET", "/internal/servers", { token: agents.s1 })).status).toBe(403);
+  });
+
+  it("alerts once when a server goes quiet, and once when it's back", async () => {
+    await server("s1");
+    await server("s2"); // registered, never checked in: no alarm
+    await call("GET", "/agent/users", { token: agents.s1 });
+    const sent: string[] = [];
+    const notify = async (m: string) => void sent.push(m);
+    const check = () => checkFleet(store, Math.floor(clock / 1000), notify);
+    clock += 9 * 60_000;
+    expect(await check()).toBe(0);
+    clock += 2 * 60_000; // 11 minutes quiet
+    expect(await check()).toBe(1);
+    expect(await check()).toBe(0); // not again
+    expect(sent[0]).toContain("Tokyo s1");
+    await call("GET", "/agent/users", { token: agents.s1 }); // back
+    expect(await check()).toBe(1);
+    expect(sent[1]).toContain("checking in again");
+  });
+
+  it("posts alerts to Discord without letting anyone be pinged", async () => {
+    let body: unknown;
+    const fakeFetch = (async (_u: string | URL | Request, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    await discordNotifier("https://discord.com/api/webhooks/1/abc", fakeFetch)("hello @everyone");
+    expect(body).toEqual({ content: "hello @everyone", allowed_mentions: { parse: [] } });
   });
 });
 

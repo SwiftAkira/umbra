@@ -851,6 +851,47 @@ cmd_doctor() {
     if hop_rules_present; then ok "Port hopping: UDP $HOP_PORTS goes to $PORT"; else warn "Port hopping is on, but its firewall rule is missing → sudo umbra repair"; problems=1; fi
   fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  if [[ -n "$FLEET_API" ]]; then
+    local last="" age token=""
+    if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra-fleet.timer; then
+      ok "Fleet: the sync timer is running"
+    else
+      warn "Fleet: the sync timer isn't running → sudo umbra fleet join … again"
+      problems=1
+    fi
+    last="$(cat "$ETC/fleet-last-sync" 2>/dev/null || true)"
+    if [[ -n "$last" ]]; then
+      age=$(($(date -u +%s) - $(date -u -d "$last" +%s 2>/dev/null || printf 0)))
+      if ((age < 300)); then
+        ok "Fleet: last sync ${age}s ago"
+      else
+        warn "Fleet: the last successful sync was $((age / 60)) min ago → sudo umbra fleet sync"
+        problems=1
+      fi
+    else
+      warn "Fleet: never synced → sudo umbra fleet sync"
+      problems=1
+    fi
+    token="$(cat "$FLEET_TOKEN" 2>/dev/null || true)"
+    if [[ -n "$token" ]] && curl -fsS -m 15 -o /dev/null -H "Authorization: Bearer $token" "$FLEET_API/agent/users"; then
+      ok "Fleet: the account API accepts this server ($FLEET_API)"
+    else
+      warn "Fleet: the account API didn't accept this server's token, or can't be reached"
+      problems=1
+    fi
+    if "$XRAY" api inbounduser --server="$XRAY_API" -tag=stealth >/dev/null 2>&1; then
+      ok "Fleet: Xray's API answers on $XRAY_API"
+    else
+      warn "Fleet: Xray's API doesn't answer on $XRAY_API → sudo umbra restart"
+      problems=1
+    fi
+    if [[ -s "$FLEET_USAGE" ]]; then
+      warn "Fleet: data use for $(jq length "$FLEET_USAGE" 2>/dev/null || printf some) devices is waiting to be reported"
+    fi
+  fi
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    info "Onboarding mode: only $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS) can be reached through this server"
+  fi
   pub="$(public_ip || true)"
   if [[ -z "$pub" ]]; then
     warn "Couldn't reach the internet to check your public IP"

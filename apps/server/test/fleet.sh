@@ -120,6 +120,16 @@ used="$(curl -fsS -H "Authorization: Bearer $token" "$API/v1/account" | jq '.dat
 (( used >= 5 * 3000000 )) || fail "the account shows $used bytes used, expected at least 15 MB"
 echo "✓ the account shows $((used / 1000000)) MB used"
 
+echo "▸ umbra doctor and the API's view of the fleet"
+doctor="$(umbra doctor 2>&1 || true)"
+for want in "Fleet: last sync" "the account API accepts this server" "Xray's API answers"; do
+  [[ "$doctor" == *"$want"* ]] || { echo "$doctor"; fail "umbra doctor didn't report: $want"; }
+done
+curl -fsS -H "Authorization: Bearer $ADMIN" "$API/internal/servers" |
+  jq -e '.servers[] | select(.id == "s1") | .quiet == false and .last_seen_seconds_ago < 60' >/dev/null ||
+  fail "the API doesn't show s1 checking in"
+echo "✓ umbra doctor sees the fleet working, and the API shows s1 checking in"
+
 echo "▸ the subscription is canceled"
 paddle evt_2 subscription.canceled canceled "$((paid_at + 1))" || fail "the cancel webhook was refused"
 sync_out="$(umbra fleet sync)"

@@ -35,6 +35,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `PADDLE_API_KEY` | Optional. Paddle API key with read access to transactions and customers, for account recovery. Without it `/v1/recover` answers 503. |
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
 | `UMBRA_CHECKOUT_URL` | The website's checkout page (default `https://swiftakira.github.io/umbra/checkout/`); `/v1/checkout` returns a link to it |
+| `DISCORD_WEBHOOK_URL` | Optional. A Discord channel's webhook for fleet alerts: a server whose agent hasn't checked in for 10 minutes, and when it's back. Without it, alerts only go to the log. |
 | `UMBRA_DB` | SQLite file (default `umbra.db`) |
 | `HOST`, `PORT` | Where to listen (default `127.0.0.1:8080`) |
 | `TRUST_PROXY` | `1` behind a reverse proxy that sets `X-Forwarded-For` (used for rate limits only) |
@@ -102,6 +103,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `PUT /internal/onboarding/:id` | Bearer admin token | Add or change an onboarding server: `{name, host, links}` from `umbra onboarding info`. Never handed to accounts; its address counts as shared for rate limits. |
 | `DELETE /internal/onboarding/:id` | Bearer admin token | Retire an onboarding server |
 | `GET /internal/onboarding` | Bearer admin token | The active onboarding servers and their links, for app builds and the signed backup lists |
+| `GET /internal/servers` | Bearer admin token | Every server: group, active, joined, seconds since its agent last checked in, and `quiet` (an active, joined server silent for over 10 minutes) |
 
 ## Built against censors
 
@@ -114,6 +116,14 @@ curl https://api.example.com/health   # {"ok":true}
 - **Exposures** (which account was shown which server) are kept for spotting accounts whose
   servers keep getting blocked soon after.
 
+## Watching the fleet
+
+Each server's agent checks in every 30 seconds. The API keeps only the time of a server's last
+check-in (never anything about customers' connections), and once a minute looks for servers that
+have gone quiet: one alert after 10 minutes of silence, one when the server is back. A server that
+was registered but never joined doesn't alert. `GET /internal/servers` shows the same at any time,
+and `sudo umbra doctor` on a server checks its side (timer, last sync, token, Xray's API).
+
 ## Billing
 
 Paddle is the merchant of record. Checkout passes `custom_data: {account_id}`; webhooks then set
@@ -125,5 +135,5 @@ newer one.
 ## Not done yet
 
 Servers run the fleet agent from the server tool (`umbra fleet …`, see
-[docs/fleet.md](../../docs/fleet.md)). Still to do, in [docs/progress.md](../../docs/progress.md):
-onboarding servers, account recovery from the Paddle receipt, and the app's sign-in.
+[docs/fleet.md](../../docs/fleet.md)). What's still to do (the app's sign-in, signed backup server
+lists, IP rotation and more) is tracked in [docs/progress.md](../../docs/progress.md).

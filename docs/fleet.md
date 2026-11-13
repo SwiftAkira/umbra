@@ -54,6 +54,15 @@ yourself, see [the server guide](server-setup.md) instead; nothing here applies 
    This turns on Xray's API (localhost only) and per-customer counters, starts the timer and
    syncs once. `sudo umbra fleet status` shows the last sync and how many customers are on it.
 
+## Watching the fleet
+
+- `sudo umbra doctor` on a server checks its fleet side too: the sync timer, when it last synced,
+  whether the account API accepts its token, and whether Xray's API answers.
+- The account API notes when each server last checked in. `GET /internal/servers` (admin token)
+  lists them; `quiet: true` means an active server that hasn't checked in for 10 minutes. Set
+  `DISCORD_WEBHOOK_URL` on the API to get one message in a Discord channel when a server goes
+  quiet and one when it's back.
+
 ## Retiring or replacing a server
 
 - **Blocked or retired:** `DELETE /internal/servers/<id>` with the admin token. Customers stop
