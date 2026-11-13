@@ -251,6 +251,8 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
+0. **Expert review and hardening** ([review-handoff.md](review-handoff.md)): the handoff lists what
+   to look at first, starting with a cap on the promise (self-reported outages can be gamed).
 1. **Never goes dark** (owners' first choice: "it never dies mid-trip"):
    a. ~~Signed backup server lists~~ (done, see above). Still to do: a "before you travel" check
       that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.
