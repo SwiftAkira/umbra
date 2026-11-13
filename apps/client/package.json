@@ -12,7 +12,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "fetch-core": "node scripts/fetch-core.mjs",
-    "e2e": "node e2e/cloud.mjs"
+    "e2e": "node e2e/cloud.mjs",
+    "ads": "node marketing/render.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",

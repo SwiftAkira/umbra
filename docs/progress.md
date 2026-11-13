@@ -38,6 +38,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Ads** (apps/client/marketing): eight concepts, each its own idea in Umbra's eclipse style,
+  with real screenshots of the app: the phone inside a giant eclipse ("The VPN that doesn't quit
+  mid-trip"), a 3:12 a.m. log of a blocked server being swapped while you sleep, a calendar with
+  June 4 circled (crackdown mode), two phones and a QR code (family), a boarding pass (trip
+  passes), a receipt where you pay €0.00 (the promise), one giant "Tap" button (Simple mode) and
+  an account-number card (no email, no password). Each as square (feed), story and landscape,
+  rendered at twice the platforms' sizes. `node marketing/shoot.mjs` retakes the screenshots
+  against `pnpm demo`; `pnpm --filter @umbra/client ads` renders them (to marketing/out, not in
+  git).
 - **Trip passes**: a separate one-off purchase, no subscription: 1 week €7.99, 2 weeks €11.99,
   1 month €19.99 (€0.67–1.14 a day, against €0.33 for Umbra monthly; owners to confirm), with
   5 devices, 200 GB a month and the premium routes into China. Paddle one-off prices
