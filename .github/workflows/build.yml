@@ -121,6 +121,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --target ${{ matrix.target }}
       - name: Test build version (dev branch)
+        id: devbuild
         if: env.DEV_BUILD == 'true'
         shell: bash
         working-directory: apps/client
@@ -130,6 +131,8 @@ jobs:
             jq --arg v "$DEV_VERSION" '.version = $v' "$f" > "$RUNNER_TEMP/version.json"
             mv "$RUNNER_TEMP/version.json" "$f"
           done
+          # RPM refuses a "-" in the version, and releases don't ship the .rpm anyway
+          if [ "$RUNNER_OS" = Linux ]; then echo "args=--bundles deb,appimage" >> "$GITHUB_OUTPUT"; fi
           echo "::notice::Test build $DEV_VERSION"
       - name: In-app updates
         id: updater
@@ -159,7 +162,7 @@ jobs:
       - name: Build
         if: runner.os != 'macOS'
         working-directory: apps/client
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.updater.outputs.config }}
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.updater.outputs.config }} ${{ steps.devbuild.outputs.args }}
 
       # macOS 26 icon: Xcode 26's actool compiles the Icon Composer file into a
       # Liquid Glass icon (dark, clear and tinted looks). Older macOS uses icon.icns.
@@ -410,7 +413,7 @@ jobs:
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
-    name: ${{ needs.version.outputs.dev == 'true' && 'Publish test build' || 'Publish release' }}
+    name: Publish
     if: needs.version.outputs.release == 'true' || needs.version.outputs.dev == 'true'
     needs: [version, desktop, android, ios]
     runs-on: ubuntu-24.04
