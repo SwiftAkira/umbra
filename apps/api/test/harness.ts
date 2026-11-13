@@ -2,7 +2,7 @@
 import { createHmac } from "node:crypto";
 import { expect } from "vitest";
 import { createApp } from "../src/app.ts";
-import { parsePrices, type Config } from "../src/config.ts";
+import { parsePasses, parsePrices, type Config } from "../src/config.ts";
 import type { PaddleApi } from "../src/paddle-api.ts";
 import type { NewServer, Provider } from "../src/providers.ts";
 import { Rotator, type RotationSettings } from "../src/rotation.ts";
@@ -22,6 +22,7 @@ export const testConfig: Config = {
   prices: parsePrices(
     JSON.stringify({ pri_umbra_m: "umbra:month", pri_umbra_y: "umbra:year", pri_penumbra_m: "penumbra:month", pri_totality_y: "totality:year" }),
   ),
+  passes: parsePasses(JSON.stringify({ pri_pass_7: "pass:7", pri_pass_14: "pass:14", pri_pass_30: "pass:30" })),
   trustProxy: false,
   paddleApiKey: null,
   paddleSandbox: false,
@@ -160,6 +161,27 @@ export function harness(o: { config?: Partial<Config>; providers?: Provider[]; s
     expect(r.status).toBe(200);
   }
 
+  /** A trip pass bought: Paddle's transaction.completed for a one-off price */
+  async function buyPass(accountId: string, price = "pri_pass_7", transactionId = `txn_${++eventN}`) {
+    const raw = JSON.stringify({
+      event_id: `evt_${++eventN}`,
+      event_type: "transaction.completed",
+      occurred_at: iso(nowSec()),
+      data: {
+        id: transactionId,
+        status: "completed",
+        customer_id: "ctm_1",
+        subscription_id: null,
+        custom_data: { account_id: accountId },
+        items: [{ price: { id: price }, quantity: 1 }],
+      },
+    });
+    const ts = nowSec();
+    const h1 = createHmac("sha256", PADDLE_SECRET).update(`${ts}:${raw}`).digest("hex");
+    const r = await call("POST", "/webhooks/paddle", { body: raw, headers: { "paddle-signature": `ts=${ts};h1=${h1}` } });
+    expect(r.status).toBe(200);
+  }
+
   let subN = 0;
   /** Signs up, signs in and pays; returns the device token and account id */
   async function customer(price = "pri_umbra_m") {
@@ -192,5 +214,5 @@ export function harness(o: { config?: Partial<Config>; providers?: Provider[]; s
     return r.json.users.map((u: { email: string }) => u.email);
   }
 
-  return Object.assign(h, { app, rotator, config, nowSec, call, pay, customer, server, listed, users });
+  return Object.assign(h, { app, rotator, config, nowSec, call, pay, buyPass, customer, server, listed, users });
 }

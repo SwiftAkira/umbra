@@ -39,6 +39,7 @@ Things to try:
 | Crackdown mode | `curl -X PUT -H "Authorization: Bearer <admin token>" -H 'content-type: application/json' http://127.0.0.1:8787/internal/crackdown -d '{"on": true, "hours": 6}'`, then Settings → Umbra Cloud → Refresh: Home says censors are stricter than usual, and connecting leaves Turbo out |
 | The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month |
 | Family | Settings → Umbra Cloud → Devices → **Manage** → **Add a phone or computer** → in a private window: Get Umbra Cloud → **I have a code from another device** → type the code: that window is in, with its own servers; the first window notices, and can rename or sign it out |
+| Trip pass | An account without a plan (e.g. after canceling) → Choose a plan → **Just one trip?** → 1 week → pay: Settings says "Trip pass · until …", with **Add days** (a second pass adds its days at the end) and no subscription to manage |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
 
 Adding a server to the demo (as a rotation would), with the admin token the demo prints:
@@ -90,8 +91,9 @@ server for the API and at least one fleet server (see [progress.md](progress.md)
 the owners").
 
 1. **Paddle sandbox** (free, separate from the live account): a product with the 6 prices
-   (3 plans × monthly/yearly), a notification destination at
-   `https://<api>/webhooks/paddle` for the `subscription.*` events, a client-side token, and an
+   (3 plans × monthly/yearly) and 3 one-off prices for the trip passes, a notification
+   destination at `https://<api>/webhooks/paddle` for the `subscription.*` events and
+   `transaction.completed`, a client-side token, and an
    API key with `transaction.read`, `customer.read`, `customer_portal_session.write` and
    `subscription.write`.
 2. **Account API:** deploy as in [apps/api/README.md](../apps/api/README.md) with

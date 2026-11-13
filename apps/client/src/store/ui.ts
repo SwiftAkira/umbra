@@ -4,7 +4,7 @@ import { haptic } from "../lib/haptics";
 export type Screen = "home" | "servers" | "usage" | "settings";
 
 /** Where the Umbra Cloud sheet opens: choosing, signing in, or picking a plan */
-export type CloudStep = "welcome" | "signin" | "plans" | "code" | "family";
+export type CloudStep = "welcome" | "signin" | "plans" | "code" | "family" | "passes";
 
 interface UiState {
   screen: Screen;

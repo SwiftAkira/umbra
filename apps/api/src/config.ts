@@ -2,7 +2,7 @@
  * Settings, all from the environment. Secrets never have defaults: the API refuses
  * to start without them rather than run with a guessable one.
  */
-import type { PlanId } from "./plans.ts";
+import { PASS_DAYS, type PlanId } from "./plans.ts";
 import type { ListTarget } from "./publish.ts";
 
 export type Billing = "month" | "year";
@@ -22,6 +22,8 @@ export interface Config {
   paddleWebhookSecret: string;
   /** Paddle price id for each plan and billing period, and the reverse */
   prices: Map<string, { plan: PlanId; billing: Billing }>;
+  /** Paddle price id → trip pass length in days (one-off prices, "pass:7" in UMBRA_PADDLE_PRICES) */
+  passes: Map<string, number>;
   /**
    * Use X-Forwarded-For for rate limiting. Only with a reverse proxy in front that sets it;
    * otherwise anyone could pick their own "address".
@@ -83,6 +85,7 @@ export function parsePrices(json: string | undefined): Config["prices"] {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError("UMBRA_PADDLE_PRICES must be a JSON object");
   for (const [priceId, value] of Object.entries(raw)) {
+    if (String(value).startsWith("pass:")) continue; // trip passes: parsePasses
     const [plan, billing] = String(value).split(":");
     if (!plan || !PLAN_IDS.has(plan) || (billing !== "month" && billing !== "year")) {
       throw new ConfigError(`UMBRA_PADDLE_PRICES: "${priceId}" should map to "<plan>:month" or "<plan>:year"`);
@@ -90,6 +93,21 @@ export function parsePrices(json: string | undefined): Config["prices"] {
     prices.set(priceId, { plan: plan as PlanId, billing });
   }
   return prices;
+}
+
+/** The trip passes in UMBRA_PADDLE_PRICES: {"pri_01xyz": "pass:7", …} (one-off prices in Paddle) */
+export function parsePasses(json: string | undefined): Config["passes"] {
+  const passes: Config["passes"] = new Map();
+  if (!json) return passes;
+  const raw = JSON.parse(json) as Record<string, unknown>; // parsePrices has checked it
+  for (const [priceId, value] of Object.entries(raw)) {
+    const m = /^pass:(\d+)$/.exec(String(value));
+    if (!m) continue;
+    const days = Number(m[1]);
+    if (!(PASS_DAYS as readonly number[]).includes(days)) throw new ConfigError(`UMBRA_PADDLE_PRICES: "${priceId}": a trip pass is ${PASS_DAYS.map((d) => `"pass:${d}"`).join(", ")}`);
+    passes.set(priceId, days);
+  }
+  return passes;
 }
 
 function secret(env: NodeJS.ProcessEnv, name: string, min = 32): string {
@@ -216,6 +234,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminToken: secret(env, "UMBRA_ADMIN_TOKEN"),
     paddleWebhookSecret: secret(env, "PADDLE_WEBHOOK_SECRET", 16),
     prices: parsePrices(env.UMBRA_PADDLE_PRICES),
+    passes: parsePasses(env.UMBRA_PADDLE_PRICES),
     trustProxy: env.TRUST_PROXY === "1",
     paddleApiKey: env.PADDLE_API_KEY || null,
     paddleSandbox: env.PADDLE_SANDBOX === "1",

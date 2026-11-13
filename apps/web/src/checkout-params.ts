@@ -2,7 +2,8 @@
  * What the checkout page needs, from its link and its build settings. Kept free of the DOM so
  * it can be tested.
  *
- * The app opens /checkout/?price=<Paddle price id>&account=<account id>&plan=<plan>&billing=<period>,
+ * The app opens /checkout/?price=<Paddle price id>&account=<account id>&plan=<plan>&billing=<period>
+ * (a trip pass: plan=trip&billing=pass&days=7),
  * with the price and account it got from the account API (GET /v1/checkout). The account id is
  * not the account number: it only says whose subscription this is, so nothing secret is in the link.
  */
@@ -14,7 +15,11 @@ export interface CheckoutLink {
   accountId: string;
   plan: PlanId | null;
   billing: Billing | null;
+  /** A trip pass instead of a subscription: how many days */
+  passDays: PassDays | null;
 }
+
+export type PassDays = 7 | 14 | 30;
 
 export type CheckoutLinkResult = { ok: true; link: CheckoutLink } | { ok: false; reason: "missing" | "invalid" };
 
@@ -29,6 +34,8 @@ export function readCheckoutLink(search: string): CheckoutLinkResult {
   if (!PRICE.test(priceId) || !ACCOUNT.test(accountId)) return { ok: false, reason: "invalid" };
   const plan = q.get("plan");
   const billing = q.get("billing");
+  const days = Number(q.get("days"));
+  const passDays = plan === "trip" && billing === "pass" && (days === 7 || days === 14 || days === 30) ? days : null;
   return {
     ok: true,
     link: {
@@ -36,6 +43,7 @@ export function readCheckoutLink(search: string): CheckoutLinkResult {
       accountId,
       plan: plan === "penumbra" || plan === "umbra" || plan === "totality" ? plan : null,
       billing: billing === "month" || billing === "year" ? billing : null,
+      passDays,
     },
   };
 }
@@ -80,3 +88,11 @@ export const PLANS: Record<PlanId, PlanInfo> = {
     features: ["Unlimited (fair use)", "Premium routes into China", "10 devices", "Priority support"],
   },
 };
+
+/** Trip passes: one payment, no subscription (prices for display; Paddle charges its own) */
+export const PASSES: Record<PassDays, { name: string; price: string }> = {
+  7: { name: "1 week", price: "€7.99" },
+  14: { name: "2 weeks", price: "€11.99" },
+  30: { name: "1 month", price: "€19.99" },
+};
+export const PASS_FEATURES = ["One payment, no subscription: it simply ends", "Premium routes into China", "5 devices", "200 GB a month"];

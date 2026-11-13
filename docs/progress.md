@@ -37,6 +37,18 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Trip passes**: a separate one-off purchase, no subscription: 1 week €7.99, 2 weeks €11.99,
+  1 month €19.99 (€0.67–1.14 a day, against €0.33 for Umbra monthly; owners to confirm), with
+  5 devices, 200 GB a month and the premium routes into China. Paddle one-off prices
+  (`"pass:7"` etc. in `UMBRA_PADDLE_PRICES`); `transaction.completed` sets the access, a second
+  pass adds its days at the end, no grace when it runs out; not sold over a running subscription
+  (a stray one alerts for a refund). The app: "Just one trip?" under the plans → three passes
+  with the price per day → Paddle → done; the account card says "Trip pass · until …" (and
+  "ends in 2 days" near the end) with **Add days** and **Subscribe instead**. The website's
+  checkout page shows passes; the demo sells them. e2e flow 11 buys one and adds two weeks.
+  142 API tests.
+  **Needs from the owners:** confirm the prices, create the three one-off prices in Paddle and add
+  `transaction.completed` to the notification destination.
 - **Family on one plan**: Settings → Umbra Cloud → Devices → Manage shows everyone on the plan
   (rename, sign out) and **Add a phone or computer**: a one-time code (8 characters without
   look-alikes, 10 minutes, `POST /v1/account/link`) plus a QR code that opens the website's
@@ -233,9 +245,8 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    d. ~~The promise~~ (done, see above). Later: refund automatically through Paddle's API.
 2. ~~Family on one plan~~ (done, see above). Later: scanning the QR code from inside the app
    (needs a camera plugin per platform), and per-device data limits for kids.
-3. **Trip passes:** a separate one-off product (no subscription, no renewal) for 1 week, 2 weeks
-   or a month; priced above the subscription per day (proposal: €7.99 / €11.99 / €19.99, owners
-   to decide), plus pausing a subscription between trips.
+3. ~~Trip passes~~ (done, see above). Still open: pausing a subscription between trips (Paddle
+   can pause subscriptions; needs a button and the `subscription.paused`/`resumed` handling).
 4. **App integration, the rest** (sign-up, billing, recovery and the sign-up servers are done):
    - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
      sandbox: test on real phones, Android and iPhone. The Paddle API key needs

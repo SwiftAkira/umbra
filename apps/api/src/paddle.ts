@@ -73,6 +73,33 @@ export interface SubscriptionChange {
   eventAt: number;
 }
 
+export interface PassPurchase {
+  transactionId: string;
+  customerId: string | null;
+  accountId: string | null;
+  days: number;
+  eventAt: number;
+}
+
+/** A trip pass bought: a completed one-off transaction (no subscription) for a pass price */
+export function passPurchase(e: PaddleEvent, passes: Map<string, number>): PassPurchase | null {
+  if (e.eventType !== "transaction.completed") return null;
+  const d = e.data;
+  if (typeof d.id !== "string" || d.subscription_id) return null;
+  const items = Array.isArray(d.items) ? d.items : [];
+  const priceId = obj(obj(items[0])?.price)?.id ?? obj(items[0])?.price_id;
+  const days = typeof priceId === "string" ? passes.get(priceId) : undefined;
+  if (!days) return null;
+  const accountId = obj(d.custom_data)?.account_id;
+  return {
+    transactionId: d.id,
+    customerId: typeof d.customer_id === "string" ? d.customer_id : null,
+    accountId: typeof accountId === "string" ? accountId : null,
+    days,
+    eventAt: e.occurredAt,
+  };
+}
+
 /** What a subscription.* event means for the account; null for anything else */
 export function subscriptionChange(e: PaddleEvent, prices: Config["prices"]): SubscriptionChange | null {
   if (!e.eventType.startsWith("subscription.")) return null;

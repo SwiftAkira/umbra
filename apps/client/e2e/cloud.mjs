@@ -17,6 +17,7 @@
  *      reports it, and the account card says so; past a day, "this month is on us"
  *  10. family on one plan: a code (and QR code) from a signed-in device adds a phone without the
  *      account number; it gets its own servers; the payer renames it and can sign it out
+ *  11. a trip pass: one payment, no subscription; buying another adds the days on
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -386,6 +387,44 @@ try {
   await payer.ctx.close();
   await mum.ctx.close();
   ok("a code adds a phone without the account number; own servers; renamed and signed out by the payer");
+
+  /* 11 ----------------------------------------------------------------- */
+  step("a trip pass");
+  // Flow 1's account, canceled in flow 4: no plan now
+  await page.goto(APP);
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  await page.locator(".cloudcard").getByText("No active plan").waitFor({ timeout: 15_000 });
+  await page.locator(".cloudcard").getByRole("button", { name: "Choose a plan" }).click();
+  await page.getByRole("button", { name: /Just one trip\?/ }).click();
+  await page.locator(".plan", { hasText: "1 week" }).click();
+  const passCheckout = ctx.waitForEvent("page");
+  await page.getByRole("button", { name: "Continue to payment · €7.99" }).click();
+  const passPay = await passCheckout;
+  await passPay.getByText("Trip pass · 1 week").waitFor();
+  await passPay.getByRole("button", { name: "Pay (test)" }).click();
+  await passPay.getByText("Your trip pass (1 week) is active").waitFor();
+  await passPay.close();
+  await page.locator(".cloud__done").waitFor({ timeout: 20_000 });
+  expect((await cloudServers(page)) > 0, "no servers with a trip pass");
+  await page.keyboard.press("Escape");
+  const card = page.locator(".cloudcard");
+  await card.getByText(/Trip pass · until /).waitFor({ timeout: 15_000 });
+  const until1 = await page.evaluate(() => JSON.parse(localStorage.getItem("umbra.account")).state.summary.access_until);
+  expect((await card.getByRole("button", { name: "Manage subscription" }).count()) === 0, "a pass offers to manage a subscription");
+  // More days: the end moves out by two weeks
+  await card.getByRole("button", { name: "Add days" }).click();
+  await page.locator(".plan", { hasText: "2 weeks" }).click();
+  const moreCheckout = ctx.waitForEvent("page");
+  await page.getByRole("button", { name: "Continue to payment · €11.99" }).click();
+  const morePay = await moreCheckout;
+  await morePay.getByRole("button", { name: "Pay (test)" }).click();
+  await morePay.getByText("Paid ✓").waitFor();
+  await morePay.close();
+  await page.locator(".cloud__done").waitFor({ timeout: 20_000 });
+  const until2 = await page.evaluate(() => JSON.parse(localStorage.getItem("umbra.account")).state.summary.access_until);
+  expect(Date.parse(until2) - Date.parse(until1) === 14 * 86400_000, `the pass didn't grow by 14 days: ${until1} → ${until2}`);
+  noErrors(page, "trip pass");
+  ok("no plan → a 1-week trip pass (no subscription to manage) → 2 more weeks added on");
 
   await ctx.close();
   console.log("✓ Umbra Cloud: every flow works in the browser");

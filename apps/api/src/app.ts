@@ -50,7 +50,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import type { Config } from "./config.ts";
 import { shareLinks } from "./links.ts";
-import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
+import { parsePaddleEvent, passPurchase, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
 import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { backupListSource, signingKeyFromSeed, type SignedList } from "./backuplist.ts";
@@ -272,7 +272,8 @@ export function createApp({
       account_id: a.id,
       plan: plan ? { id: plan.id, name: plan.name } : null,
       billing: plan ? a.billing : null,
-      manage: paddleClient !== null && a.paddleCustomerId !== null,
+      // A subscription can be managed in Paddle's portal (a trip pass has nothing to manage)
+      manage: paddleClient !== null && a.paddleCustomerId !== null && a.billing !== "pass",
       active: isActive(a),
       access_until: a.accessUntil ? new Date(a.accessUntil * 1000).toISOString() : null,
       device_limit: deviceLimit(a),
@@ -669,6 +670,18 @@ export function createApp({
   app.get("/v1/checkout", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    // A trip pass: ?pass=7 (days). Not over a running subscription (that already covers trips).
+    const pass = c.req.query("pass");
+    if (pass !== undefined) {
+      if (isActive(me.account) && me.account.billing !== "pass") return c.json({ error: "subscribed" }, 409);
+      const found = [...config.passes].find(([, days]) => String(days) === pass);
+      if (!found) return c.json({ error: "unknown_pass" }, 404);
+      const url = new URL(config.checkoutUrl);
+      for (const [k, v] of Object.entries({ price: found[0], account: me.account.id, plan: "trip", billing: "pass", days: String(found[1]) })) {
+        url.searchParams.set(k, v);
+      }
+      return c.json({ price_id: found[0], custom_data: { account_id: me.account.id }, url: url.toString() });
+    }
     const plan = c.req.query("plan");
     const billing = c.req.query("billing") ?? "month";
     for (const [priceId, p] of config.prices) {
@@ -692,8 +705,17 @@ export function createApp({
     const event = parsePaddleEvent(raw);
     if (!event) return c.json({ error: "bad_request" }, 400);
 
+    let alert: string | null = null;
     store.tx(() => {
       if (!store.markPaddleEvent(event.eventId, day())) return; // a retry of one we've handled
+      // A trip pass (a one-off transaction)
+      const pass = passPurchase(event, config.passes);
+      if (pass) {
+        const r = pass.accountId ? store.applyPass(pass.accountId, { ...pass, nowSec: nowSec() }) : "no_account";
+        if (r === "subscribed") alert = `💳 Account ${pass.accountId} bought a ${pass.days}-day trip pass while subscribed: refund it in Paddle (${pass.transactionId})`;
+        if (r === "no_account") console.warn(`Paddle ${event.eventType}: a trip pass for no account (${pass.transactionId})`);
+        return;
+      }
       const change = subscriptionChange(event, config.prices);
       if (!change) return;
       const account =
@@ -704,6 +726,7 @@ export function createApp({
       }
       store.applySubscription(account.id, change);
     });
+    if (alert) await notify(alert).catch(() => undefined);
     return c.json({ ok: true });
   });
 

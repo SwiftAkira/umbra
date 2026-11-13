@@ -31,7 +31,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_PEPPER` | Secret mixed into account-number hashes. **Never change or lose it**: every account number would stop working. |
 | `UMBRA_ADMIN_TOKEN` | Bearer token for `/internal/*` (adding and retiring servers). Keep it off the servers: each server gets its own agent token. |
 | `PADDLE_WEBHOOK_SECRET` | Secret key of the Paddle notification destination |
-| `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"` |
+| `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"`, or `"pass:<7\|14\|30>"` for the trip passes (one-off prices) |
 | `PADDLE_API_KEY` | Optional. Paddle API key with the permissions `transaction.read`, `customer.read` (account recovery), `customer_portal_session.write` (Manage subscription) and `subscription.write` (changing plans). Without it those three answer 503. |
 | `PADDLE_API_BASE_URL` | Only for the local demo (`pnpm demo`): another address for Paddle's API, its stand-in. Never set in production. |
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
@@ -84,9 +84,11 @@ curl https://api.example.com/health   # {"ok":true}
   password manager: never in the same place as the copies.
 - **The service is locked down:** its own user, read-only system, no new privileges, only network
   sockets; the backup job has no network at all. Caddy writes no access log.
-- **Paddle:** create the six prices (three plans × month/year) and put their ids in
-  `UMBRA_PADDLE_PRICES`. Add a notification destination `https://api.example.com/webhooks/paddle`
-  for the `subscription.*` events and put its secret key in `PADDLE_WEBHOOK_SECRET`. For recovery,
+- **Paddle:** create the six prices (three plans × month/year) and the three trip passes
+  (one-off prices: 1 week, 2 weeks, 1 month) and put their ids in `UMBRA_PADDLE_PRICES`. Add a
+  notification destination `https://api.example.com/webhooks/paddle` for the `subscription.*`
+  events and `transaction.completed` (trip passes), and put its secret key in
+  `PADDLE_WEBHOOK_SECRET`. For recovery,
   Manage subscription and plan changes, an API key in `PADDLE_API_KEY` with `transaction.read`,
   `customer.read`, `customer_portal_session.write` and `subscription.write`. The website's
   checkout page needs the client-side token (repository variable `PADDLE_CLIENT_TOKEN`), and Paddle
@@ -110,6 +112,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `POST /v1/account/link` | Bearer device token | A code to add another device without the account number (family, a new phone): `{code: "K7PQ-4XMZ", expires_at, url}`. 8 characters without look-alikes, 10 minutes, single use; a new one replaces the last. `url` is the website's page for it (the QR code), next to the checkout unless `UMBRA_LINK_URL` is set. 10 per account per hour. |
 | `POST /v1/link` | `{code, device_name, platform, replace_device_id?}` | Adds this device with such a code: the same answers as `/v1/login` (including `409 device_limit`; the code stays valid for the retry). Wrong codes share the wrong-number limits. |
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
+| `GET /v1/checkout?pass=7` | Bearer device token | A trip pass (7, 14 or 30 days): `{price_id, url}` like a plan's. `409 subscribed` while a subscription is running (it covers trips too). |
 | `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data, url}`: the app opens `url`, the website's checkout page, which opens Paddle's checkout for this account |
 | `POST /v1/recover` | `{email, invoice_number}` | Lost the account number: the invoice number from a Paddle receipt plus the email it was paid with (both checked against Paddle's records) → `{account_number}`, a new one. The old number stops working; devices stay signed in. Every mismatch gets the same `404 no_match`; 5 tries per address per hour. |
 | `POST /webhooks/paddle` | Paddle-Signature | Subscription changes |
@@ -164,6 +167,16 @@ the plan and access: until the end of the paid period plus 3 days of grace for l
 and to "now" when a subscription is paused or canceled. Every notification's signature and
 timestamp are checked, retries are recognised by event id, and an older event never overrides a
 newer one.
+
+## Trip passes
+
+One payment for one trip, no subscription: 1 week, 2 weeks or 1 month, priced above the plans
+per day (€7.99 / €11.99 / €19.99, €0.67–1.14 a day against €0.33 for Umbra monthly). A pass gives
+the `trip` plan: 5 devices, 200 GB a month and the premium routes into China, until it runs out
+(no grace). Paddle's `transaction.completed` for a pass price sets it; another pass bought while
+one is running adds its days at the end. They aren't sold over a running subscription; one that
+arrives anyway (a race) leaves the subscription alone and alerts the owners to refund it.
+Subscribing later simply takes over.
 
 ## The promise
 

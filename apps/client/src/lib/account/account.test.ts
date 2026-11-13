@@ -3,7 +3,7 @@ import { ApiError, accountApi, describeError, formatAccountNumber, isCompleteNum
 import { unreachableCloudServers } from "./blocked";
 import { onboardingServers } from "./onboarding";
 import { DEMO_LINKS } from "../engine/mock";
-import { formatData, PLANS, yearlySaving } from "./plans";
+import { formatData, PASS_PERKS, PASSES, PLANS, yearlySaving } from "./plans";
 import type { HttpRequest } from "../engine";
 import { PLANS as API_PLANS } from "../../../../api/src/plans";
 
@@ -61,7 +61,12 @@ describe("sign-up servers", () => {
 
 describe("plans", () => {
   it("match the account API's devices and data limits", () => {
-    expect(PLANS.map((p) => p.id)).toEqual(Object.keys(API_PLANS));
+    expect(PLANS.map((p) => p.id)).toEqual(Object.keys(API_PLANS).filter((id) => id !== "trip"));
+    // The trip pass: what the passes screen promises is what the API gives
+    expect(PASS_PERKS).toEqual(["Premium routes into China", `${API_PLANS.trip.devices} devices`, `${formatData(API_PLANS.trip.monthlyBytes!)} a month`]);
+    expect(API_PLANS.trip.premium).toBe(true);
+    // Priced above the plans per day
+    for (const pass of PASSES) expect(pass.price / pass.days).toBeGreaterThan(PLANS[1]!.price.month / 30);
     for (const p of PLANS) {
       expect({ name: p.name, devices: p.devices, monthlyBytes: p.monthlyBytes }).toEqual({
         name: API_PLANS[p.id].name,

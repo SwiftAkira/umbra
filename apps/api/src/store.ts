@@ -156,8 +156,8 @@ CREATE TABLE IF NOT EXISTS outages (
 export interface Account {
   id: string;
   plan: PlanId | null;
-  /** How the subscription is billed: per month or per year */
-  billing: Billing | null;
+  /** How it's paid: a subscription per month or per year, or a trip pass (one-off) */
+  billing: Billing | "pass" | null;
   /** Unix seconds; the account has access while now is before this */
   accessUntil: number | null;
   groupId: string | null;
@@ -245,7 +245,7 @@ const numOrNull = (v: unknown): number | null => (v === null || v === undefined 
 const toAccount = (r: Row): Account => ({
   id: str(r.id),
   plan: strOrNull(r.plan) as PlanId | null,
-  billing: strOrNull(r.billing) as Billing | null,
+  billing: strOrNull(r.billing) as Account["billing"],
   accessUntil: numOrNull(r.access_until),
   groupId: strOrNull(r.group_id),
   paddleSubscriptionId: strOrNull(r.paddle_subscription_id),
@@ -438,6 +438,28 @@ export class Store {
         s.eventAt,
       ) > 0
     );
+  }
+
+  /**
+   * A trip pass bought: access for that many more days (after the current pass, if one is still
+   * running). Not over a running subscription: "subscribed" (the owners refund the pass).
+   */
+  applyPass(accountId: string, p: { days: number; customerId: string | null; eventAt: number; nowSec: number }): "applied" | "subscribed" | "no_account" {
+    const a = this.accountById(accountId);
+    if (!a) return "no_account";
+    const running = a.accessUntil !== null && a.accessUntil > p.nowSec;
+    if (running && a.billing !== "pass") return "subscribed";
+    const from = running ? a.accessUntil! : p.nowSec;
+    this.run(
+      `UPDATE accounts SET plan = 'trip', billing = 'pass', access_until = ?, paddle_subscription_id = NULL,
+         paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_event_at = MAX(COALESCE(paddle_event_at, 0), ?)
+       WHERE id = ?`,
+      from + p.days * 86400,
+      p.customerId,
+      p.eventAt,
+      accountId,
+    );
+    return "applied";
   }
 
   /* devices ----------------------------------------------------------- */

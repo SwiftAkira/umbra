@@ -50,6 +50,23 @@ export const PLANS: PlanInfo[] = [
   },
 ];
 
+/**
+ * Trip passes: one payment, no subscription, for one trip. Priced above the plans per day (the
+ * plans are the better deal for anyone who travels often). Must match the one-off prices in
+ * Paddle and the website's checkout page (a test checks the latter).
+ */
+export interface PassInfo {
+  days: 7 | 14 | 30;
+  name: string;
+  price: number;
+}
+export const PASSES: PassInfo[] = [
+  { days: 7, name: "1 week", price: 7.99 },
+  { days: 14, name: "2 weeks", price: 11.99 },
+  { days: 30, name: "1 month", price: 19.99 },
+];
+export const PASS_PERKS = ["Premium routes into China", "5 devices", "200 GB a month"];
+
 export const euro = (n: number) => `€${n.toFixed(2)}`;
 
 /** Data the way the plans count it (1 GB = 1,000,000,000 bytes, as the account API does) */
