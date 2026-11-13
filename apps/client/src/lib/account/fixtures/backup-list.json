@@ -23,5 +23,11 @@
   "placeholders": [
     "UMBRA-DEVICE-UUID",
     "UMBRA-DEVICE-PASSWORD"
-  ]
+  ],
+  "rootKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+  "cert": {
+    "key": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=",
+    "not_after": 1765592000,
+    "sig": "/snTiVj4pcDP6a5itnmniVHHKpZaAVkGz7aLrc7Kf8CWb1tFQg0/m/tOzDD59TQxjvq+TT4XTZc6YCZQExK3Cw=="
+  }
 }

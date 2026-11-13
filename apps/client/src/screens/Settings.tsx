@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import { Card, Row, Segmented, Sheet, Toggle } from "../components/ui";
 import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
-import { DEFAULT_API, useAccount } from "../store/account";
+import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../store/account";
 import { CloudCard } from "./Cloud";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
@@ -262,7 +262,7 @@ export function Settings() {
             icon={<Code2 size={17} />}
             title="Source code"
             hint="Free for personal use · PolyForm Noncommercial 1.0.0"
-            onClick={() => window.open("https://github.com/SwiftAkira/umbra", "_blank")}
+            onClick={() => void engine.openUrl("https://github.com/SwiftAkira/umbra").catch(() => undefined)}
           />
         )}
       </Card>
@@ -352,9 +352,13 @@ function ApiAddress() {
   const commit = () => {
     const next = v.trim().replace(/\/+$/, "");
     if (next === apiUrl) return;
-    if (next && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(next)) {
+    if (next && next !== DEFAULT_API && !validApiAddress(next)) {
       setV(apiUrl);
-      toast({ kind: "error", title: "That isn't a web address" });
+      toast({
+        kind: "error",
+        title: "That isn't an address Umbra can use",
+        body: "It has to start with https:// (http:// only works for this computer itself).",
+      });
       return;
     }
     if (signedIn) {
@@ -362,7 +366,7 @@ function ApiAddress() {
       toast({ kind: "info", title: "Sign out of Umbra Cloud first", body: "The address can only change while signed out." });
       return;
     }
-    useAccount.setState({ apiUrl: next });
+    setApiAddress(next);
     toast({ kind: "success", title: next ? "Umbra Cloud address saved" : "Umbra Cloud switched off" });
   };
   return (

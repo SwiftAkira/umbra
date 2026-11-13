@@ -486,6 +486,11 @@ class VpnPlugin: Plugin {
     private func directRequest(_ urlString: String, method: String, headers: [String: String], body: String?,
                                timeoutMs: Int) async throws -> HttpResponse {
         guard let url = URL(string: urlString) else { throw VpnError.failed("Invalid URL") }
+        // Web addresses only (URLSession would also read file: and data: addresses)
+        let scheme = (url.scheme ?? "").lowercased()
+        guard scheme == "https" || scheme == "http" else {
+            throw VpnError.failed("Only http and https addresses can be requested")
+        }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Double(timeoutMs) / 1000)
         req.httpMethod = method
         req.setValue("umbra", forHTTPHeaderField: "User-Agent")
