@@ -14,6 +14,8 @@ trap cleanup EXIT
 
 PORT=28443
 HOP_FIRST=28500 HOP_LAST=28504 # port hopping range (a relay stands in for the router + iptables rule)
+CDN_PORT=28453                 # the relay's port; a stand-in CDN edge listens on 127.0.0.2 (same port)
+CDN_NAME=relay.example.test
 echo "▸ installing into $work"
 UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 \
 UMBRA_TARGET=www.example.com UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_ADDRESS=127.0.0.1 \
@@ -23,6 +25,12 @@ UMBRA_HOP_PORTS=$HOP_FIRST-$HOP_LAST \
 etc="$work/root/usr/local/etc/umbra"; lib="$work/root/usr/local/lib/umbra"
 test -s "$etc/links/me.txt" || { cat "$work/install.log"; echo "no links written"; exit 1; }
 echo "✓ installer finished, $(wc -l < "$etc/links/me.txt") links"
+
+# The CDN relay, with a CDN name (as on a server of your own)
+UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 UMBRA_LISTEN=127.0.0.1 UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ \
+UMBRA_CDN_ANY_PORT=1 bash "$here/../install.sh" cdn on "$CDN_NAME" "$CDN_PORT" > "$work/cdn.log"
+grep -q "%20Relay$" "$etc/links/me.txt" || { cat "$work/cdn.log"; echo "no Relay link"; exit 1; }
+echo "✓ relay on: $(wc -l < "$etc/links/me.txt") links"
 # Never let a proxy get in the way of local test traffic (curl applies NO_PROXY even to an
 # explicit --socks5, so that goes too). After the install: it may need a proxy to download Xray.
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy
@@ -76,10 +84,44 @@ while True:
         up[k].send(data)
 PY
 python3 -I "$work/hop.py" "$HOP_FIRST" "$HOP_LAST" "$PORT" & pids+=($!)
+
+# What the CDN does: ends the visitor's TLS (HTTP/2) with a certificate for the CDN name, then
+# makes its own HTTP/1.1 requests to the server (TLS again, any certificate: Cloudflare's "Full"
+# mode), streaming the answers back. Like Cloudflare's edge in front of an origin.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 1 -nodes -subj "/CN=$CDN_NAME" \
+  -addext "subjectAltName=DNS:$CDN_NAME" -keyout "$work/edge.key" -out "$work/edge.crt" 2>/dev/null
+edge_pin="$(openssl x509 -in "$work/edge.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
+cat > "$work/edge.mjs" <<'JS'
+import http2 from "node:http2";
+import https from "node:https";
+import { readFileSync } from "node:fs";
+const [crt, key, port] = process.argv.slice(2);
+const HOP = new Set(["connection", "keep-alive", "transfer-encoding", "proxy-connection", "te", "upgrade", "host"]);
+const agent = new https.Agent({ keepAlive: true, rejectUnauthorized: false });
+let requests = 0;
+http2
+  .createSecureServer({ cert: readFileSync(crt), key: readFileSync(key), allowHTTP1: true }, (req, res) => {
+    requests++;
+    const host = req.headers[":authority"] ?? req.headers.host;
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":") && !HOP.has(k)));
+    const up = https.request({ host: "127.0.0.1", port: Number(port), method: req.method, path: req.url, headers: { ...headers, host }, agent, servername: host }, (r) => {
+      res.writeHead(r.statusCode ?? 502, Object.fromEntries(Object.entries(r.headers).filter(([k]) => !HOP.has(k))));
+      r.pipe(res);
+    });
+    up.on("error", () => res.destroy());
+    req.pipe(up);
+  })
+  .listen(Number(port), "127.0.0.2");
+process.on("SIGTERM", () => { console.log(`edge: ${requests} requests`); process.exit(0); });
+JS
+node "$work/edge.mjs" "$work/edge.crt" "$work/edge.key" "$CDN_PORT" > "$work/edge.log" 2>&1 & edge_pid=$!; pids+=("$edge_pid")
+# Apps reach the CDN by its name; here the name is the stand-in edge, which we pin instead of a CA
+sed -i "s#@$CDN_NAME:$CDN_PORT?#@127.0.0.2:$CDN_PORT?#; /%20Relay$/ s#&fp=chrome#\&fp=chrome\&insecure=1\&pcs=$edge_pin#" "$etc/links/me.txt"
 sleep 2
 
 # Client side: the app's own code turns the links into Xray configs
 cd "$repo/packages/xray-config"
+UMBRA_E2E_PROFILES="E2E Test · Stealth|E2E Test · Stealth+|E2E Test · Turbo|E2E Test · Turbo Hop|E2E Test · Relay" \
 UMBRA_E2E_LINKS="$etc/links/me.txt" UMBRA_E2E_OUT="$work" npx vitest run test/installer-links.e2e.test.ts >/dev/null
 for f in "$work"/client-*.json; do
   XRAY_LOCATION_ASSET="$lib" "$lib/xray" run -c "$f" > "$f.log" 2>&1 & pids+=($!)
@@ -96,6 +138,11 @@ hop_port="$(awk '$2 == "Turbo-Hop" { print $1 }' "$work/ports.txt")"
 sleep 16
 got="$(curl -s -m 30 --socks5-hostname "127.0.0.1:$hop_port" http://127.0.0.1:29090/blob.bin -o /dev/null -w '%{size_download}' || true)"
 if [[ "$got" == "3000000" ]]; then echo "✓ Turbo Hop: 3 MB again after hopping ports"; else echo "✗ Turbo Hop after hopping: got ${got:-nothing}"; fail=1; fi
+
+# The relay's traffic really went through the stand-in CDN, not around it
+kill "$edge_pid" 2>/dev/null; sleep 0.5
+edge_requests="$(awk '/^edge:/ { print $2 }' "$work/edge.log")"
+if [[ "${edge_requests:-0}" -gt 0 ]]; then echo "✓ Relay: through the stand-in CDN ($edge_requests requests)"; else echo "✗ Relay: nothing went through the CDN"; fail=1; fi
 
 [[ "$fail" == 0 ]] || { echo "--- server log"; tail -20 "$work/server.log"; exit 1; }
 echo "✓ all protocols work end to end"

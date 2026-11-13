@@ -38,6 +38,7 @@ export const testConfig: Config = {
   listSigningKey: null,
   listMirrors: [],
   listTargets: [],
+  cdn: null,
 };
 
 /** A provider that remembers what it was asked, and fails when told to */

@@ -76,7 +76,12 @@ CREATE TABLE IF NOT EXISTS servers (
   region      TEXT,
   size        TEXT,
   blocked_at  INTEGER,
-  born_at     INTEGER
+  born_at     INTEGER,
+  cdn_port    INTEGER,
+  cdn_path    TEXT,
+  cdn_host    TEXT,
+  cdn_ip      TEXT,
+  cdn_record  TEXT
 );
 CREATE INDEX IF NOT EXISTS servers_group ON servers(group_id);
 CREATE TABLE IF NOT EXISTS enrollments (
@@ -174,6 +179,9 @@ export interface ServerInfo {
   hopPorts: string | null;
   premium: boolean;
   active: boolean;
+  /** The CDN relay (`umbra cdn on`): its port and XHTTP path, when the server has one */
+  cdnPort?: number | null;
+  cdnPath?: string | null;
 }
 
 /** Where a server runs, so it can be replaced by a new one (with a new address) automatically */
@@ -194,6 +202,8 @@ export interface Server extends ServerInfo {
   joined: boolean;
   lastSeen: number | null;
   alerted: boolean;
+  /** The relay's CDN name (made by the API), the address its DNS record points at, the record's id */
+  cdn: { host: string; ip: string; record: string } | null;
 }
 
 export type RotationState = "creating" | "waiting" | "draining" | "done" | "failed";
@@ -265,6 +275,9 @@ const toServer = (r: Row): Server => ({
   joined: r.agent_token_hash !== null && r.agent_token_hash !== undefined,
   lastSeen: numOrNull(r.last_seen),
   alerted: Number(r.alerted) === 1,
+  cdnPort: numOrNull(r.cdn_port),
+  cdnPath: strOrNull(r.cdn_path),
+  cdn: r.cdn_host && r.cdn_ip && r.cdn_record ? { host: str(r.cdn_host), ip: str(r.cdn_ip), record: str(r.cdn_record) } : null,
 });
 
 const toRotation = (r: Row): Rotation => ({
@@ -317,6 +330,11 @@ export class Store {
         ["size", "TEXT"],
         ["blocked_at", "INTEGER"],
         ["born_at", "INTEGER"],
+        ["cdn_port", "INTEGER"],
+        ["cdn_path", "TEXT"],
+        ["cdn_host", "TEXT"],
+        ["cdn_ip", "TEXT"],
+        ["cdn_record", "TEXT"],
       ],
     };
     for (const [table, columns] of Object.entries(added)) {
@@ -450,12 +468,13 @@ export class Store {
     this.run("INSERT INTO server_groups (id, label) VALUES (?, ?) ON CONFLICT(id) DO NOTHING", s.groupId, groupLabel);
     this.run(
       `INSERT INTO servers (id, group_id, name, host, port, reality_sni, reality_pbk, reality_sid, xhttp_path,
-         hy2_obfs, hy2_pin, hop_ports, premium, active, born_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         hy2_obfs, hy2_pin, hop_ports, premium, active, born_at, cdn_port, cdn_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET group_id = excluded.group_id, name = excluded.name, host = excluded.host,
          port = excluded.port, reality_sni = excluded.reality_sni, reality_pbk = excluded.reality_pbk,
          reality_sid = excluded.reality_sid, xhttp_path = excluded.xhttp_path, hy2_obfs = excluded.hy2_obfs,
-         hy2_pin = excluded.hy2_pin, hop_ports = excluded.hop_ports, premium = excluded.premium, active = excluded.active`,
+         hy2_pin = excluded.hy2_pin, hop_ports = excluded.hop_ports, premium = excluded.premium, active = excluded.active,
+         cdn_port = excluded.cdn_port, cdn_path = excluded.cdn_path`,
       s.id,
       s.groupId,
       s.name,
@@ -471,7 +490,15 @@ export class Store {
       s.premium ? 1 : 0,
       s.active ? 1 : 0,
       nowSec,
+      s.cdnPort ?? null,
+      s.cdnPath ?? null,
     );
+  }
+
+  /** The relay's CDN name and DNS record, once made (null when it's gone) */
+  setCdn(serverId: string, cdn: { host: string; ip: string; record: string } | null): void {
+    this.run("UPDATE servers SET cdn_host = ?, cdn_ip = ?, cdn_record = ? WHERE id = ?", cdn?.host ?? null, cdn?.ip ?? null, cdn?.record ?? null, serverId);
+    this.fleetChanges++;
   }
 
   serverById(id: string): Server | null {

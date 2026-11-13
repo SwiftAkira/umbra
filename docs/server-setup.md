@@ -495,6 +495,30 @@ doesn't stop it. It's optional, and takes one more router rule:
 If your router can't forward a range, skip this: everything else works without it. If the rule is
 missing, the app simply doesn't use Turbo Hop. Turn it off again with `sudo umbra hop off`.
 
+### Extra: a relay through Cloudflare, for when your address gets blocked
+
+If the firewall blocks your server's address, every way in that goes straight to it stops. A
+**relay** goes through Cloudflare instead: the app connects to Cloudflare, Cloudflare connects to
+your server. It's slower from China, but it's there when nothing else is. You need a domain on
+Cloudflare (free plan is enough to try it):
+
+1. In Cloudflare, add a DNS record: type **A**, a name such as `relay` (so
+   `relay.example.com`), your server's public IP, **Proxied** (the orange cloud) on. Under
+   SSL/TLS, set the mode to **Full**.
+2. On your router or cloud firewall, forward/allow **TCP 2053** to the server (like step 4).
+3. On the server:
+
+   ```bash
+   sudo umbra cdn on relay.example.com
+   ```
+
+4. It prints your links again with one more, **Relay**. Add it to the app (step 5).
+
+The relay's port only answers Cloudflare's addresses, so nobody can find it by scanning your IP.
+Other ports Cloudflare passes through work too (2083, 2087, 2096, 8443): `sudo umbra cdn on
+relay.example.com 8443`. If your IP changes, update the DNS record (or use a dynamic DNS client
+that updates Cloudflare). Turn it off with `sudo umbra cdn off`.
+
 ---
 
 ## 5. Add it to the app

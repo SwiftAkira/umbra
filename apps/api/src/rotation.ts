@@ -66,6 +66,8 @@ export function userData(o: {
   enrollToken: string;
   name: string;
   hopPorts: string | null;
+  /** The CDN relay's port, if the old server had one */
+  cdnPort?: number | null;
   sshPublicKey: string | null;
 }): string {
   const env = ["UMBRA_NONINTERACTIVE=1", `UMBRA_NAME=${shq(o.name)}`, ...(o.hopPorts ? [`UMBRA_HOP_PORTS=${shq(o.hopPorts)}`] : [])];
@@ -80,6 +82,7 @@ export function userData(o: {
     `for _ in 1 2 3 4 5 6; do curl -fsSL --max-time 120 ${shq(o.installerUrl)} -o "$f" && break; sleep 10; done`,
     'head -n 1 "$f" | grep -q bash || { echo "Could not download the Umbra installer" >&2; exit 1; }',
     `${env.join(" ")} bash "$f" install`,
+    ...(o.cdnPort ? [`bash "$f" cdn on ${Number(o.cdnPort)}`] : []),
     `bash "$f" fleet enroll ${shq(o.apiUrl)} ${shq(o.enrollToken)}`,
     'rm -f "$f"',
     "",
@@ -273,6 +276,7 @@ export class Rotator {
             enrollToken: token,
             name: old.name,
             hopPorts: old.hopPorts,
+            cdnPort: old.cdnPort,
             sshPublicKey: this.settings.sshPublicKey,
           }),
         });

@@ -11,6 +11,7 @@ import { startHousekeeping } from "./housekeeping.ts";
 import { discordNotifier, logNotifier, startMonitor } from "./monitor.ts";
 import { providersFromEnv } from "./providers.ts";
 import { ListPublisher, startPublisher, targetName } from "./publish.ts";
+import { CdnNamer, cloudflareDns } from "./cdn.ts";
 import { Rotator } from "./rotation.ts";
 import { Store } from "./store.ts";
 
@@ -52,12 +53,42 @@ if (backupLists && config.listTargets.length) {
   console.log(`Backup lists go to: ${config.listTargets.map(targetName).join(", ")}`);
 }
 
+// CDN relays: names for the servers that have one, kept pointing at them (every minute, and
+// right away when a server comes or moves)
+let relays = () => {};
+if (config.cdn) {
+  const namer = new CdnNamer(store, cloudflareDns({ token: config.cdn.token, zoneId: config.cdn.zoneId, baseUrl: config.cdn.baseUrl ?? undefined }), config.cdn.domain, notify);
+  let running = false;
+  let again = false;
+  relays = () => {
+    if (running) {
+      again = true; // a change during a run: one more run after it
+      return;
+    }
+    running = true;
+    void namer
+      .tick(Math.floor(Date.now() / 1000))
+      .catch((e) => console.error("relays:", e instanceof Error ? e.message : e))
+      .finally(() => {
+        running = false;
+        if (again) {
+          again = false;
+          relays();
+        }
+      });
+  };
+  relays();
+  setInterval(relays, 60_000).unref();
+  console.log(`Relays get names under ${config.cdn.domain}`);
+}
+
 const app = createApp({
   store,
   config,
   notify,
   rotator,
   backupLists,
+  onServersChanged: () => relays(),
   clientIp: (c) => {
     if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
     try {

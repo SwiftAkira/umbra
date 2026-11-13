@@ -42,6 +42,7 @@ const config: Config = {
   listSigningKey: null,
   listMirrors: [],
   listTargets: [],
+  cdn: null,
 };
 
 const DAY = 24 * 3600;

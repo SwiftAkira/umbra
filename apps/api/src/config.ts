@@ -61,6 +61,8 @@ export interface Config {
   listMirrors: string[];
   /** Where the publisher uploads the list (S3-compatible buckets; see publish.ts) */
   listTargets: ListTarget[];
+  /** CDN relays (cdn.ts): Cloudflare's DNS for the names; null = relays get no names, no links */
+  cdn: { token: string; zoneId: string; domain: string; baseUrl: string | null } | null;
 }
 
 export class ConfigError extends Error {}
@@ -174,6 +176,19 @@ export function parseListTargets(json: string | undefined): ListTarget[] {
   });
 }
 
+function cdn(env: NodeJS.ProcessEnv): Config["cdn"] {
+  const token = env.CLOUDFLARE_API_TOKEN?.trim() ?? "";
+  const zoneId = env.UMBRA_CDN_ZONE_ID?.trim() ?? "";
+  const domain = env.UMBRA_CDN_DOMAIN?.trim().toLowerCase().replace(/\.$/, "") ?? "";
+  if (!token && !zoneId && !domain) return null;
+  if (!token || !zoneId || !domain) throw new ConfigError("CDN relays need all three: CLOUDFLARE_API_TOKEN, UMBRA_CDN_ZONE_ID and UMBRA_CDN_DOMAIN");
+  if (!/^[0-9a-f]{32}$/.test(zoneId)) throw new ConfigError("UMBRA_CDN_ZONE_ID should be the zone's id (32 hex characters, on the zone's overview page)");
+  if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) throw new ConfigError("UMBRA_CDN_DOMAIN should be a domain in that zone, like r.example.net");
+  const baseUrl = env.CLOUDFLARE_API_BASE_URL?.trim() || null;
+  if (baseUrl && !/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/.test(baseUrl)) throw new ConfigError("CLOUDFLARE_API_BASE_URL should look like http://127.0.0.1:8790");
+  return { token, zoneId, domain, baseUrl };
+}
+
 function listTargets(env: NodeJS.ProcessEnv): ListTarget[] {
   const targets = parseListTargets(env.UMBRA_LIST_TARGETS);
   if (targets.length && !env.UMBRA_LIST_SIGNING_KEY) throw new ConfigError("UMBRA_LIST_TARGETS needs UMBRA_LIST_SIGNING_KEY: there's no list to publish without it");
@@ -215,5 +230,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     listSigningKey: listKey(env.UMBRA_LIST_SIGNING_KEY),
     listMirrors: mirrors(env.UMBRA_LIST_MIRRORS),
     listTargets: listTargets(env),
+    cdn: cdn(env),
   };
 }

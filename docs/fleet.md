@@ -207,6 +207,37 @@ node apps/api/src/list-cli.ts keygen
 
 Losing the signing key means new app builds; keep a copy offline. Rotating it is the same.
 
+## CDN relays
+
+A fourth way in that doesn't go to the server's own address: VLESS + XHTTP + TLS through
+Cloudflare. When a server's address gets blocked, its customers keep going through the relay
+until rotation has replaced it.
+
+- **On the server:** `sudo umbra cdn on` (port 2053 by default; 2083, 2087, 2096 or 8443 too). Its
+  port only answers Cloudflare's address ranges, refreshed at every boot. Servers that rotation
+  orders get it when the server they replace had it.
+- **Names:** the account API gives each relay a random name under `UMBRA_CDN_DOMAIN` (so a
+  customer's name says nothing about anyone else's), creates a proxied DNS record for it through
+  Cloudflare's API, moves it when the server's address changes, and deletes it once the server is
+  retired. `GET /internal/servers` shows each relay's name. A record that can't be made or moved
+  for 30 minutes alerts.
+- **Links:** customers get a **Relay** link with that name (packet-up mode, which every CDN
+  passes through). In crackdown mode it counts as one of the stealthy ways in.
+
+Setting it up:
+
+1. A domain on Cloudflare (a separate one from the website is better: if the censor blocks the
+   relay names, nothing else goes with them). SSL/TLS mode **Full**.
+2. An API token with **Zone → DNS → Edit** for that zone only.
+3. On the API server: `CLOUDFLARE_API_TOKEN`, `UMBRA_CDN_ZONE_ID` (the zone's id) and
+   `UMBRA_CDN_DOMAIN` (e.g. `r.example.net`).
+4. On each fleet server: `sudo umbra cdn on`, then register it again (`umbra fleet info` now
+   includes the relay) or let rotation replace it.
+
+Still open for the owners: whether Cloudflare's terms allow it on the free plan for a paid VPN,
+or a paid plan / another CDN (Gcore, CloudFront) is the safer choice. The protocol works with any
+CDN that passes HTTP/2 requests through; only the DNS part is Cloudflare's.
+
 ## Crackdown mode
 
 Times when censors are stricter than usual. The account API decides (first match wins):

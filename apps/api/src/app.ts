@@ -86,6 +86,8 @@ export interface AppDeps {
   rotator?: Rotator | null;
   /** The backup list (shared with the publisher); made from the config when not given */
   backupLists?: (() => SignedList) | null;
+  /** Called when a server is added, changed or moves (the CDN relays' names follow right away) */
+  onServersChanged?: () => void;
 }
 
 /**
@@ -135,6 +137,12 @@ export function parseServerInfo(b: Json | null): Omit<ServerInfo, "id" | "groupI
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) missing.push("port");
   const hop = b?.hop_ports ?? null;
   if (hop !== null && (typeof hop !== "string" || !/^\d{1,5}-\d{1,5}$/.test(hop))) missing.push("hop_ports");
+  // The CDN relay: both or neither
+  const cdnPort = b?.cdn_port ?? null;
+  const cdnPath = b?.cdn_path ?? null;
+  if (cdnPort !== null && (typeof cdnPort !== "number" || !Number.isInteger(cdnPort) || cdnPort < 1 || cdnPort > 65535)) missing.push("cdn_port");
+  if (cdnPath !== null && (typeof cdnPath !== "string" || !/^\/[A-Za-z0-9._~-]{1,64}$/.test(cdnPath))) missing.push("cdn_path");
+  if ((cdnPort === null) !== (cdnPath === null)) missing.push(cdnPort === null ? "cdn_port" : "cdn_path");
   if (missing.length) return { missing };
   return {
     name: fields.name!,
@@ -147,6 +155,8 @@ export function parseServerInfo(b: Json | null): Omit<ServerInfo, "id" | "groupI
     hy2Obfs: fields.hy2Obfs!,
     hy2Pin: fields.hy2Pin!,
     hopPorts: hop as string | null,
+    cdnPort: cdnPort as number | null,
+    cdnPath: cdnPath as string | null,
   };
 }
 
@@ -164,7 +174,17 @@ const rotationJson = (r: Rotation) => ({
   note: r.note,
 });
 
-export function createApp({ store, config, now = Date.now, clientIp, paddle, notify = logNotifier, rotator = null, backupLists }: AppDeps): Hono {
+export function createApp({
+  store,
+  config,
+  now = Date.now,
+  clientIp,
+  paddle,
+  notify = logNotifier,
+  rotator = null,
+  backupLists,
+  onServersChanged = () => undefined,
+}: AppDeps): Hono {
   const app = new Hono();
   const paddleClient =
     paddle !== undefined
@@ -628,6 +648,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
     if (host !== server.host) {
       store.setHost(server.id, host);
       store.clearBlocked(server.id);
+      onServersChanged();
     }
     // Still accepted, but worth knowing: this /24 had one of ours blocked lately
     return c.json({ ok: true, blocked_range: store.inBlockedRange(host, nowSec() - ROTATION.blockedRangeSeconds) });
@@ -650,6 +671,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
       store.upsertServer({ ...info, id: e.serverId, groupId: e.groupId, premium: e.premium, active: true }, e.groupLabel, t);
       store.setAgentToken(e.serverId, hashToken(agentToken));
     });
+    onServersChanged();
     return c.json({ server_id: e.serverId, agent_token: agentToken }, 201);
   });
 
@@ -678,6 +700,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
       labelOf(b, groupId),
       nowSec(),
     );
+    onServersChanged();
     // The server's own token, shown once: for a new server, or when asked to replace it
     if (b?.new_agent_token === true || !store.hasAgentToken(c.req.param("id"))) {
       const token = newAgentToken();
@@ -687,9 +710,11 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
     return c.json({ ok: true });
   });
 
-  app.delete("/internal/servers/:id", (c) =>
-    store.retireServer(c.req.param("id")) ? c.body(null, 204) : c.json({ error: "not_found" }, 404),
-  );
+  app.delete("/internal/servers/:id", (c) => {
+    if (!store.retireServer(c.req.param("id"))) return c.json({ error: "not_found" }, 404);
+    onServersChanged();
+    return c.body(null, 204);
+  });
 
   // Where a server runs (so rotation can replace it), and clearing a "blocked" mark by hand
   app.patch("/internal/servers/:id", async (c) => {
@@ -813,6 +838,8 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
         born_at: iso(s.bornAt),
         placement: s.placement && { provider: s.placement.provider, provider_id: s.placement.providerId, region: s.placement.region, size: s.placement.size },
         rotatable: rotator?.canRotate(s) ?? false,
+        // The CDN relay: its name once the API made one (null: no relay, or not named yet)
+        relay: s.cdnPort ? { port: s.cdnPort, name: s.cdn?.host ?? null, points_at: s.cdn?.ip ?? null } : null,
       })),
     });
   });

@@ -6,7 +6,8 @@ statements are the most trustworthy; anecdotes are marked as such.
 
 ## TL;DR: the fallback ladder
 
-The server installer sets up rungs 1, 2 and 4 on a single port (443). The app imports them
+The server installer sets up rungs 1, 2 and 4 on a single port (443), and rung 3 with
+`sudo umbra cdn on` (Umbra Cloud servers have it, with a CDN name from the account API). The app imports them
 as one group and **automatically** uses the fastest one that works (Xray's `leastPing`
 balancer + observatory), so if one gets blocked, traffic just moves to the next.
 
@@ -14,7 +15,7 @@ balancer + observatory), so if one gets blocked, traffic just moves to the next.
 | --- | --- | --- | --- |
 | 1 | **VLESS + REALITY + XTLS Vision** (TCP 443) | Borrows a real website's TLS handshake; Vision removes the "TLS inside TLS" fingerprint. Still the most resilient common setup. | ✅ "Stealth" |
 | 2 | **VLESS + XHTTP + REALITY** (same port) | Traffic really *is* HTTP/2, which is where the GFW's checks are heading. Different traffic shape from rung 1. | ✅ "Stealth+" |
-| 3 | **VLESS + XHTTP + TLS via a CDN** (e.g. Cloudflare) | Survives your server's IP being blocked, because China won't block whole CDN ranges. Slow from China. | 🔜 planned (needs a domain) |
+| 3 | **VLESS + XHTTP + TLS via a CDN** (e.g. Cloudflare) | Survives your server's IP being blocked, because China won't block whole CDN ranges. Slow from China. | ✅ "Relay" (`umbra cdn on`, needs a domain on Cloudflare) |
 | 4 | **Hysteria2 + Salamander** (UDP 443) | Completely different layer (QUIC/UDP). Salamander makes packets look random, so there's no SNI to read. Would have survived the 2025 TCP/443 reset incident. | ✅ "Turbo" |
 | 5 | **Rungs 1–2 on a second server** (different network) | Structural diversity beats any single trick. | ✅ add more servers |
 
