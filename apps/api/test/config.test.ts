@@ -13,6 +13,27 @@ describe("config", () => {
     expect(loadConfig(base).discordWebhookUrl).toBeNull();
   });
 
+  it("needs this API's address before it can order servers", () => {
+    expect(() => loadConfig({ ...base, VULTR_API_KEY: "k" })).toThrow(/UMBRA_PUBLIC_URL/);
+    const c = loadConfig({ ...base, VULTR_API_KEY: "k", UMBRA_PUBLIC_URL: "https://api.example.com/" });
+    expect(c).toMatchObject({ publicUrl: "https://api.example.com", rotateHours: 0, rotateOnBlock: true, drainMinutes: 45 });
+    expect(() => loadConfig({ ...base, UMBRA_PUBLIC_URL: "http://api.example.com" })).toThrow(ConfigError);
+  });
+
+  it("checks the rotation settings", () => {
+    expect(loadConfig({ ...base, UMBRA_ROTATE_HOURS: "24", UMBRA_ROTATE_ON_BLOCK: "0", UMBRA_DRAIN_MINUTES: "60" })).toMatchObject({
+      rotateHours: 24,
+      rotateOnBlock: false,
+      drainMinutes: 60,
+    });
+    expect(() => loadConfig({ ...base, UMBRA_ROTATE_HOURS: "1.5" })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, UMBRA_DRAIN_MINUTES: "-1" })).toThrow(ConfigError);
+    const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKey owner@laptop";
+    expect(loadConfig({ ...base, UMBRA_SSH_PUBLIC_KEY: key }).sshPublicKey).toBe(key);
+    expect(() => loadConfig({ ...base, UMBRA_SSH_PUBLIC_KEY: `${key}\nssh-rsa AAAA evil` })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, UMBRA_SSH_PUBLIC_KEY: "ssh-ed25519 AAAA'; rm -rf /" })).toThrow(ConfigError);
+  });
+
   it("only takes a Discord webhook URL for alerts", () => {
     const url = "https://discord.com/api/webhooks/123456789/abc_DEF-ghi";
     expect(loadConfig({ ...base, DISCORD_WEBHOOK_URL: url }).discordWebhookUrl).toBe(url);

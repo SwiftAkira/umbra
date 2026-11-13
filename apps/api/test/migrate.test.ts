@@ -29,11 +29,11 @@ describe("an older database", () => {
     const store = new Store(path);
     store.touchServer("s1", 1000);
     store.setAgentToken("s1", "hash-1");
-    expect(store.serverStatus()).toEqual([expect.objectContaining({ id: "s1", lastSeen: 1000, joined: true, alerted: false })]);
+    expect(store.allServers()).toEqual([expect.objectContaining({ id: "s1", lastSeen: 1000, joined: true, alerted: false })]);
     expect(() => store.setAgentToken("s1", "hash-1")).not.toThrow();
     store.close();
     const again = new Store(path); // opening it again changes nothing
-    expect(again.serverStatus()[0]).toMatchObject({ id: "s1", lastSeen: 1000 });
+    expect(again.allServers()[0]).toMatchObject({ id: "s1", lastSeen: 1000 });
     again.close();
   });
 });

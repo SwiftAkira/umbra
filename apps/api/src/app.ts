@@ -5,6 +5,7 @@
  *   POST   /v1/login             account number → a token for this device
  *   GET    /v1/account           plan, access, devices, data used this month
  *   GET    /v1/servers           this device's server links (only the account's own group)
+ *   POST   /v1/servers/:id/unreachable  "couldn't reach this one, got through another": blocked?
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
@@ -14,10 +15,17 @@
  *   Servers (Bearer agent token, one per server, only for that server's group):
  *   GET    /agent/users                 who may connect to this server right now
  *   POST   /agent/usage                 bytes used per device since the last report
+ *   POST   /agent/address               the server's address changed (new IP in place)
+ *   POST   /agent/enroll                (Bearer enrollment token) a new server registers itself
  *
  *   Admin (Bearer UMBRA_ADMIN_TOKEN, which never goes on a server):
  *   PUT    /internal/servers/:id        add or change a server; hands out its agent token once
+ *   PATCH  /internal/servers/:id        where it runs (provider, id, region, size); clear "blocked"
  *   DELETE /internal/servers/:id        take a server out of the lists
+ *   POST   /internal/servers/:id/drain  out of the lists now, customers kept for some minutes
+ *   POST   /internal/servers/:id/rotate replace it with a fresh server (new address)
+ *   POST   /internal/enrollments        a single-use token for `umbra fleet enroll`
+ *   GET    /internal/rotations          recent rotations
  *   PUT    /internal/onboarding/:id     add or change an onboarding server (its links go into the app)
  *   DELETE /internal/onboarding/:id     retire one
  *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
@@ -32,8 +40,11 @@ import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
 import { paddleApi, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
-import { QUIET_SECONDS } from "./monitor.ts";
+import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
+import { PROVIDER_NAMES } from "./providers.ts";
 import { RateLimiter } from "./ratelimit.ts";
+import { BlockReports, reportsNeeded } from "./reports.ts";
+import { ROTATION, type Rotator } from "./rotation.ts";
 import {
   formatAccountNumber,
   hashAccountNumber,
@@ -41,13 +52,14 @@ import {
   newAccountNumber,
   newAgentToken,
   newDeviceToken,
+  newEnrollToken,
   newId,
   newPassword,
   newUuid,
   normalizeAccountNumber,
   safeEqual,
 } from "./secrets.ts";
-import type { Account, Device, Server, Store } from "./store.ts";
+import type { Account, Device, Rotation, Server, ServerInfo, Store } from "./store.ts";
 
 export interface AppDeps {
   store: Store;
@@ -58,6 +70,10 @@ export interface AppDeps {
   clientIp?: (c: Context) => string;
   /** Paddle's API, for account recovery (tests pass a fake; null switches recovery off) */
   paddle?: PaddleApi | null;
+  /** Where fleet alerts go (a server that looks blocked) */
+  notify?: Notify;
+  /** Replaces servers with fresh ones; null when no provider token is set */
+  rotator?: Rotator | null;
 }
 
 /**
@@ -76,7 +92,67 @@ const PLATFORMS = new Set(["android", "ios", "macos", "windows", "linux", "box",
 
 type Json = Record<string, unknown>;
 
-export function createApp({ store, config, now = Date.now, clientIp, paddle }: AppDeps): Hono {
+const SERVER_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6 = /^[0-9A-Fa-f:]{2,39}$/;
+const HOSTNAME = /^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+/** An address apps can connect to: an IPv4, IPv6 or DNS name */
+export const validHost = (h: string): boolean => IPV4.test(h) || (h.includes(":") && IPV6.test(h)) || HOSTNAME.test(h);
+
+/**
+ * What a server says about itself (`umbra fleet info`): its address and keys. The group, the
+ * id and whether it's premium are the admin's (or the enrollment's) to decide, not the server's.
+ */
+export function parseServerInfo(b: Json | null): Omit<ServerInfo, "id" | "groupId" | "premium" | "active"> | { missing: string[] } {
+  const text = (k: string, max = 200) => (typeof b?.[k] === "string" && b[k] && (b[k] as string).length <= max ? (b[k] as string) : null);
+  const fields = {
+    name: text("name", 60),
+    host: text("host", 255),
+    realitySni: text("reality_sni", 255),
+    realityPbk: text("reality_pbk", 100),
+    realitySid: text("reality_sid", 32),
+    xhttpPath: text("xhttp_path", 100),
+    hy2Obfs: text("hy2_obfs", 100),
+    hy2Pin: text("hy2_pin", 200),
+  };
+  const missing = Object.entries(fields)
+    .filter(([, v]) => v === null)
+    .map(([k]) => k);
+  if (fields.host !== null && !validHost(fields.host)) missing.push("host");
+  const port = b?.port;
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) missing.push("port");
+  const hop = b?.hop_ports ?? null;
+  if (hop !== null && (typeof hop !== "string" || !/^\d{1,5}-\d{1,5}$/.test(hop))) missing.push("hop_ports");
+  if (missing.length) return { missing };
+  return {
+    name: fields.name!,
+    host: fields.host!,
+    port: port as number,
+    realitySni: fields.realitySni!,
+    realityPbk: fields.realityPbk!,
+    realitySid: fields.realitySid!,
+    xhttpPath: fields.xhttpPath!,
+    hy2Obfs: fields.hy2Obfs!,
+    hy2Pin: fields.hy2Pin!,
+    hopPorts: hop as string | null,
+  };
+}
+
+const rotationJson = (r: Rotation) => ({
+  id: r.id,
+  old_server: r.oldServer,
+  new_server: r.newServer,
+  group_id: r.groupId,
+  reason: r.reason,
+  state: r.state,
+  provider: r.provider,
+  attempts: r.attempts,
+  started_at: new Date(r.startedAt * 1000).toISOString(),
+  updated_at: new Date(r.updatedAt * 1000).toISOString(),
+  note: r.note,
+});
+
+export function createApp({ store, config, now = Date.now, clientIp, paddle, notify = logNotifier, rotator = null }: AppDeps): Hono {
   const app = new Hono();
   const paddleClient =
     paddle !== undefined ? paddle : config.paddleApiKey ? paddleApi(config.paddleApiKey, config.paddleSandbox) : null;
@@ -102,6 +178,9 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
   // Recovery asks Paddle on every try: a few per address per hour
   const recoverPerIp = new RateLimiter(5, 3600_000, now);
   const recoverAll = new RateLimiter(30, 60_000, now);
+  // "Can't reach this server" reports: memory only, a few per account per hour
+  const reports = new BlockReports(3600_000, now);
+  const reportsPerAccount = new RateLimiter(10, 3600_000, now);
 
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
@@ -336,6 +415,36 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     });
   });
 
+  // The app couldn't connect to this server but got through another one: from inside a
+  // censored network that almost always means the server's address is blocked there.
+  app.post("/v1/servers/:id/unreachable", (c) => {
+    const me = auth(c);
+    if (!me) return c.json({ error: "signed_out" }, 401);
+    const plan = planOf(me.account);
+    if (!plan) return c.json({ error: "payment_required" }, 402);
+    if (!reportsPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
+    const s = store.serverById(c.req.param("id"));
+    if (!s || !s.active || s.retireAt !== null || s.groupId !== me.account.groupId || (s.premium && !plan.premium)) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (s.blockedAt === null) {
+      const t = nowSec();
+      const accounts = reports.add(s.id, me.account.id);
+      if (accounts >= reportsNeeded(store.payingAccountsInGroup(s.groupId, t)) && store.markBlocked(s.id, t)) {
+        reports.forget(s.id);
+        const next =
+          rotator?.canRotate(s) && config.rotateOnBlock
+            ? "Replacing it with a fresh server."
+            : "Give it a new IP at the provider, then run `sudo umbra address auto` on it (or replace it).";
+        void notify(
+          `🚫 Umbra server **${s.name}** (${s.id}, ${s.host}) looks blocked: ${accounts} account(s) couldn't reach it ` +
+            `but got through another server in the last hour. ${next}`,
+        );
+      }
+    }
+    return c.json({ ok: true }, 202);
+  });
+
   /* billing ----------------------------------------------------------------- */
 
   app.get("/v1/checkout", (c) => {
@@ -385,8 +494,9 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     const server = agentServer(c);
     if (!server) return c.json({ error: "forbidden" }, 403);
     store.touchServer(server.id, nowSec());
-    // A retired server drops everyone; a premium one only takes plans with premium routes
-    if (!server.active) return c.json({ users: [] });
+    // A retired server drops everyone (a draining one keeps them until its time is up); a
+    // premium one only takes plans with premium routes
+    if (!server.active || (server.retireAt !== null && server.retireAt <= nowSec())) return c.json({ users: [] });
     const used = new Map<string, number>();
     const users = store
       .groupDevices(server.groupId)
@@ -418,6 +528,42 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     return c.json({ applied });
   });
 
+  // The server's address changed in place (a new IP from the provider's panel): apps get the
+  // new one at their next refresh. A blocked mark goes, since it was about the old address.
+  app.post("/agent/address", async (c) => {
+    const server = agentServer(c);
+    if (!server) return c.json({ error: "forbidden" }, 403);
+    const b = await readJson(c);
+    const host = typeof b?.host === "string" ? b.host.trim() : "";
+    if (!host || host.length > 255 || !validHost(host)) return c.json({ error: "bad_request" }, 400);
+    if (host !== server.host) {
+      store.setHost(server.id, host);
+      store.clearBlocked(server.id);
+    }
+    // Still accepted, but worth knowing: this /24 had one of ours blocked lately
+    return c.json({ ok: true, blocked_range: store.inBlockedRange(host, nowSec() - ROTATION.blockedRangeSeconds) });
+  });
+
+  // A new server registers itself with a single-use enrollment token (from the admin, or made
+  // by rotation for a server it ordered): it sends its keys and address, and gets its agent token.
+  app.post("/agent/enroll", async (c) => {
+    const token = bearer(c);
+    if (!token.startsWith("umbe_") || token.length > 100) return c.json({ error: "forbidden" }, 403);
+    const info = parseServerInfo(await readJson(c));
+    if ("missing" in info) return c.json({ error: "bad_request", missing: info.missing }, 400);
+    const t = nowSec();
+    const e = store.takeEnrollment(hashToken(token), t);
+    if (!e) return c.json({ error: "forbidden" }, 403);
+    // A fresh address next to one that was just blocked is likely blocked too: get another one
+    if (store.inBlockedRange(info.host, t - ROTATION.blockedRangeSeconds)) return c.json({ error: "blocked_range" }, 409);
+    const agentToken = newAgentToken();
+    store.tx(() => {
+      store.upsertServer({ ...info, id: e.serverId, groupId: e.groupId, premium: e.premium, active: true }, e.groupLabel, t);
+      store.setAgentToken(e.serverId, hashToken(agentToken));
+    });
+    return c.json({ server_id: e.serverId, agent_token: agentToken }, 201);
+  });
+
   /* admin ------------------------------------------------------------------- */
 
   app.use("/internal/*", async (c, next) => {
@@ -425,47 +571,23 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     await next();
   });
 
+  const groupOf = (b: Json | null) =>
+    typeof b?.group_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.group_id) ? b.group_id : null;
+  const labelOf = (b: Json | null, fallback: string) =>
+    typeof b?.group_label === "string" && b.group_label && b.group_label.length <= 60 ? b.group_label : fallback;
+
   app.put("/internal/servers/:id", async (c) => {
     const b = await readJson(c);
-    const text = (k: string, max = 200) => (typeof b?.[k] === "string" && b[k] && (b[k] as string).length <= max ? (b[k] as string) : null);
-    const port = b?.port;
-    const fields = {
-      groupId: text("group_id", 64),
-      name: text("name", 60),
-      host: text("host", 255),
-      realitySni: text("reality_sni", 255),
-      realityPbk: text("reality_pbk", 100),
-      realitySid: text("reality_sid", 32),
-      xhttpPath: text("xhttp_path", 100),
-      hy2Obfs: text("hy2_obfs", 100),
-      hy2Pin: text("hy2_pin", 200),
-    };
-    const missing = Object.entries(fields)
-      .filter(([, v]) => v === null)
-      .map(([k]) => k);
-    if (missing.length || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
-      return c.json({ error: "bad_request", missing: missing.length ? missing : ["port"] }, 400);
+    const info = parseServerInfo(b);
+    const groupId = groupOf(b);
+    const missing = [...("missing" in info ? info.missing : []), ...(groupId ? [] : ["group_id"])];
+    if ("missing" in info || !groupId || !SERVER_ID.test(c.req.param("id"))) {
+      return c.json({ error: "bad_request", missing: missing.length ? missing : ["id"] }, 400);
     }
-    const hop = text("hop_ports", 20);
-    if (hop !== null && !/^\d{1,5}-\d{1,5}$/.test(hop)) return c.json({ error: "bad_request", missing: ["hop_ports"] }, 400);
     store.upsertServer(
-      {
-        id: c.req.param("id"),
-        groupId: fields.groupId!,
-        name: fields.name!,
-        host: fields.host!,
-        port,
-        realitySni: fields.realitySni!,
-        realityPbk: fields.realityPbk!,
-        realitySid: fields.realitySid!,
-        xhttpPath: fields.xhttpPath!,
-        hy2Obfs: fields.hy2Obfs!,
-        hy2Pin: fields.hy2Pin!,
-        hopPorts: hop,
-        premium: b?.premium === true,
-        active: b?.active !== false,
-      },
-      text("group_label", 60) ?? fields.groupId!,
+      { ...info, id: c.req.param("id"), groupId, premium: b?.premium === true, active: b?.active !== false },
+      labelOf(b, groupId),
+      nowSec(),
     );
     // The server's own token, shown once: for a new server, or when asked to replace it
     if (b?.new_agent_token === true || !store.hasAgentToken(c.req.param("id"))) {
@@ -479,6 +601,68 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
   app.delete("/internal/servers/:id", (c) =>
     store.retireServer(c.req.param("id")) ? c.body(null, 204) : c.json({ error: "not_found" }, 404),
   );
+
+  // Where a server runs (so rotation can replace it), and clearing a "blocked" mark by hand
+  app.patch("/internal/servers/:id", async (c) => {
+    const b = await readJson(c);
+    const id = c.req.param("id");
+    if (!store.serverById(id)) return c.json({ error: "not_found" }, 404);
+    if (b?.placement === null) {
+      store.setPlacement(id, null);
+    } else if (b?.placement !== undefined) {
+      const p = b.placement as Json;
+      const ok = (k: string) => typeof p?.[k] === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(p[k] as string);
+      if (!p || typeof p !== "object" || !(PROVIDER_NAMES as readonly string[]).includes(p.provider as string) || !ok("provider_id") || !ok("region") || !ok("size")) {
+        return c.json({ error: "bad_request", expected: { placement: { provider: PROVIDER_NAMES, provider_id: "…", region: "…", size: "…" } } }, 400);
+      }
+      store.setPlacement(id, { provider: p.provider as string, providerId: p.provider_id as string, region: p.region as string, size: p.size as string });
+    }
+    if (b?.blocked === false) store.clearBlocked(id);
+    return c.json({ ok: true });
+  });
+
+  // Out of the lists now; connected apps keep working until `minutes` are up (0 = right away)
+  app.post("/internal/servers/:id/drain", async (c) => {
+    const b = await readJson(c);
+    const minutes = b?.minutes ?? 45;
+    if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 0 || minutes > 24 * 60) {
+      return c.json({ error: "bad_request" }, 400);
+    }
+    const retireAt = nowSec() + minutes * 60;
+    if (!store.drainServer(c.req.param("id"), retireAt)) return c.json({ error: "not_found" }, 404);
+    if (minutes === 0) store.retireDrained(nowSec());
+    return c.json({ ok: true, retire_at: new Date(retireAt * 1000).toISOString() });
+  });
+
+  app.post("/internal/servers/:id/rotate", (c) => {
+    if (!rotator) return c.json({ error: "rotation_off", hint: "set a provider token and UMBRA_PUBLIC_URL" }, 503);
+    const r = rotator.start(c.req.param("id"), "manual");
+    if ("error" in r) return c.json(r, r.error === "not_found" ? 404 : 409);
+    void rotator.tick().catch((e) => console.error("rotation failed:", e instanceof Error ? e.message : e));
+    return c.json(rotationJson(r), 202);
+  });
+
+  app.get("/internal/rotations", (c) => c.json({ rotations: store.recentRotations(50).map(rotationJson) }));
+
+  // A single-use token a new server trades for its agent token: `sudo umbra fleet enroll <api> <token>`
+  app.post("/internal/enrollments", async (c) => {
+    const b = await readJson(c);
+    const serverId = typeof b?.server_id === "string" && SERVER_ID.test(b.server_id) ? b.server_id : null;
+    const groupId = groupOf(b);
+    if (!serverId || !groupId) return c.json({ error: "bad_request", missing: [...(serverId ? [] : ["server_id"]), ...(groupId ? [] : ["group_id"])] }, 400);
+    const token = newEnrollToken();
+    const expiresAt = nowSec() + ROTATION.enrollSeconds;
+    store.deleteEnrollments(serverId);
+    store.createEnrollment({ tokenHash: hashToken(token), serverId, groupId, groupLabel: labelOf(b, groupId), premium: b?.premium === true, expiresAt });
+    return c.json(
+      {
+        enroll_token: token,
+        expires_at: new Date(expiresAt * 1000).toISOString(),
+        command: `sudo umbra fleet enroll ${config.publicUrl ?? "https://<this api>"} ${token}`,
+      },
+      201,
+    );
+  });
 
   // Onboarding servers: never handed to paying accounts; they only reach this API and the
   // checkout. Their links come from the server itself (`umbra onboarding info`).
@@ -506,8 +690,9 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
 
   app.get("/internal/servers", (c) => {
     const t = nowSec();
+    const iso = (sec: number | null) => (sec === null ? null : new Date(sec * 1000).toISOString());
     return c.json({
-      servers: store.serverStatus().map((s) => ({
+      servers: store.allServers().map((s) => ({
         id: s.id,
         group_id: s.groupId,
         name: s.name,
@@ -517,6 +702,11 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
         joined: s.joined,
         last_seen_seconds_ago: s.lastSeen === null ? null : t - s.lastSeen,
         quiet: s.active && s.joined && (s.lastSeen === null || t - s.lastSeen > QUIET_SECONDS),
+        retire_at: iso(s.retireAt),
+        blocked_since: iso(s.blockedAt),
+        born_at: iso(s.bornAt),
+        placement: s.placement && { provider: s.placement.provider, provider_id: s.placement.providerId, region: s.placement.region, size: s.placement.size },
+        rotatable: rotator?.canRotate(s) ?? false,
       })),
     });
   });

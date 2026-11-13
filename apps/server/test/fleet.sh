@@ -144,4 +144,11 @@ while read -r port name; do
   echo "✓ $name: refused"
 done < "$work/ports.txt"
 
+echo "▸ the server gets a new IP in place"
+addr_out="$(umbra address 192.0.2.10)"
+[[ "$addr_out" == *"now hands out 192.0.2.10"* ]] || { echo "$addr_out"; fail "umbra address didn't tell the API"; }
+host="$(curl -fsS -H "Authorization: Bearer $ADMIN" "$API/internal/servers" | jq -r '.servers[] | select(.id == "s1") | .host')"
+[[ "$host" == 192.0.2.10 ]] || fail "the API still has $host for s1"
+echo "✓ umbra address updated the API's lists"
+
 echo "✓ fleet: sign-up, payment, access, data used and cancellation work end to end"

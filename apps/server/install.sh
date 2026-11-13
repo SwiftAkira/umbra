@@ -942,6 +942,11 @@ cmd_address() {
   fi
   ADDRESS="$new"
   save_state
+  if [[ -n "$FLEET_API" ]]; then
+    need_jq
+    fleet_report_address
+    return 0
+  fi
   ok "Links now use $ADDRESS. Re-import them in the app:"
   cmd_share me
   if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
@@ -998,6 +1003,9 @@ cmd_uninstall() {
 # fleet: an Umbra Cloud server, run from the account API             #
 # ------------------------------------------------------------------ #
 #
+#   sudo umbra fleet enroll <api> <token>   register and connect it in one go, with a single-use
+#                                        enrollment token (POST /internal/enrollments, admin token;
+#                                        servers that rotation orders run this on first boot)
 #   sudo umbra fleet info [group]        this server's settings as JSON, to register it with
 #                                        the account API (PUT /internal/servers/<id>, admin token)
 #   sudo umbra fleet join <api> <id> <token>   connect it, with the agent token that returned
@@ -1053,7 +1061,7 @@ fleet_join() {
   [[ -n "$FLEET_SID" ]] || die "Run \"sudo umbra fleet info\" first and register this server with what it prints."
   [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server. Run \"sudo umbra onboarding off\" first."
   api="${api%/}"
-  curl -fsS -m 20 -o /dev/null -H "Authorization: Bearer $token" "$api/agent/users" ||
+  curl -fsS -m 20 --retry 3 --retry-delay 5 --retry-connrefused -o /dev/null -H "Authorization: Bearer $token" "$api/agent/users" ||
     die "The account API didn't accept that token (or isn't reachable from here)."
   umask 077
   printf '%s\n' "$token" > "$FLEET_TOKEN"
@@ -1090,6 +1098,57 @@ EOF
   fi
   restart_service
   ok "Joined the fleet as \"$id\": customers now come from $api"
+}
+
+# Registers this server with a single-use enrollment token (its keys and address go to the API,
+# the API answers with the server's id and agent token), then joins.
+fleet_enroll() {
+  need_root fleet enroll
+  load_state
+  need_jq
+  local api="${1:-}" token="${2:-}" info out code="" id agent
+  [[ -n "$api" && "$token" == umbe_* ]] || die "Usage: sudo umbra fleet enroll <api url> <enrollment token>"
+  [[ "$api" == https://* || "$api" == http://127.0.0.1* || "$api" == http://localhost* ]] || die "The account API must be https://"
+  [[ -z "$FLEET_API" ]] || die "This server is already in the fleet as \"$FLEET_SERVER\". Run \"sudo umbra fleet leave\" first."
+  [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server. Run \"sudo umbra onboarding off\" first."
+  api="${api%/}"
+  info="$(fleet_info 2>/dev/null)" || die "Couldn't read this server's settings."
+  out="$(mktemp)"
+  # Retry only when the API wasn't reached or had a hiccup: an answer means the token is used up
+  for _ in 1 2 3 4 5 6; do
+    code="$(curl -sS -m 30 -o "$out" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+      -H 'content-type: application/json' --data-binary @- "$api/agent/enroll" <<<"$info" 2>/dev/null || true)"
+    [[ "$code" == 000 || "$code" == 429 || "$code" == 5* ]] || break
+    sleep 10
+  done
+  case "$code" in
+    201) ;;
+    409) rm -f "$out"; die "The account API refused this server's address ($ADDRESS): one of its servers in the same range was blocked recently. Get a new IP (or another server) and a new enrollment token." ;;
+    403) rm -f "$out"; die "The account API didn't accept that enrollment token (already used, or expired)." ;;
+    *) local why; why="$(head -c 300 "$out")"; rm -f "$out"; die "Enrolling failed (HTTP ${code:-no answer}) ${why}" ;;
+  esac
+  id="$(jq -r '.server_id // empty' "$out")"
+  agent="$(jq -r '.agent_token // empty' "$out")"
+  rm -f "$out"
+  [[ "$id" =~ ^[A-Za-z0-9_-]{1,64}$ && "$agent" == umbs_* ]] || die "Unexpected answer from the account API."
+  ok "Enrolled as \"$id\""
+  fleet_join "$api" "$id" "$agent"
+}
+
+# Tells the account API this server's new address (after `umbra address` on a fleet server)
+fleet_report_address() {
+  local token out
+  token="$(cat "$FLEET_TOKEN" 2>/dev/null || true)"
+  [[ -n "$token" ]] || { warn "No fleet token here: the account API still has the old address."; return 0; }
+  if out="$(curl -fsS -m 20 --retry 3 --retry-delay 3 -X POST -H "Authorization: Bearer $token" -H 'content-type: application/json' \
+    --data-binary @- "$FLEET_API/agent/address" <<<"$(jq -n --arg host "$ADDRESS" '{host: $host}')")"; then
+    ok "The account API now hands out $ADDRESS: apps switch at their next refresh (within 30 minutes)"
+    if [[ "$(jq -r '.blocked_range' <<<"$out" 2>/dev/null)" == true ]]; then
+      warn "One of the fleet's servers in this address's range was blocked lately; this address may be blocked too."
+    fi
+  else
+    warn "Couldn't tell the account API about the new address. Run this again once it's reachable."
+  fi
 }
 
 # Applies the account API's customer list to the running Xray, then reports data used.
@@ -1236,12 +1295,13 @@ cmd_fleet() {
   local sub="${1:-status}"
   shift || true
   case "$sub" in
+    enroll) fleet_enroll "$@" ;;
     info) fleet_info "$@" ;;
     join) fleet_join "$@" ;;
     sync) fleet_sync ;;
     status) fleet_status ;;
     leave) fleet_leave ;;
-    *) die "Unknown fleet command. Try: sudo umbra fleet info|join|sync|status|leave" ;;
+    *) die "Unknown fleet command. Try: sudo umbra fleet enroll|info|join|sync|status|leave" ;;
   esac
 }
 
@@ -1334,7 +1394,7 @@ cmd_help() {
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
     hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
-    fleet …            run as an Umbra Cloud server: info, join, sync, status, leave
+    fleet …            run as an Umbra Cloud server: enroll, info, join, sync, status, leave
     onboarding …       only reach the account API (for signing up from blocked places): on, off, info
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service

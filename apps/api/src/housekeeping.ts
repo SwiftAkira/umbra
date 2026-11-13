@@ -4,6 +4,8 @@
  *   handled Paddle event ids   30 days   (Paddle retries a failed webhook for a few days)
  *   exposures                  3 months  (enough to spot accounts that keep burning servers)
  *   data used per month        3 months  (only the current month counts; a little history helps support)
+ *   fleet history              expired enrollments, finished rotations after 90 days, blocked
+ *                              /24s after 60 days (servers only, nothing about customers)
  */
 import type { Store } from "./store.ts";
 
@@ -21,6 +23,7 @@ export function pruneOld(store: Store, nowMs: number) {
     eventsBefore: ymd(nowMs - 30 * DAY_MS),
     exposuresBefore: monthBefore(nowMs, 3),
     usageBefore: monthBefore(nowMs, 3),
+    nowSec: Math.floor(nowMs / 1000),
   });
 }
 

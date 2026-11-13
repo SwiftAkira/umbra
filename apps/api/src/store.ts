@@ -11,6 +11,9 @@
  *   paddle_events  ids of webhooks already handled, so a retry is never applied twice
  *   onboarding_servers  servers that only reach this API and the checkout: built into the app
  *                  for signing up, paying and getting fresh servers when nothing else works
+ *   enrollments    single-use tokens a new server trades for its agent token
+ *   rotations      servers being replaced by new ones (new address), step by step
+ *   blocked_ranges /24s where one of our servers got blocked, so a new server avoids them
  *
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
@@ -61,9 +64,42 @@ CREATE TABLE IF NOT EXISTS servers (
   active      INTEGER NOT NULL DEFAULT 1,
   agent_token_hash TEXT UNIQUE,
   last_seen   INTEGER,
-  alerted     INTEGER NOT NULL DEFAULT 0
+  alerted     INTEGER NOT NULL DEFAULT 0,
+  retire_at   INTEGER,
+  provider    TEXT,
+  provider_id TEXT,
+  region      TEXT,
+  size        TEXT,
+  blocked_at  INTEGER,
+  born_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS servers_group ON servers(group_id);
+CREATE TABLE IF NOT EXISTS enrollments (
+  token_hash  TEXT PRIMARY KEY,
+  server_id   TEXT NOT NULL,
+  group_id    TEXT NOT NULL,
+  group_label TEXT NOT NULL,
+  premium     INTEGER NOT NULL DEFAULT 0,
+  expires_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rotations (
+  id              TEXT PRIMARY KEY,
+  old_server      TEXT NOT NULL,
+  new_server      TEXT NOT NULL,
+  group_id        TEXT NOT NULL,
+  reason          TEXT NOT NULL,
+  state           TEXT NOT NULL,
+  provider        TEXT NOT NULL,
+  new_provider_id TEXT,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  started_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  note            TEXT
+);
+CREATE TABLE IF NOT EXISTS blocked_ranges (
+  prefix     TEXT PRIMARY KEY,
+  blocked_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage (
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   month      TEXT NOT NULL,
@@ -110,7 +146,8 @@ export interface Device {
   createdDay: string;
 }
 
-export interface Server {
+/** What a server tells the API about itself (`umbra fleet info`), plus where it goes */
+export interface ServerInfo {
   id: string;
   groupId: string;
   name: string;
@@ -125,6 +162,43 @@ export interface Server {
   hopPorts: string | null;
   premium: boolean;
   active: boolean;
+}
+
+/** Where a server runs, so it can be replaced by a new one (with a new address) automatically */
+export interface Placement {
+  provider: string;
+  providerId: string;
+  region: string;
+  size: string;
+}
+
+export interface Server extends ServerInfo {
+  /** Set while draining: no longer handed out, its customers stay connected until then */
+  retireAt: number | null;
+  placement: Placement | null;
+  /** When apps' reports said it can't be reached (likely blocked) */
+  blockedAt: number | null;
+  bornAt: number | null;
+  joined: boolean;
+  lastSeen: number | null;
+  alerted: boolean;
+}
+
+export type RotationState = "creating" | "waiting" | "draining" | "done" | "failed";
+
+export interface Rotation {
+  id: string;
+  oldServer: string;
+  newServer: string;
+  groupId: string;
+  reason: "scheduled" | "blocked" | "manual";
+  state: RotationState;
+  provider: string;
+  newProviderId: string | null;
+  attempts: number;
+  startedAt: number;
+  updatedAt: number;
+  note: string | null;
 }
 
 type Row = Record<string, unknown>;
@@ -167,7 +241,39 @@ const toServer = (r: Row): Server => ({
   hopPorts: strOrNull(r.hop_ports),
   premium: Number(r.premium) === 1,
   active: Number(r.active) === 1,
+  retireAt: numOrNull(r.retire_at),
+  placement:
+    r.provider && r.provider_id && r.region && r.size
+      ? { provider: str(r.provider), providerId: str(r.provider_id), region: str(r.region), size: str(r.size) }
+      : null,
+  blockedAt: numOrNull(r.blocked_at),
+  bornAt: numOrNull(r.born_at),
+  joined: r.agent_token_hash !== null && r.agent_token_hash !== undefined,
+  lastSeen: numOrNull(r.last_seen),
+  alerted: Number(r.alerted) === 1,
 });
+
+const toRotation = (r: Row): Rotation => ({
+  id: str(r.id),
+  oldServer: str(r.old_server),
+  newServer: str(r.new_server),
+  groupId: str(r.group_id),
+  reason: str(r.reason) as Rotation["reason"],
+  state: str(r.state) as RotationState,
+  provider: str(r.provider),
+  newProviderId: strOrNull(r.new_provider_id),
+  attempts: Number(r.attempts),
+  startedAt: Number(r.started_at),
+  updatedAt: Number(r.updated_at),
+  note: strOrNull(r.note),
+});
+
+/** The /24 an IPv4 address is in ("203.0.113"), or null for anything else */
+export function ipv4Range(host: string): string | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m || m.slice(1).some((p) => Number(p) > 255)) return null;
+  return `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
+}
 
 export class Store {
   readonly db: DatabaseSync;
@@ -186,12 +292,21 @@ export class Store {
         ["agent_token_hash", "TEXT"],
         ["last_seen", "INTEGER"],
         ["alerted", "INTEGER NOT NULL DEFAULT 0"],
+        ["retire_at", "INTEGER"],
+        ["provider", "TEXT"],
+        ["provider_id", "TEXT"],
+        ["region", "TEXT"],
+        ["size", "TEXT"],
+        ["blocked_at", "INTEGER"],
+        ["born_at", "INTEGER"],
       ],
     };
     for (const [table, columns] of Object.entries(added)) {
       const have = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((r) => String(r.name)));
       for (const [name, type] of columns) if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
     }
+    // Servers from before born_at count from now (for scheduled rotation)
+    this.db.exec("UPDATE servers SET born_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE born_at IS NULL");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS servers_agent_token ON servers(agent_token_hash)");
   }
 
@@ -306,12 +421,12 @@ export class Store {
 
   /* servers ----------------------------------------------------------- */
 
-  upsertServer(s: Server, groupLabel: string): void {
+  upsertServer(s: ServerInfo, groupLabel: string, nowSec: number): void {
     this.run("INSERT INTO server_groups (id, label) VALUES (?, ?) ON CONFLICT(id) DO NOTHING", s.groupId, groupLabel);
     this.run(
       `INSERT INTO servers (id, group_id, name, host, port, reality_sni, reality_pbk, reality_sid, xhttp_path,
-         hy2_obfs, hy2_pin, hop_ports, premium, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         hy2_obfs, hy2_pin, hop_ports, premium, active, born_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET group_id = excluded.group_id, name = excluded.name, host = excluded.host,
          port = excluded.port, reality_sni = excluded.reality_sni, reality_pbk = excluded.reality_pbk,
          reality_sid = excluded.reality_sid, xhttp_path = excluded.xhttp_path, hy2_obfs = excluded.hy2_obfs,
@@ -330,7 +445,175 @@ export class Store {
       s.hopPorts,
       s.premium ? 1 : 0,
       s.active ? 1 : 0,
+      nowSec,
     );
+  }
+
+  serverById(id: string): Server | null {
+    const r = this.get("SELECT * FROM servers WHERE id = ?", id);
+    return r ? toServer(r) : null;
+  }
+
+  /** Every server, for the admin, the monitor and rotation */
+  allServers(): Server[] {
+    return this.all("SELECT * FROM servers ORDER BY group_id, id").map(toServer);
+  }
+
+  setPlacement(serverId: string, p: Placement | null): boolean {
+    return (
+      this.run(
+        "UPDATE servers SET provider = ?, provider_id = ?, region = ?, size = ? WHERE id = ?",
+        p?.provider ?? null,
+        p?.providerId ?? null,
+        p?.region ?? null,
+        p?.size ?? null,
+        serverId,
+      ) > 0
+    );
+  }
+
+  /** A server's own new address (it changed IP in place) */
+  setHost(serverId: string, host: string): void {
+    this.run("UPDATE servers SET host = ? WHERE id = ?", host, serverId);
+  }
+
+  /**
+   * Starts draining: the server leaves the lists now, and keeps its customers until `retireAt`
+   * (so apps that are connected move over to the group's other servers at their next refresh).
+   * An earlier `retireAt` than one already set wins.
+   */
+  drainServer(serverId: string, retireAt: number): boolean {
+    return (
+      this.run(
+        "UPDATE servers SET retire_at = MIN(COALESCE(retire_at, ?), ?) WHERE id = ? AND active = 1",
+        retireAt,
+        retireAt,
+        serverId,
+      ) > 0
+    );
+  }
+
+  /** Retires drained servers whose time has come; returns how many */
+  retireDrained(nowSec: number): number {
+    return this.run("UPDATE servers SET active = 0 WHERE active = 1 AND retire_at IS NOT NULL AND retire_at <= ?", nowSec);
+  }
+
+  /** Marks a server as (likely) blocked and remembers its /24; true the first time */
+  markBlocked(serverId: string, nowSec: number): boolean {
+    const s = this.serverById(serverId);
+    if (!s || s.blockedAt !== null) return false;
+    this.run("UPDATE servers SET blocked_at = ? WHERE id = ?", nowSec, serverId);
+    const range = ipv4Range(s.host);
+    if (range) {
+      this.run(
+        "INSERT INTO blocked_ranges (prefix, blocked_at) VALUES (?, ?) ON CONFLICT(prefix) DO UPDATE SET blocked_at = excluded.blocked_at",
+        range,
+        nowSec,
+      );
+    }
+    return true;
+  }
+
+  clearBlocked(serverId: string): boolean {
+    return this.run("UPDATE servers SET blocked_at = NULL WHERE id = ?", serverId) > 0;
+  }
+
+  /** True if a server of ours was blocked in this address's /24 since `sinceSec` */
+  inBlockedRange(host: string, sinceSec: number): boolean {
+    const range = ipv4Range(host);
+    return !!range && !!this.get("SELECT 1 FROM blocked_ranges WHERE prefix = ? AND blocked_at >= ?", range, sinceSec);
+  }
+
+  /** Paying accounts in a group (to judge how many "can't reach it" reports mean blocked) */
+  payingAccountsInGroup(groupId: string, nowSec: number): number {
+    const r = this.get("SELECT COUNT(*) AS n FROM accounts WHERE group_id = ? AND access_until > ?", groupId, nowSec);
+    return r ? Number(r.n) : 0;
+  }
+
+  /* enrollments --------------------------------------------------------- */
+
+  createEnrollment(e: { tokenHash: string; serverId: string; groupId: string; groupLabel: string; premium: boolean; expiresAt: number }): void {
+    this.run(
+      "INSERT INTO enrollments (token_hash, server_id, group_id, group_label, premium, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      e.tokenHash,
+      e.serverId,
+      e.groupId,
+      e.groupLabel,
+      e.premium ? 1 : 0,
+      e.expiresAt,
+    );
+  }
+
+  /** Uses up an enrollment token: what it was made for, or null if unknown or expired */
+  takeEnrollment(tokenHash: string, nowSec: number): { serverId: string; groupId: string; groupLabel: string; premium: boolean } | null {
+    const r = this.get("SELECT * FROM enrollments WHERE token_hash = ?", tokenHash);
+    if (!r) return null;
+    this.run("DELETE FROM enrollments WHERE token_hash = ?", tokenHash);
+    if (Number(r.expires_at) <= nowSec) return null;
+    return { serverId: str(r.server_id), groupId: str(r.group_id), groupLabel: str(r.group_label), premium: Number(r.premium) === 1 };
+  }
+
+  hasEnrollment(serverId: string): boolean {
+    return !!this.get("SELECT 1 FROM enrollments WHERE server_id = ?", serverId);
+  }
+
+  deleteEnrollments(serverId: string): void {
+    this.run("DELETE FROM enrollments WHERE server_id = ?", serverId);
+  }
+
+  /* rotations ------------------------------------------------------------ */
+
+  createRotation(r: Rotation): void {
+    this.run(
+      `INSERT INTO rotations (id, old_server, new_server, group_id, reason, state, provider, new_provider_id, attempts,
+         started_at, updated_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      r.id,
+      r.oldServer,
+      r.newServer,
+      r.groupId,
+      r.reason,
+      r.state,
+      r.provider,
+      r.newProviderId,
+      r.attempts,
+      r.startedAt,
+      r.updatedAt,
+      r.note,
+    );
+  }
+
+  updateRotation(r: Rotation): void {
+    this.run(
+      `UPDATE rotations SET new_server = ?, state = ?, new_provider_id = ?, attempts = ?, updated_at = ?, note = ? WHERE id = ?`,
+      r.newServer,
+      r.state,
+      r.newProviderId,
+      r.attempts,
+      r.updatedAt,
+      r.note,
+      r.id,
+    );
+  }
+
+  openRotations(): Rotation[] {
+    return this.all("SELECT * FROM rotations WHERE state IN ('creating', 'waiting', 'draining') ORDER BY started_at, id").map(toRotation);
+  }
+
+  recentRotations(limit: number): Rotation[] {
+    return this.all("SELECT * FROM rotations ORDER BY started_at DESC, id DESC LIMIT ?", limit).map(toRotation);
+  }
+
+  /** True if replacing this server failed since then (rotation waits before trying again) */
+  rotationFailedSince(serverId: string, sinceSec: number): boolean {
+    return !!this.get("SELECT 1 FROM rotations WHERE old_server = ? AND state = 'failed' AND updated_at >= ?", serverId, sinceSec);
+  }
+
+  /** Rotations of a group started since then, for the cap on how often a group is rotated */
+  groupRotationsSince(groupId: string, sinceSec: number, reason?: Rotation["reason"]): number {
+    const r = reason
+      ? this.get("SELECT COUNT(*) AS n FROM rotations WHERE group_id = ? AND started_at >= ? AND reason = ?", groupId, sinceSec, reason)
+      : this.get("SELECT COUNT(*) AS n FROM rotations WHERE group_id = ? AND started_at >= ?", groupId, sinceSec);
+    return r ? Number(r.n) : 0;
   }
 
   serverByAgentToken(hash: string): Server | null {
@@ -341,21 +624,6 @@ export class Store {
   /** Notes that a server's agent checked in (only servers are tracked, never customers) */
   touchServer(serverId: string, nowSec: number): void {
     this.run("UPDATE servers SET last_seen = ? WHERE id = ?", nowSec, serverId);
-  }
-
-  /** Every server with when its agent last checked in, for the admin and the monitor */
-  serverStatus(): { id: string; groupId: string; name: string; host: string; premium: boolean; active: boolean; joined: boolean; lastSeen: number | null; alerted: boolean }[] {
-    return this.all("SELECT * FROM servers ORDER BY group_id, id").map((r) => ({
-      id: str(r.id),
-      groupId: str(r.group_id),
-      name: str(r.name),
-      host: str(r.host),
-      premium: Number(r.premium) === 1,
-      active: Number(r.active) === 1,
-      joined: r.agent_token_hash !== null,
-      lastSeen: numOrNull(r.last_seen),
-      alerted: Number(r.alerted) === 1,
-    }));
   }
 
   setAlerted(serverId: string, alerted: boolean): void {
@@ -412,7 +680,7 @@ export class Store {
 
   activeServers(groupId: string, includePremium: boolean): Server[] {
     return this.all(
-      "SELECT * FROM servers WHERE group_id = ? AND active = 1 AND (premium = 0 OR ?) ORDER BY name, id",
+      "SELECT * FROM servers WHERE group_id = ? AND active = 1 AND retire_at IS NULL AND (premium = 0 OR ?) ORDER BY name, id",
       groupId,
       includePremium ? 1 : 0,
     ).map(toServer);
@@ -423,7 +691,7 @@ export class Store {
     const r = this.get(
       `SELECT g.id, (SELECT COUNT(*) FROM accounts a WHERE a.group_id = g.id) AS n
        FROM server_groups g
-       WHERE EXISTS (SELECT 1 FROM servers s WHERE s.group_id = g.id AND s.active = 1 AND s.premium = 0)
+       WHERE EXISTS (SELECT 1 FROM servers s WHERE s.group_id = g.id AND s.active = 1 AND s.retire_at IS NULL AND s.premium = 0)
        ORDER BY n, g.id LIMIT 1`,
     );
     return r ? str(r.id) : null;
@@ -497,11 +765,23 @@ export class Store {
    * ones matter for spotting accounts that burn servers), and data used in months before
    * `usageBefore` (only the current month counts towards a limit).
    */
-  prune(o: { eventsBefore: string; exposuresBefore: string; usageBefore: string }): { events: number; exposures: number; usage: number } {
+  prune(o: { eventsBefore: string; exposuresBefore: string; usageBefore: string; nowSec: number }): {
+    events: number;
+    exposures: number;
+    usage: number;
+    fleet: number;
+  } {
+    const day = 86400;
     return {
       events: this.run("DELETE FROM paddle_events WHERE received_day < ?", o.eventsBefore),
       exposures: this.run("DELETE FROM exposures WHERE first_month < ?", o.exposuresBefore),
       usage: this.run("DELETE FROM usage WHERE month < ?", o.usageBefore),
+      // Server-side history only: expired enrollments, finished rotations after 90 days,
+      // blocked /24s after 60 (a range can be clean again by then)
+      fleet:
+        this.run("DELETE FROM enrollments WHERE expires_at <= ?", o.nowSec) +
+        this.run("DELETE FROM rotations WHERE state IN ('done', 'failed') AND updated_at < ?", o.nowSec - 90 * day) +
+        this.run("DELETE FROM blocked_ranges WHERE blocked_at < ?", o.nowSec - 60 * day),
     };
   }
 }
