@@ -77,8 +77,9 @@ crackdown mode and list accounts that reported outages. Three things have to hol
    Or list the addresses you work from (`UMBRA_ADMIN_ALLOW="loopback, 203.0.113.7"`) and call
    `https://api.example.com/internal/…` directly. Everything else gets `403` before the token is
    even looked at. deploy/Caddyfile has the same check ready for the proxy, as a second lock.
-2. **It carries a token:** `UMBRA_ADMIN_TOKEN`, or `UMBRA_ADMIN_READ_TOKEN` for `GET` only. Ten
-   wrong tokens from an address and it's ignored for an hour; the owners get an alert.
+2. **It carries a token:** `UMBRA_ADMIN_TOKEN`, or `UMBRA_ADMIN_READ_TOKEN` for `GET` only. After
+   ten wrong tokens an address isn't listened to (one more try every six minutes), right token
+   or not; the owners get an alert.
 3. **Changes are written down:** `GET /internal/audit` lists the last 200 (when, what, the
    answer, from which address, with which token), kept half a year. They also go to the log.
 
@@ -128,12 +129,18 @@ curl https://api.example.com/health   # {"ok":true}
   encrypted (for example with [age](https://age-encryption.org)), and keep `UMBRA_PEPPER` in a
   password manager: never in the same place as the copies.
 - **The service is locked down:** its own user, read-only system, no new privileges, only network
-  sockets; the backup job has no network at all. Caddy writes no access log.
+  sockets; the backup job has no network at all. Caddy writes no access log, and no client
+  addresses on errors either.
+- **Admin calls** (`/internal/…`) only work from this server unless you set `UMBRA_ADMIN_ALLOW`:
+  see [The admin endpoints](#the-admin-endpoints).
+- **Don't put a CDN in front of the API** without changing how the caller's address is found: the
+  API (and Caddy) would see the CDN's address for everyone, and the per-address limits and the
+  admin address check go by it.
 - **Paddle:** create the six prices (three plans × month/year) and the three trip passes
   (one-off prices: 1 week, 2 weeks, 1 month) and put their ids in `UMBRA_PADDLE_PRICES`. Add a
   notification destination `https://api.example.com/webhooks/paddle` for the `subscription.*`
-  events and `transaction.completed` (trip passes), and put its secret key in
-  `PADDLE_WEBHOOK_SECRET`. For recovery,
+  events, `transaction.completed` (trip passes) and `adjustment.created` / `adjustment.updated`
+  (refunds and chargebacks), and put its secret key in `PADDLE_WEBHOOK_SECRET`. For recovery,
   Manage subscription and plan changes, an API key in `PADDLE_API_KEY` with `transaction.read`,
   `customer.read`, `customer_portal_session.write`, `subscription.read` and `subscription.write`. The website's
   checkout page needs the client-side token (repository variable `PADDLE_CLIENT_TOKEN`), and Paddle
@@ -144,7 +151,7 @@ curl https://api.example.com/health   # {"ok":true}
 | | | |
 | --- | --- | --- |
 | `POST /v1/accounts` | | New account → `{account_number}`, shown once |
-| `POST /v1/login` | `{account_number, device_name, platform, replace_device_id?}` | → `{device_token, device, account}`. At the device limit: `409 device_limit` with the devices, so one can be replaced. |
+| `POST /v1/login` | `{account_number, device_name, platform, replace_device_id?}` | → `{device_token, device, account}`. At the device limit: `409 device_limit` with the devices, so one can be replaced. At most 10 new devices per account an hour and 30 a day (each device that leaves restarts Turbo for its group's servers). |
 | `GET /v1/account` | Bearer device token | Plan, billing period, access, devices (each with `linked`: added with a code), data used this month, `owner` (this device signed in with the account number), `manage` (the subscription can be managed in Paddle's portal, by an owner's device), `data.extra_bytes` (the promise's extra data, included in `limit_bytes`), and `outage` (`month_minutes`, `down_days` that count, `max_down_days`, `extra_bytes_per_day`) |
 | `POST /v1/account/outage` | Bearer device token | `{days: {"2026-11-13": 95, …}}`: minutes per day (UTC) this device wanted Umbra Cloud and nothing got through while the network worked, each a running total; the API keeps the most any device reported. Last 40 days, 0–1440 each, 30 reports per account per hour. A day only counts as far as it has passed and the account had paid for it; the rest is dropped without an error. Each new full day down in a month (up to the cap) adds the plan's extra data and free days and alerts the owners. → `{month_minutes}` |
 | `POST /v1/account/portal` | Bearer device token (owner) | `{url}`: a signed-in link to Paddle's customer portal for this subscription (cancel, change the card, invoices) |

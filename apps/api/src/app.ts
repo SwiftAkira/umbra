@@ -280,6 +280,11 @@ export function createApp({
   const outagesPerAccount = new RateLimiter(30, 3600_000, now);
   // Codes for adding a device: a few per account per hour
   const linksPerAccount = new RateLimiter(10, 3600_000, now);
+  // Devices signed in per account. Every device that leaves makes its group's servers restart
+  // their Turbo inbound (an open session outlives its user otherwise), which drops everyone on
+  // Turbo there for a moment: signing in and out in a loop must not be a way to do that to others
+  const devicesPerAccount = new RateLimiter(10, 3600_000, now);
+  const devicesPerAccountDay = new RateLimiter(30, 86400_000, now);
   // Wrong admin tokens: a few per address, then not even looked at
   const adminFailPerIp = new RateLimiter(10, 3600_000, now);
   // Accounts already flagged this month for reporting more down days than the cap (memory only)
@@ -457,6 +462,7 @@ export function createApp({
     const name = typeof body?.device_name === "string" && body.device_name.trim() ? body.device_name.trim().slice(0, 40) : "Device";
     const platform = typeof body?.platform === "string" && PLATFORMS.has(body.platform) ? body.platform : "other";
     const replace = typeof body?.replace_device_id === "string" ? body.replace_device_id : null;
+    if (!devicesPerAccount.available(account.id) || !devicesPerAccountDay.available(account.id)) return c.json({ error: "slow_down" }, 429);
 
     const out = store.tx(() => {
       // With a code, only a device that came in with a code itself can be pushed out: the
@@ -477,6 +483,8 @@ export function createApp({
         linked: o.linked,
       };
       store.createDevice(device, hashToken(token));
+      devicesPerAccount.take(account.id);
+      devicesPerAccountDay.take(account.id);
       o.done?.();
       return { full: false as const, token, device };
     });
