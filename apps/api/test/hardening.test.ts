@@ -416,6 +416,29 @@ describe("limits that can't be turned against everyone", () => {
   });
 });
 
+describe("signing devices in and out", () => {
+  it("can't be done in a loop (every device that leaves restarts Turbo for its whole group)", async () => {
+    const t = harness();
+    const c = await t.customer(); // one device signed in
+    const cycle = async () => {
+      const l = await t.call("POST", "/v1/login", { body: { account_number: c.number, device_name: "Loop" } });
+      if (l.status === 201) await t.call("DELETE", `/v1/devices/${l.json.device.id}`, { token: c.token });
+      return l.status;
+    };
+    for (let i = 0; i < 9; i++) expect(await cycle()).toBe(201);
+    expect(await cycle()).toBe(429); // ten an hour, the first sign-in included
+    // Other accounts aren't held back, and the hour passes
+    t.ip = "203.0.113.2";
+    expect((await t.call("POST", "/v1/login", { body: { account_number: (await t.customer()).number } })).status).toBe(201);
+    t.clock += 3600_000;
+    expect(await cycle()).toBe(201);
+    // Hitting the device limit isn't a sign-in: it doesn't count
+    const unpaid = (await t.call("POST", "/v1/accounts")).json.account_number as string;
+    for (let i = 0; i < 2; i++) expect((await t.call("POST", "/v1/login", { body: { account_number: unpaid } })).status).toBe(201);
+    for (let i = 0; i < 15; i++) expect((await t.call("POST", "/v1/login", { body: { account_number: unpaid } })).status).toBe(409);
+  });
+});
+
 describe("putting new accounts into groups", () => {
   async function groupsOf(t: T, count: number) {
     const seen: string[] = [];
