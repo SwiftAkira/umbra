@@ -28,6 +28,7 @@ const config: Config = {
   trustProxy: false,
   paddleApiKey: null,
   paddleSandbox: false,
+  checkoutUrl: "https://umbra.example/checkout/",
 };
 
 const DAY = 24 * 3600;
@@ -328,7 +329,11 @@ describe("paddle", () => {
   it("gives the app what it needs to open the checkout", async () => {
     const { json } = await login(await signup());
     const r = await call("GET", "/v1/checkout?plan=umbra&billing=year", { token: json.device_token });
-    expect(r.json).toEqual({ price_id: "pri_umbra_y", custom_data: { account_id: json.account.account_id } });
+    expect(r.json).toEqual({
+      price_id: "pri_umbra_y",
+      custom_data: { account_id: json.account.account_id },
+      url: `https://umbra.example/checkout/?price=pri_umbra_y&account=${json.account.account_id}&plan=umbra&billing=year`,
+    });
     expect((await call("GET", "/v1/checkout?plan=gold", { token: json.device_token })).status).toBe(404);
   });
 });

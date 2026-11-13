@@ -329,7 +329,12 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
     const billing = c.req.query("billing") ?? "month";
     for (const [priceId, p] of config.prices) {
       if (p.plan === plan && p.billing === billing) {
-        return c.json({ price_id: priceId, custom_data: { account_id: me.account.id } });
+        // The website's checkout page opens Paddle with these; the app just opens the url
+        const url = new URL(config.checkoutUrl);
+        for (const [k, v] of Object.entries({ price: priceId, account: me.account.id, plan: p.plan, billing: p.billing })) {
+          url.searchParams.set(k, v);
+        }
+        return c.json({ price_id: priceId, custom_data: { account_id: me.account.id }, url: url.toString() });
       }
     }
     return c.json({ error: "unknown_plan" }, 404);

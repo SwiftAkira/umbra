@@ -1,0 +1,129 @@
+/* The checkout page: one plan card, one button, Paddle's overlay does the rest */
+
+.checkout {
+  max-width: 640px;
+  padding-top: clamp(120px, 18vh, 180px);
+  padding-bottom: 96px;
+  display: grid;
+  gap: 24px;
+}
+
+.checkout__title {
+  margin: 0;
+  font-size: clamp(34px, 6vw, 56px);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  font-weight: 640;
+  text-wrap: balance;
+}
+
+.checkout__plan {
+  border: 1px solid var(--line-2);
+  border-radius: 18px;
+  background: var(--bg-2);
+  padding: 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.checkout__plan[hidden] {
+  display: none;
+}
+
+.checkout__plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.checkout__plan h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.checkout__price {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 22px;
+  color: var(--clay);
+}
+
+.checkout__price small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.checkout__tagline {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.checkout__features {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.checkout__features li {
+  display: flex;
+  gap: 10px;
+  color: var(--ink-2);
+}
+
+.checkout__features li::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 0.55em;
+  border-radius: 50%;
+  background: var(--clay);
+}
+
+.checkout__actions .btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.checkout__status {
+  margin: 0;
+  min-height: 1.5em;
+  color: var(--muted);
+}
+
+.checkout__status[data-tone="good"] {
+  color: var(--sage);
+}
+
+.checkout__status[data-tone="bad"] {
+  color: var(--danger);
+}
+
+.checkout__notes {
+  margin: 16px 0 0;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.checkout__notes b {
+  color: var(--ink-2);
+  font-weight: 560;
+}
+
+/* .btn sets display, which would otherwise win over the hidden attribute */
+.checkout [hidden] {
+  display: none !important;
+}
