@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { PLANS as API_PLANS } from "../../api/src/plans";
+import { paddleEnvironment, PLANS, readCheckoutLink } from "../src/checkout-params";
+
+const price = "pri_01h04vsbhqc62t8hmd4z3b578c";
+const account = "acc_0123456789abcdef01234567";
+
+describe("readCheckoutLink", () => {
+  it("reads what the app puts in the link", () => {
+    expect(readCheckoutLink(`?price=${price}&account=${account}&plan=umbra&billing=year`)).toEqual({
+      ok: true,
+      link: { priceId: price, accountId: account, plan: "umbra", billing: "year" },
+    });
+  });
+
+  it("works without the optional plan and billing", () => {
+    expect(readCheckoutLink(`?price=${price}&account=${account}&plan=gold`)).toEqual({
+      ok: true,
+      link: { priceId: price, accountId: account, plan: null, billing: null },
+    });
+  });
+
+  it("refuses links that aren't from the app", () => {
+    expect(readCheckoutLink("")).toEqual({ ok: false, reason: "missing" });
+    expect(readCheckoutLink(`?price=${price}`)).toEqual({ ok: false, reason: "invalid" });
+    expect(readCheckoutLink(`?price=pri_x&account=${account}`)).toEqual({ ok: false, reason: "invalid" });
+    // never an account number, never anything that could be injected into the page
+    expect(readCheckoutLink(`?price=${price}&account=1234567890123456`)).toEqual({ ok: false, reason: "invalid" });
+    expect(readCheckoutLink(`?price=${price}&account=acc_<script>`)).toEqual({ ok: false, reason: "invalid" });
+  });
+});
+
+describe("paddleEnvironment", () => {
+  it("tells sandbox and live tokens apart", () => {
+    expect(paddleEnvironment("test_7d279f61a3499fed520f7cd8c08")).toBe("sandbox");
+    expect(paddleEnvironment("live_7d279f61a3499fed520f7cd8c08")).toBe("production");
+    expect(paddleEnvironment("")).toBeNull();
+    expect(paddleEnvironment(undefined)).toBeNull();
+    expect(paddleEnvironment("pdl_secret_api_key")).toBeNull(); // an API key must never end up here
+  });
+});
+
+describe("PLANS", () => {
+  it("matches what the account API enforces", () => {
+    for (const [id, api] of Object.entries(API_PLANS)) {
+      const page = PLANS[id as keyof typeof PLANS];
+      expect(page.name).toBe(api.name);
+      expect(page.features).toContain(`${api.devices} devices`);
+      const gb = api.monthlyBytes === null ? null : api.monthlyBytes / 1_000_000_000;
+      expect(page.features[0]).toBe(gb === null ? "Unlimited (fair use)" : `${gb} GB a month`);
+    }
+  });
+});

@@ -34,6 +34,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_PADDLE_PRICES` | JSON: Paddle price id → `"<penumbra\|umbra\|totality>:<month\|year>"` |
 | `PADDLE_API_KEY` | Optional. Paddle API key with read access to transactions and customers, for account recovery. Without it `/v1/recover` answers 503. |
 | `PADDLE_SANDBOX` | `1` to use Paddle's sandbox (webhooks are the same; the API key and checkout token must be sandbox ones) |
+| `UMBRA_CHECKOUT_URL` | The website's checkout page (default `https://swiftakira.github.io/umbra/checkout/`); `/v1/checkout` returns a link to it |
 | `UMBRA_DB` | SQLite file (default `umbra.db`) |
 | `HOST`, `PORT` | Where to listen (default `127.0.0.1:8080`) |
 | `TRUST_PROXY` | `1` behind a reverse proxy that sets `X-Forwarded-For` (used for rate limits only) |
@@ -51,7 +52,7 @@ no `log` directive), and back up the database and the pepper separately.
 | `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}]}`: share links with this device's credentials, in the installer's format. `402` unpaid, `403` data limit reached. |
 | `DELETE /v1/devices/:id` | Bearer device token | Signs that device out (or this one) |
 | `POST /v1/account/number` | Bearer device token | Swaps the account number for a new one |
-| `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data}` for Paddle checkout |
+| `GET /v1/checkout?plan=&billing=` | Bearer device token | `{price_id, custom_data, url}`: the app opens `url`, the website's checkout page, which opens Paddle's checkout for this account |
 | `POST /v1/recover` | `{email, invoice_number}` | Lost the account number: the invoice number from a Paddle receipt plus the email it was paid with (both checked against Paddle's records) → `{account_number}`, a new one. The old number stops working; devices stay signed in. Every mismatch gets the same `404 no_match`; 5 tries per address per hour. |
 | `POST /webhooks/paddle` | Paddle-Signature | Subscription changes |
 | `GET /agent/users` | Bearer agent token | `{users: [{email, uuid, hy2_password}]}`: who may connect to this server right now (its own group only; premium servers only Totality; a retired server gets nobody) |

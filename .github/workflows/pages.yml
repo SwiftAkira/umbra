@@ -32,6 +32,10 @@ jobs:
         run: pnpm --filter @umbra/web build
         env:
           BASE: /umbra/
+          # Paddle's client-side token for the checkout page (public by design): Settings →
+          # Secrets and variables → Actions → Variables → PADDLE_CLIENT_TOKEN. Without it the
+          # page says payments aren't switched on yet.
+          VITE_PADDLE_CLIENT_TOKEN: ${{ vars.PADDLE_CLIENT_TOKEN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist

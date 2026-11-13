@@ -31,6 +31,8 @@ export interface Config {
   paddleApiKey: string | null;
   /** Use Paddle's sandbox */
   paddleSandbox: boolean;
+  /** The website's checkout page (apps/web/checkout), which opens Paddle's checkout */
+  checkoutUrl: string;
 }
 
 export class ConfigError extends Error {}
@@ -78,5 +80,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: env.TRUST_PROXY === "1",
     paddleApiKey: env.PADDLE_API_KEY || null,
     paddleSandbox: env.PADDLE_SANDBOX === "1",
+    checkoutUrl: env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/",
   };
 }
