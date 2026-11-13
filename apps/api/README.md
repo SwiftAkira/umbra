@@ -99,6 +99,9 @@ curl https://api.example.com/health   # {"ok":true}
 | `POST /agent/usage` | Bearer agent token | `{month?, devices: {<device id>: bytes}}`: traffic since the last report; only devices in this server's group count |
 | `PUT /internal/servers/:id` | Bearer admin token | Add or change a server (group, address, REALITY and Hysteria2 settings, `umbra fleet info` prints them). The first time, or with `new_agent_token: true`, the answer includes the server's `agent_token`, shown once. |
 | `DELETE /internal/servers/:id` | Bearer admin token | Take a server out of the lists; its agent then removes everyone |
+| `PUT /internal/onboarding/:id` | Bearer admin token | Add or change an onboarding server: `{name, host, links}` from `umbra onboarding info`. Never handed to accounts; its address counts as shared for rate limits. |
+| `DELETE /internal/onboarding/:id` | Bearer admin token | Retire an onboarding server |
+| `GET /internal/onboarding` | Bearer admin token | The active onboarding servers and their links, for app builds and the signed backup lists |
 
 ## Built against censors
 

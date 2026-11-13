@@ -18,6 +18,9 @@
  *   Admin (Bearer UMBRA_ADMIN_TOKEN, which never goes on a server):
  *   PUT    /internal/servers/:id        add or change a server; hands out its agent token once
  *   DELETE /internal/servers/:id        take a server out of the lists
+ *   PUT    /internal/onboarding/:id     add or change an onboarding server (its links go into the app)
+ *   DELETE /internal/onboarding/:id     retire one
+ *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
  *
  * Nothing here logs requests. Rate limits keep addresses in memory only.
  */
@@ -473,6 +476,30 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
   app.delete("/internal/servers/:id", (c) =>
     store.retireServer(c.req.param("id")) ? c.body(null, 204) : c.json({ error: "not_found" }, 404),
   );
+
+  // Onboarding servers: never handed to paying accounts; they only reach this API and the
+  // checkout. Their links come from the server itself (`umbra onboarding info`).
+  app.put("/internal/onboarding/:id", async (c) => {
+    const b = await readJson(c);
+    const name = typeof b?.name === "string" && b.name.length <= 60 ? b.name : "";
+    const host = typeof b?.host === "string" && b.host.length <= 255 ? b.host : "";
+    const links = Array.isArray(b?.links) ? b.links : [];
+    const linksOk =
+      links.length >= 1 &&
+      links.length <= 6 &&
+      links.every((l): l is string => typeof l === "string" && /^(vless|hysteria2):\/\/\S{10,2000}$/.test(l));
+    if (!name || !host || !linksOk || !/^[A-Za-z0-9_-]{1,64}$/.test(c.req.param("id"))) {
+      return c.json({ error: "bad_request" }, 400);
+    }
+    store.upsertOnboarding({ id: c.req.param("id"), name, host, links: links as string[], active: b?.active !== false });
+    return c.json({ ok: true });
+  });
+
+  app.delete("/internal/onboarding/:id", (c) =>
+    store.retireOnboarding(c.req.param("id")) ? c.body(null, 204) : c.json({ error: "not_found" }, 404),
+  );
+
+  app.get("/internal/onboarding", (c) => c.json({ servers: store.activeOnboarding() }));
 
   return app;
 }

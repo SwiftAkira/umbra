@@ -9,6 +9,8 @@
  *   exposures      which servers an account has been shown, to spot accounts whose
  *                  servers keep getting blocked (censors signing up to harvest addresses)
  *   paddle_events  ids of webhooks already handled, so a retry is never applied twice
+ *   onboarding_servers  servers that only reach this API and the checkout: built into the app
+ *                  for signing up, paying and getting fresh servers when nothing else works
  *
  * No IP addresses, no connection times, no sites. Dates are kept to the day.
  */
@@ -71,6 +73,13 @@ CREATE TABLE IF NOT EXISTS exposures (
   server_id   TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
   first_month TEXT NOT NULL,
   PRIMARY KEY (account_id, server_id)
+);
+CREATE TABLE IF NOT EXISTS onboarding_servers (
+  id     TEXT PRIMARY KEY,
+  name   TEXT NOT NULL,
+  host   TEXT NOT NULL,
+  links  TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS paddle_events (
   id           TEXT PRIMARY KEY,
@@ -320,7 +329,38 @@ export class Store {
 
   /** True if a request comes from one of our own servers (many customers share its address) */
   isFleetAddress(ip: string): boolean {
-    return !!this.get("SELECT 1 FROM servers WHERE host = ? AND active = 1", ip);
+    return !!this.get(
+      "SELECT 1 FROM servers WHERE host = ? AND active = 1 UNION SELECT 1 FROM onboarding_servers WHERE host = ? AND active = 1",
+      ip,
+      ip,
+    );
+  }
+
+  /* onboarding servers -------------------------------------------------- */
+
+  upsertOnboarding(o: { id: string; name: string; host: string; links: string[]; active: boolean }): void {
+    this.run(
+      `INSERT INTO onboarding_servers (id, name, host, links, active) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, links = excluded.links, active = excluded.active`,
+      o.id,
+      o.name,
+      o.host,
+      JSON.stringify(o.links),
+      o.active ? 1 : 0,
+    );
+  }
+
+  retireOnboarding(id: string): boolean {
+    return this.run("UPDATE onboarding_servers SET active = 0 WHERE id = ?", id) > 0;
+  }
+
+  activeOnboarding(): { id: string; name: string; host: string; links: string[] }[] {
+    return this.all("SELECT * FROM onboarding_servers WHERE active = 1 ORDER BY id").map((r) => ({
+      id: str(r.id),
+      name: str(r.name),
+      host: str(r.host),
+      links: JSON.parse(str(r.links)) as string[],
+    }));
   }
 
   retireServer(id: string): boolean {

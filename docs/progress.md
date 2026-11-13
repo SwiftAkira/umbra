@@ -33,6 +33,16 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Onboarding servers** (`umbra onboarding on|off|info|status`, docs/fleet.md): the server only
+  reaches the listed hosts and ports (account API, checkout page, `*.paddle.com`, plus public DoH
+  on 443) and blocks the rest. Sniffing with `routeOnly: false` makes it connect to the sniffed
+  name, so domain fronting can't reach another address: proven by a control run (with
+  `routeOnly: true` an attacker's client reached a hidden site; with false it gets the allowed
+  host). The API keeps them in `onboarding_servers` (never given to accounts, addresses shared for
+  rate limits; `GET /internal/onboarding` for app builds and backup lists).
+  `apps/server/test/onboarding.sh` in CI. Fixed on the way: settings given with a command
+  (`UMBRA_ONBOARDING_PORTS`) now win over the saved state. The app side (connecting through them
+  when nothing else works) is part of "App integration".
 - **Account API follow-ups:** account recovery (`POST /v1/recover`: invoice number + email from
   the Paddle receipt, checked against Paddle's API, so no email is stored; same answer for every
   mismatch); daily cleanup (webhook ids 30 days, exposures and data use 3 months); the website's
@@ -69,18 +79,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **Onboarding servers** — a few servers built into the app, running the same disguises, that
-   only reach the account API (and the payment page): Xray routing on a separate inbound,
-   everything else blackholed. Used for sign-up, payment and fresh servers from inside China.
-2. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
+1. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
    a monitoring/alert when a server's agent hasn't synced for a while. Notes from the Xray
    experiments are in "Research notes" below.
-3. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
+2. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
    in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
-4. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-5. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+3. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+4. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
    **"before you travel" check** in the app (sign in, connect once, store everything).
-6. **App integration** — sign-in screen with the account number, fetch the server list
+5. **App integration** — sign-in screen with the account number, fetch the server list
    through the tunnel every 15–30 min, show plan/data used, device list.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
@@ -92,9 +99,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-7. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+6. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-8. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+7. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 
