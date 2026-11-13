@@ -37,6 +37,35 @@ const isIp = (h: string) => IPV4_RE.test(h) || h.includes(":");
 /* outbounds                                                           */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Settings a link must never bring along. An XHTTP link's "extra" is free-form JSON that Xray
+ * reads as settings, including a whole second connection ("downloadSettings") with its own TLS
+ * and socket options. Links come from anywhere (a subscription refreshes by itself), so whatever
+ * in there touches this device rather than the connection is left out:
+ *   - masterKeyLog: a file Xray writes TLS secrets to (in whole-device mode Xray runs as root)
+ *   - certificates / certificateFile / keyFile: files Xray reads
+ *   - sockopt / echSockopt: which network interface to bind, which other outbound to dial through
+ */
+const UNSAFE_LINK_SETTINGS = new Set(["masterkeylog", "certificates", "certificatefile", "keyfile", "sockopt", "echsockopt"]);
+
+/**
+ * A link's "extra" without those settings, at any depth. Xray matches setting names without
+ * regard to case (and Go folds a few non-ASCII letters onto ASCII ones), so names are compared
+ * in lower case and names that aren't plain ASCII are dropped: no real setting has one.
+ */
+export function safeExtra(value: unknown, depth = 0): unknown {
+  if (depth > 12) return null;
+  if (Array.isArray(value)) return value.map((v) => safeExtra(v, depth + 1));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([k]) => /^[\x20-\x7e]*$/.test(k) && !UNSAFE_LINK_SETTINGS.has(k.toLowerCase()))
+        .map(([k, v]) => [k, safeExtra(v, depth + 1)]),
+    );
+  }
+  return value;
+}
+
 function tlsSettings(p: ProxyProfile): Json {
   const s = p.security;
   if (s.allowInsecure && !s.pinnedPeerCertSha256) {
@@ -92,7 +121,8 @@ function streamSettings(p: ProxyProfile): Json {
       if (t.mode) x.mode = t.mode;
       // Xray reads everything but host/path/mode from "extra" when a link has one,
       // so our multiplexing goes in there unless the link brings its own.
-      if (t.extra) x.extra = "xmux" in t.extra ? t.extra : { ...t.extra, xmux: XMUX };
+      const extra = t.extra && !Array.isArray(t.extra) ? (safeExtra(t.extra) as Json) : undefined;
+      if (extra) x.extra = "xmux" in extra ? extra : { ...extra, xmux: XMUX };
       else x.xmux = XMUX;
       ss.xhttpSettings = x;
       break;

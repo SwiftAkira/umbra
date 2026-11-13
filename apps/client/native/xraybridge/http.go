@@ -3,6 +3,7 @@ package xraybridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -39,7 +40,26 @@ func clientThrough(inst *core.Instance, timeout time.Duration) *http.Client {
 	tr.DisableKeepAlives = true
 	tr.TLSHandshakeTimeout = timeout
 	tr.ResponseHeaderTimeout = timeout
-	return &http.Client{Transport: tr, Timeout: timeout}
+	return &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: carefulRedirects}
+}
+
+const maxRedirects = 5
+
+// carefulRedirects follows a few redirects at most and never from https to plain http. Only a
+// plain GET is followed at all: a request with a body (signing in sends the account number) is
+// never sent on to wherever a redirect points; its 3xx answer is returned as it is.
+func carefulRedirects(req *http.Request, via []*http.Request) error {
+	first, last := via[0], via[len(via)-1]
+	if first.Method != http.MethodGet || (first.Body != nil && first.Body != http.NoBody) {
+		return http.ErrUseLastResponse
+	}
+	if len(via) > maxRedirects {
+		return errors.New("too many redirects")
+	}
+	if last.URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("a redirect from https to http was refused")
+	}
+	return nil
 }
 
 // The latency probe keeps one warm connection per running instance. Dialing
