@@ -30,6 +30,7 @@ export const testConfig: Config = {
   rotateHours: 0,
   rotateOnBlock: true,
   drainMinutes: 45,
+  corsOrigins: [],
 };
 
 /** A provider that remembers what it was asked, and fails when told to */

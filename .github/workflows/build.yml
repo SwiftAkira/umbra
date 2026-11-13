@@ -98,6 +98,9 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
       DEV_BUILD: ${{ needs.version.outputs.dev }}
+      # Umbra Cloud's account API (docs/testing.md): staging for test builds, the real one for
+      # releases. Unset: the app has no Umbra Cloud (Settings → Advanced can still point it somewhere).
+      VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
       DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -323,6 +326,7 @@ jobs:
         env:
           # Test builds update from the dev-build pre-release; empty means the public feed
           VITE_ANDROID_FEED: ${{ needs.version.outputs.dev == 'true' && 'https://github.com/SwiftAkira/umbra/releases/download/dev-build/android-update.json' || '' }}
+          VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
         run: pnpm tauri android build --apk --target aarch64 armv7
       - name: Sign the APK
         working-directory: apps/client

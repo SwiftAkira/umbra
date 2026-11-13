@@ -47,6 +47,11 @@ export interface Config {
   rotateOnBlock: boolean;
   /** How long a replaced server keeps its customers after it leaves the lists */
   drainMinutes: number;
+  /**
+   * Web origins allowed to call /v1 from a browser (the app's browser preview in the local demo).
+   * The apps themselves don't need this: they send requests natively. Empty in production.
+   */
+  corsOrigins: string[];
 }
 
 export class ConfigError extends Error {}
@@ -118,6 +123,14 @@ function sshKey(key: string | undefined): string | null {
   return key.trim();
 }
 
+function origins(raw: string | undefined): string[] {
+  const list = (raw ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+  for (const o of list) {
+    if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(o)) throw new ConfigError(`UMBRA_CORS_ORIGINS: "${o}" isn't an origin like http://localhost:1420`);
+  }
+  return list;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a port number");
@@ -140,5 +153,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     rotateHours: wholeNumber(env, "UMBRA_ROTATE_HOURS", 0, 0, 24 * 30),
     rotateOnBlock: env.UMBRA_ROTATE_ON_BLOCK !== "0",
     drainMinutes: wholeNumber(env, "UMBRA_DRAIN_MINUTES", 45, 0, 24 * 60),
+    corsOrigins: origins(env.UMBRA_CORS_ORIGINS),
   };
 }

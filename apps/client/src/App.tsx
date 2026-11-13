@@ -7,9 +7,11 @@ import { useDitherReveal } from "./lib/dissolve";
 import { DEMO_LINKS, demoUsageDays } from "./lib/engine/mock";
 import { isTauri } from "./lib/engine/tauri";
 import { Home } from "./screens/Home";
+import { CloudSheet } from "./screens/Cloud";
 import { AddServerSheet, Servers } from "./screens/Servers";
 import { Settings } from "./screens/Settings";
 import { Usage } from "./screens/Usage";
+import { initAccount } from "./store/account";
 import { connect, initEngine, useConnection } from "./store/connection";
 import { initUpdates } from "./store/updates";
 import { useServers } from "./store/servers";
@@ -39,13 +41,18 @@ export function App() {
         if (!Object.keys(useUsage.getState().days).length) useUsage.setState({ days: demoUsageDays() });
       }
       if (q.get("screen")) useUi.getState().go(q.get("screen") as never);
+      if (q.has("cloud")) useUi.getState().openCloud((q.get("cloud") || "welcome") as never);
       void initEngine().then(() => {
+        initAccount();
         if (q.has("connect")) void connect();
       });
       initUpdates(false);
       return;
     }
-    void initEngine().then(() => initUpdates(useConnection.getState().caps?.mobile ?? true));
+    void initEngine().then(() => {
+      initAccount();
+      initUpdates(useConnection.getState().caps?.mobile ?? true);
+    });
   }, []);
 
   return (
@@ -64,6 +71,7 @@ export function App() {
           </main>
         </div>
         <AddServerSheet />
+        <CloudSheet />
         <UpdateBanner />
         <Toasts />
       </div>

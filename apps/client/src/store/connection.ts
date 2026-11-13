@@ -16,7 +16,7 @@ export interface SpeedSample {
   down: number;
 }
 
-interface SessionServer {
+export interface SessionServer {
   tag: string;
   serverId: string;
   name: string;
@@ -74,6 +74,36 @@ export const useConnection = create<ConnectionState>()(() => ({
 
 const set = useConnection.setState;
 const get = useConnection.getState;
+
+/* ------------------------------------------------------------------ */
+/* Hooks for other stores (the account store keeps cloud servers fresh) */
+/* ------------------------------------------------------------------ */
+
+type MetricsListener = (m: XrayMetrics | null, session: SessionServer[]) => void;
+const metricsListeners = new Set<MetricsListener>();
+const connectedListeners = new Set<() => void>();
+
+/** Called every few seconds while connected, with Xray's stats and observatory */
+export function onMetrics(fn: MetricsListener): () => void {
+  metricsListeners.add(fn);
+  return () => metricsListeners.delete(fn);
+}
+
+/** Called whenever the tunnel comes up */
+export function onConnected(fn: () => void): () => void {
+  connectedListeners.add(fn);
+  return () => connectedListeners.delete(fn);
+}
+
+function notifyConnected() {
+  for (const fn of connectedListeners) {
+    try {
+      fn();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Loops                                                               */
@@ -134,6 +164,15 @@ async function statsTick() {
     }
   }
   if (get().state !== "connected") return;
+  if (tickCount % 5 === 0) {
+    for (const fn of metricsListeners) {
+      try {
+        fn(m, get().sessionServers);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }
 
   const now = performance.now();
   const cur = sumProxy(m);
@@ -297,6 +336,7 @@ export async function initEngine() {
         sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
       });
       startLoops();
+      notifyConnected();
       return;
     }
     // Connect at launch if asked to, or if we just restarted into an update while connected
@@ -367,6 +407,7 @@ export async function connect() {
   set({ state: "connected", since: Date.now() });
   haptic("success");
   startLoops();
+  notifyConnected();
 }
 
 export async function disconnect() {

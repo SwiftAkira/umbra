@@ -35,6 +35,7 @@
  */
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
 import type { Config } from "./config.ts";
 import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
@@ -249,6 +250,12 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle, not
   };
 
   app.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
+  if (config.corsOrigins.length) {
+    app.use(
+      "/v1/*",
+      cors({ origin: config.corsOrigins, allowMethods: ["GET", "POST", "DELETE"], allowHeaders: ["authorization", "content-type"], maxAge: 600 }),
+    );
+  }
   app.use("*", async (c, next) => {
     await next();
     c.header("Cache-Control", "no-store");

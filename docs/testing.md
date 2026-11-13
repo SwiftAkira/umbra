@@ -1,0 +1,86 @@
+# Testing Umbra Cloud by hand
+
+Three ways to click through the Umbra Cloud flow (create an account, pay, get servers, sign in
+on another device), from five minutes on your own computer to the real thing.
+
+## 1. On your computer, in the browser (no accounts or servers needed)
+
+Needs [Node.js](https://nodejs.org) 22.18 or newer and [pnpm](https://pnpm.io).
+
+```bash
+git clone https://github.com/SwiftAkira/umbra && cd umbra
+git checkout dev
+pnpm install
+pnpm demo
+```
+
+Then open <http://localhost:1420>. `pnpm demo` starts:
+
+- the real account API, with a fresh database (deleted when you stop the demo with Ctrl+C);
+- three demo servers (Tokyo, Singapore, Seoul) that report some data use every few seconds;
+- a **test checkout** instead of Paddle: its "Pay (test)" button sends the same signed message
+  Paddle would, so the plan switches on exactly as it will for real. No money, no Paddle account;
+- the app, in your browser, pointed at that API.
+
+Things to try:
+
+| What | How |
+| --- | --- |
+| New customer | Home → **Get Umbra Cloud** → Create an account → save the number → pick a plan → Continue to payment → **Pay (test)** in the tab that opens → back in the app it moves on by itself → Connect now |
+| The account | Settings → Umbra Cloud: plan, data used (grows every few seconds), devices, account number (show, copy, get a new one), sign out |
+| Second device | A private window (or another browser) → <http://localhost:1420> → Sign in with an account number |
+| Too many devices | Sign an account that hasn't paid (2 devices) in on a third browser: it asks which device to sign out |
+| Mistakes | A wrong number; 6 new accounts within an hour (the limit is the real one: restart the demo to reset it) |
+| Not paid yet | Close the "Finish paying" screen before paying: Settings shows "No active plan" with **Choose a plan** |
+
+In the browser the connection itself is simulated (the "Protected" screens, speeds and
+locations are made up), and the demo servers have made-up addresses.
+
+## 2. The desktop app, against the demo
+
+Run the demo without its browser app, then point the desktop app at it:
+
+```bash
+pnpm demo --no-app
+```
+
+- **An installed test build** (GitHub → Releases → "Umbra test build", see
+  [updates.md](updates.md)): Settings → Advanced → **Umbra Cloud address** →
+  `http://127.0.0.1:8787` (it can only be changed while signed out). Umbra Cloud then appears on
+  Home and in Settings.
+- **From source:** `VITE_UMBRA_API=http://127.0.0.1:8787 pnpm tauri dev` (needs Rust and the
+  [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
+
+The checkout opens in your normal browser. Connecting to the demo servers fails: their addresses
+are made up. For real connections, use staging.
+
+## 3. Staging: the real thing, end to end
+
+Everything real except money: Paddle's **sandbox** takes test cards. Needs a domain, a small
+server for the API and at least one fleet server (see [progress.md](progress.md), "Needs from
+the owners").
+
+1. **Paddle sandbox** (free, separate from the live account): a product with the 6 prices
+   (3 plans × monthly/yearly), a notification destination at
+   `https://<api>/webhooks/paddle` for the `subscription.*` events, a client-side token, and an
+   API key with read access to transactions and customers.
+2. **Account API:** deploy as in [apps/api/README.md](../apps/api/README.md) with
+   `PADDLE_SANDBOX=1`, the sandbox price ids in `UMBRA_PADDLE_PRICES`, and `UMBRA_PUBLIC_URL`.
+3. **Checkout page:** set the repository variable `PADDLE_CLIENT_TOKEN` to the sandbox token
+   (the website rebuilds; it uses the sandbox when the token starts with `test_`).
+4. **A fleet server:** install Umbra on a VPS and enroll it ([fleet.md](fleet.md), "Adding a
+   server").
+5. **Test builds:** set the repository variable `UMBRA_API_URL_DEV` to `https://<api>`. The next
+   push to `dev` builds apps with Umbra Cloud pointing at staging (`UMBRA_API_URL` does the same
+   for releases, later).
+
+Then on a phone or computer with the test build: Get Umbra Cloud → pay with a sandbox test card
+(such as 4242 4242 4242 4242, any future date and CVC) → connect for real. Sign in on a second
+device, watch data used grow, cancel the subscription in Paddle's sandbox dashboard and see the
+servers go.
+
+## What runs by itself
+
+Every push runs the unit tests (account API, app, website, server tool) and real-server tests in
+CI: a tunnel through every protocol, a fleet server with a paying customer, rotation to a fresh
+server, and an onboarding server ([fleet.md](fleet.md), "Tests").

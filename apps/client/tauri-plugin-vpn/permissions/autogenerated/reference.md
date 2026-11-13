@@ -1,6 +1,6 @@
 ## Default Permission
 
-Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, haptic feedback and self-updates on phones.
+Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback and self-updates on phones.
 
 #### This default permission set includes the following:
 
@@ -11,6 +11,8 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-metrics`
 - `allow-measure-delay`
 - `allow-http-get`
+- `allow-http-request`
+- `allow-open-url`
 - `allow-tcp-ping`
 - `allow-logs`
 - `allow-haptic`
@@ -160,6 +162,32 @@ Denies the http_get command without any pre-configured scope.
 <tr>
 <td>
 
+`vpn:allow-http-request`
+
+</td>
+<td>
+
+Enables the http_request command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-http-request`
+
+</td>
+<td>
+
+Denies the http_request command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `vpn:allow-logs`
 
 </td>
@@ -231,6 +259,32 @@ Enables the metrics command without any pre-configured scope.
 <td>
 
 Denies the metrics command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-open-url`
+
+</td>
+<td>
+
+Enables the open_url command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-open-url`
+
+</td>
+<td>
+
+Denies the open_url command without any pre-configured scope.
 
 </td>
 </tr>

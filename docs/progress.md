@@ -35,6 +35,25 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **App integration, first part** (apps/client, "Umbra Cloud"): Home and Servers offer **Get
+  Umbra Cloud** when the build has an API address (`VITE_UMBRA_API`, from the repository
+  variables `UMBRA_API_URL_DEV` for test builds and `UMBRA_API_URL` for releases; Settings →
+  Advanced can point an installed app elsewhere while signed out). The sheet: create an account
+  (the number shown once, "I've saved it"), or sign in with one (typed with spaces; at the
+  device limit it lists the devices to sign one out), choose a plan (monthly/yearly, prices for
+  display only), pay in the browser, and the app moves on by itself once Paddle's notification
+  arrives, then "Connect now". Settings has an Umbra Cloud card: plan, data used (in decimal GB
+  like the API), account number (masked, show, copy, new number), devices (sign others out),
+  sign out. Cloud servers sit in the server list like a subscription ("Cloud" pill), refreshed
+  every `refresh_after` and when the tunnel comes up. All account API calls go through the
+  engine: through the tunnel while connected (direct as a fallback), else direct. New native
+  commands `http_request` (any method, headers, body) and `open_url` (https only) on desktop
+  (Rust), Android (Kotlin + Go bridge `HttpRequest`) and iOS (Swift + tunnel extension). The app
+  reports a cloud server it can't reach while others work, after 2 minutes, once an hour.
+  **`pnpm demo`** (docs/testing.md): the real API with a fresh database, demo servers, a test
+  checkout that sends a signed Paddle-style notification, and the app in the browser; driven end
+  to end with Playwright (create → pay → servers → connect → account card; second device; device
+  limit) with no console errors. The API got opt-in CORS (`UMBRA_CORS_ORIGINS`) for this only.
 - **IP rotation** (docs/fleet.md "Rotation"): the API replaces servers with fresh ones on its own,
   make-before-break. New pieces: enrollment tokens (`POST /internal/enrollments`, single use,
   2 h; `sudo umbra fleet enroll <api> <token>` registers and joins in one go); draining
@@ -110,13 +129,14 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-2. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
-   **"before you travel" check** in the app (sign in, connect once, store everything).
-3. **App integration** — sign-in screen with the account number, fetch the server list
-   through the tunnel every 15–30 min (drop servers that left the list), show plan/data used,
-   device list; report a server it couldn't reach once another one works
-   (`POST /v1/servers/:id/unreachable`), which drives rotation.
+1. **App integration, the rest** (the first part is done, see above):
+   - **When nothing works**: connect through the built-in onboarding servers (links baked into
+     the build) to sign up, pay or fetch fresh servers, then switch to the real ones.
+   - **Recovery screen** (lost number → invoice number + email from the Paddle receipt; the API
+     endpoint exists) and **changing plans** through Paddle's customer portal (a portal session
+     from the API) instead of the receipt email.
+   - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
+     sandbox: test on real phones, Android and iPhone.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
      fingerprint (like Signal/WhatsApp linking); works everywhere incl. Linux and from China.
@@ -127,6 +147,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
+2. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+3. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+   **"before you travel" check** in the app (sign in, connect once, store everything).
 4. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
 5. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
@@ -171,3 +194,11 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
   ping/TCP sites); Umbra uses its own apps' reports instead (they connect from inside, and only
   report when another server works). Hetzner's API even marks IPs it blocks itself
   (`public_net.ipv4.blocked`), unrelated to the GFW.
+- **CDN route (first look, for item 2):** REALITY can't run behind a CDN, so the CDN path is
+  VLESS + XHTTP **packet-up** (the most CDN-compatible mode) with normal TLS at the edge; the
+  origin needs a cert (e.g. Cloudflare's origin CA, "Full (strict)") on a Cloudflare HTTPS
+  port (443, 2053, 2083, 2087, 2096, 8443) or an Origin Rule, and can be locked to the CDN's IP
+  ranges. Chinese guides pair it with "preferred" CDN edge IPs (Cloudflare is slow in China;
+  CloudFront and Gcore are alternatives, some of their edges are blocked). Open question for the
+  owners: Cloudflare's free plan terms vs. carrying VPN traffic for a paid service (no clear
+  2026 cases found); a paid CDN plan or Gcore/CloudFront may be the safer choice.

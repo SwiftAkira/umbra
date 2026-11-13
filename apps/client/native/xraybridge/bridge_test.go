@@ -75,6 +75,33 @@ func TestStartQueryStop(t *testing.T) {
 		t.Fatalf("unexpected response: status=%d len=%d", res.Status, len(res.Body))
 	}
 
+	// Any method, headers and body, as the account API needs
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.WriteHeader(201)
+		_, _ = fmt.Fprintf(w, "%s %s %s %s", r.Method, r.Header.Get("Authorization"), r.Header.Get("Content-Type"), b)
+	}))
+	defer echo.Close()
+	reqJSON, _ := json.Marshal(map[string]any{
+		"url": echo.URL + "/v1/login", "method": "post",
+		"headers": map[string]string{"Authorization": "Bearer umb_x", "Content-Type": "application/json"},
+		"body":    `{"account_number":"1234"}`,
+	})
+	raw, err = HttpRequest(string(reqJSON), 5000)
+	if err != nil {
+		t.Fatalf("HttpRequest: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Status != 201 ||
+		res.Body != `POST Bearer umb_x application/json {"account_number":"1234"}` {
+		t.Fatalf("unexpected HttpRequest answer: %s (%v)", raw, err)
+	}
+	if _, err := HttpRequest(`{"url": "`+echo.URL+`", "method": "TRACE"}`, 5000); err == nil {
+		t.Fatal("TRACE should be refused")
+	}
+	if _, err := HttpRequest(`not json`, 5000); err == nil {
+		t.Fatal("a broken request should be refused")
+	}
+
 	if d := MeasureDelay(srv.URL, 5000); d < 0 {
 		t.Fatalf("MeasureDelay failed: %d", d)
 	}
@@ -111,6 +138,9 @@ func TestStartQueryStop(t *testing.T) {
 	}
 	if MeasureDelay(srv.URL, 1000) != -1 {
 		t.Fatal("MeasureDelay should fail when stopped")
+	}
+	if _, err := HttpRequest(`{"url": "`+srv.URL+`"}`, 1000); err != errNotRunning {
+		t.Fatalf("HttpRequest should fail when stopped, got %v", err)
 	}
 	if err := Stop(); err != nil {
 		t.Fatalf("second Stop should be a no-op: %v", err)

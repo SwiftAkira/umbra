@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"time"
 
@@ -141,29 +142,70 @@ type httpResult struct {
 // HttpGet performs an HTTP GET THROUGH the tunnel and returns
 // {"status":200,"body":"..."} as JSON. The body is capped at 1 MiB.
 func HttpGet(url string, timeoutMs int) (string, error) {
+	return through(httpRequest{URL: url, Method: http.MethodGet}, timeoutMs)
+}
+
+// httpRequest is what HttpRequest takes, as JSON.
+type httpRequest struct {
+	URL     string            `json:"url"`
+	Method  string            `json:"method"`
+	Headers map[string]string `json:"headers"`
+	Body    *string           `json:"body"`
+}
+
+var allowedMethods = map[string]bool{
+	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true,
+}
+
+// HttpRequest performs an HTTP request THROUGH the tunnel (the account API: signing in,
+// fetching servers). request is JSON {"url","method","headers":{…},"body":"…"|null};
+// the answer is {"status":…,"body":"…"} as JSON, the body capped at 1 MiB.
+func HttpRequest(request string, timeoutMs int) (string, error) {
+	var r httpRequest
+	if err := json.Unmarshal([]byte(request), &r); err != nil {
+		return "", fmt.Errorf("bad request: %w", err)
+	}
+	return through(r, timeoutMs)
+}
+
+func through(r httpRequest, timeoutMs int) (string, error) {
 	inst := current()
 	if inst == nil {
 		return "", errNotRunning
+	}
+	method := strings.ToUpper(r.Method)
+	if method == "" {
+		method = http.MethodGet
+	}
+	if !allowedMethods[method] {
+		return "", fmt.Errorf("method %q not allowed", r.Method)
 	}
 	timeout := timeoutOf(timeoutMs)
 	client := clientThrough(inst, timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	var body io.Reader
+	if r.Body != nil {
+		body = strings.NewReader(*r.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.URL, body)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "umbra")
+	for k, v := range r.Headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(httpResult{Status: resp.StatusCode, Body: string(body)})
+	b, err := json.Marshal(httpResult{Status: resp.StatusCode, Body: string(data)})
 	if err != nil {
 		return "", err
 	}

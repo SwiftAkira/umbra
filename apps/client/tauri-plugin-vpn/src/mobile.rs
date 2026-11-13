@@ -72,6 +72,18 @@ impl<R: Runtime> Vpn<R> {
         self.call("httpGet", o).await
     }
 
+    pub async fn http_request(&self, o: HttpRequestOptions) -> Result<HttpResult> {
+        if o.checked_method().is_none() {
+            return Err(crate::Error::msg("Method not allowed"));
+        }
+        self.call("httpRequest", o).await
+    }
+
+    pub async fn open_url(&self, o: OpenUrlOptions) -> Result<()> {
+        let _: serde_json::Value = self.call("openUrl", o).await?;
+        Ok(())
+    }
+
     pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
         self.call("tcpPing", o).await
     }
