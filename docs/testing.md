@@ -37,7 +37,7 @@ Things to try:
 | Blocked network | Open <http://127.0.0.1:1420/?blocked> (the preview pretends Umbra Cloud can't be reached directly) → Get Umbra Cloud → Create an account → **Connect through a sign-up server** → sign up and pay → the app switches to the new servers by itself |
 | Umbra Cloud goes dark | Sign up and pay; add a server (below); then open <http://127.0.0.1:1420/?blocked>: the app can't reach Umbra Cloud and finds the new server in the signed backup list on the demo's mirror (Locations shows Osaka) |
 | Crackdown mode | `curl -X PUT -H "Authorization: Bearer <admin token>" -H 'content-type: application/json' http://127.0.0.1:8787/internal/crackdown -d '{"on": true, "hours": 6}'`, then Settings → Umbra Cloud → Refresh: Home says censors are stricter than usual, and connecting leaves Turbo out |
-| The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month, and that each full day adds 20 GB to the month's data |
+| The promise | Open <http://127.0.0.1:1420/?unreachable&minute=150> (the tunnel comes up but nothing gets through, and a "minute" lasts 150 ms), sign up, pay and connect: after a few seconds Settings → Umbra Cloud says how long Umbra didn't work this month, and that each full day adds 2 free days and 13 GB of data |
 | Family | Settings → Umbra Cloud → Devices → **Manage** → **Add a phone or computer** → in a private window: Get Umbra Cloud → **I have a code from another device** → type the code: that window is in, with its own servers; the first window notices, and can rename or sign it out |
 | Trip pass | An account without a plan (e.g. after canceling) → Choose a plan → **Just one trip?** → 1 week → pay: Settings says "Trip pass · until …", with **Add days** (a second pass adds its days at the end) and no subscription to manage |
 | Lost number | Note the invoice number and email on the "Paid" page → in another browser: Get Umbra Cloud → **Lost your account number?** → a new number; the old one stops working |
@@ -94,7 +94,7 @@ the owners").
    (3 plans × monthly/yearly) and 3 one-off prices for the trip passes, a notification
    destination at `https://<api>/webhooks/paddle` for the `subscription.*` events and
    `transaction.completed`, a client-side token, and an
-   API key with `transaction.read`, `customer.read`, `customer_portal_session.write` and
+   API key with `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.read` and
    `subscription.write`.
 2. **Account API:** deploy as in [apps/api/README.md](../apps/api/README.md) with
    `PADDLE_SANDBOX=1`, the sandbox price ids in `UMBRA_PADDLE_PRICES`, and `UMBRA_PUBLIC_URL`.

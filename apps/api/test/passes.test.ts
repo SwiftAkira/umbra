@@ -12,6 +12,8 @@ describe("trip passes (one-off, no subscription)", () => {
     customerEmail: async () => null,
     portalUrl: async () => "https://customer-portal.paddle.com/x",
     changePrice: async () => undefined,
+    nextBilledAt: async () => null,
+    postponeBilling: async () => undefined,
   };
 
   async function setup() {

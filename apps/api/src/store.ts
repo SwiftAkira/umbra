@@ -16,6 +16,7 @@
  *   blocked_ranges /24s where one of our servers got blocked, so a new server avoids them
  *   settings       switches the owners set at runtime (crackdown mode by hand)
  *   link_codes     short-lived codes for adding a device from one that's signed in (hashed)
+ *   promise_credits  down days (per account and month) already made up for with free days
  *   outages        minutes per account per day when Umbra didn't work for it (the promise:
  *                  more than a day in a month, and that month is free)
  *
@@ -144,6 +145,12 @@ CREATE TABLE IF NOT EXISTS link_codes (
   code_hash  TEXT PRIMARY KEY,
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS promise_credits (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  month      TEXT NOT NULL,
+  down_days  INTEGER NOT NULL,
+  PRIMARY KEY (account_id, month)
 );
 CREATE TABLE IF NOT EXISTS outages (
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -660,6 +667,42 @@ export class Store {
     });
   }
 
+  /** Down days of that month already made up for with free days */
+  creditedDownDays(accountId: string, month: string): number {
+    const r = this.get("SELECT down_days FROM promise_credits WHERE account_id = ? AND month = ?", accountId, month);
+    return r ? Number(r.down_days) : 0;
+  }
+
+  setCreditedDownDays(accountId: string, month: string, downDays: number): void {
+    this.run(
+      `INSERT INTO promise_credits (account_id, month, down_days) VALUES (?, ?, ?)
+       ON CONFLICT(account_id, month) DO UPDATE SET down_days = excluded.down_days`,
+      accountId,
+      month,
+      downDays,
+    );
+  }
+
+  /** Accounts with full down days in these months that haven't been made up for yet */
+  uncreditedDownDays(months: string[], dayMinutes: number): { accountId: string; month: string; downDays: number; credited: number }[] {
+    return months.flatMap((m) =>
+      this.all(
+        `SELECT o.account_id, SUM(o.minutes) / ? AS d, COALESCE(MAX(c.down_days), 0) AS credited
+         FROM outages o LEFT JOIN promise_credits c ON c.account_id = o.account_id AND c.month = ?
+         WHERE o.day LIKE ? GROUP BY o.account_id HAVING SUM(o.minutes) / ? > COALESCE(MAX(c.down_days), 0)`,
+        dayMinutes,
+        m,
+        `${m}-%`,
+        dayMinutes,
+      ).map((r) => ({ accountId: str(r.account_id), month: m, downDays: Math.floor(Number(r.d)), credited: Number(r.credited) })),
+    );
+  }
+
+  /** More time on the account (a trip pass's free days; a subscription's until Paddle confirms) */
+  extendAccess(accountId: string, seconds: number): void {
+    this.run("UPDATE accounts SET access_until = access_until + ? WHERE id = ? AND access_until IS NOT NULL", seconds, accountId);
+  }
+
   /* settings ------------------------------------------------------------ */
 
   setting(key: string): string | null {
@@ -975,6 +1018,7 @@ export class Store {
   } {
     // Outage days go with the data use of their month; link codes once they've run out
     this.run("DELETE FROM outages WHERE day < ?", `${o.usageBefore}-01`);
+    this.run("DELETE FROM promise_credits WHERE month < ?", o.usageBefore);
     this.run("DELETE FROM link_codes WHERE expires_at <= ?", o.nowSec);
     const day = 86400;
     return {

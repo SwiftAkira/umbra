@@ -562,8 +562,8 @@ export function CloudSheet() {
                 ))}
               </div>
               <p className="cloud__promise">
-                <HeartHandshake size={15} aria-hidden /> Our promise: for every day Umbra doesn't work for you, we add extra data to
-                your plan.
+                <HeartHandshake size={15} aria-hidden /> Our promise: for every day Umbra doesn't work for you, you get 2 free days
+                and extra data.
               </p>
               {!current && (
                 <Choice
@@ -954,20 +954,20 @@ export function CloudCard() {
       {s?.active && s.outage && s.outage.down_days >= 1 ? (
         <Row
           icon={<HeartHandshake size={17} />}
-          title={s.outage.extra_bytes_per_day ? "Extra data, on us" : "Sorry about that"}
-          hint={
+          title="We made up for it"
+          hint={`Umbra didn't work for you for ${formatOutage(s.outage.month_minutes)} this month, so you get ${s.outage.down_days * s.outage.free_days_per_day} free days${
             s.outage.extra_bytes_per_day
-              ? `Umbra didn't work for you for ${formatOutage(s.outage.month_minutes)} this month, so we added ${formatData(s.outage.down_days * s.outage.extra_bytes_per_day)} to this month's data.`
-              : `Umbra didn't work for you for ${formatOutage(s.outage.month_minutes)} this month. We're on it.`
-          }
+              ? ` and ${formatData(s.outage.down_days * s.outage.extra_bytes_per_day)} more data (what's left of it carries into next month)`
+              : ""
+          }.`}
         />
       ) : (
         s?.active &&
         s.outage &&
         s.outage.month_minutes >= 30 && (
           <p className="faint cloudcard__promise">
-            Umbra didn't work for you for {formatOutage(s.outage.month_minutes)} this month.
-            {s.outage.extra_bytes_per_day ? ` Each full day adds ${formatData(s.outage.extra_bytes_per_day)} to your data.` : ""}
+            Umbra didn't work for you for {formatOutage(s.outage.month_minutes)} this month. Each full day adds {s.outage.free_days_per_day} free days
+            {s.outage.extra_bytes_per_day ? ` and ${formatData(s.outage.extra_bytes_per_day)} of data` : ""}.
           </p>
         )
       )}

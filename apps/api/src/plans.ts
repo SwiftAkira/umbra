@@ -14,8 +14,9 @@ export interface Plan {
   /** Also gets the servers on premium routes into China */
   premium: boolean;
   /**
-   * The promise: extra data this month for each full day Umbra didn't work for the account (a
-   * tenth of the month's data). Null where there's no data limit to raise.
+   * The promise: extra data for each full day Umbra didn't work for the account (two days' worth
+   * of the month's data; what's left of it carries into the next month). Null where there's no
+   * data limit to raise.
    */
   downDayBytes: number | null;
 }
@@ -23,11 +24,11 @@ export interface Plan {
 const GB = 1_000_000_000;
 
 export const PLANS: Record<PlanId, Plan> = {
-  penumbra: { id: "penumbra", name: "Penumbra", devices: 2, monthlyBytes: 30 * GB, premium: false, downDayBytes: 3 * GB },
-  umbra: { id: "umbra", name: "Umbra", devices: 5, monthlyBytes: 200 * GB, premium: false, downDayBytes: 20 * GB },
+  penumbra: { id: "penumbra", name: "Penumbra", devices: 2, monthlyBytes: 30 * GB, premium: false, downDayBytes: 2 * GB },
+  umbra: { id: "umbra", name: "Umbra", devices: 5, monthlyBytes: 200 * GB, premium: false, downDayBytes: 13 * GB },
   totality: { id: "totality", name: "Totality", devices: 10, monthlyBytes: null, premium: true, downDayBytes: null },
   // Trips are mostly to China: the premium routes are part of it
-  trip: { id: "trip", name: "Trip pass", devices: 5, monthlyBytes: 200 * GB, premium: true, downDayBytes: 20 * GB },
+  trip: { id: "trip", name: "Trip pass", devices: 5, monthlyBytes: 200 * GB, premium: true, downDayBytes: 13 * GB },
 };
 
 /** Trip pass lengths that can be sold (days) */

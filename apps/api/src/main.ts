@@ -89,6 +89,7 @@ const app = createApp({
   rotator,
   backupLists,
   onServersChanged: () => relays(),
+  freeDaysEveryMs: 10 * 60_000,
   clientIp: (c) => {
     if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
     try {

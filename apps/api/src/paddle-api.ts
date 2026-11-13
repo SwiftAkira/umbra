@@ -7,9 +7,11 @@
  *   GET   /customers/{id}                       that customer's email
  *   POST  /customers/{id}/portal-sessions       a signed-in link to Paddle's customer portal
  *   PATCH /subscriptions/{id}                   another plan (prorated now)
+ *   GET   /subscriptions/{id}                   when it's next billed
+ *   PATCH /subscriptions/{id}                   next billing later, for free (the promise's free days)
  *
- * The API key needs: transaction.read, customer.read, customer_portal_session.write and
- * subscription.write.
+ * The API key needs: transaction.read, customer.read, customer_portal_session.write,
+ * subscription.read and subscription.write.
  */
 export interface ReceiptMatch {
   customerId: string | null;
@@ -25,6 +27,10 @@ export interface PaddleApi {
   portalUrl(customerId: string, subscriptionId: string | null): Promise<string | null>;
   /** Moves the subscription to another price, prorated immediately; Paddle then sends subscription.updated */
   changePrice(subscriptionId: string, priceId: string): Promise<void>;
+  /** When the subscription is next billed (unix seconds), or null if it isn't (canceled, paused) */
+  nextBilledAt(subscriptionId: string): Promise<number | null>;
+  /** Moves the next payment to `at` (unix seconds) without charging for the days in between */
+  postponeBilling(subscriptionId: string, at: number): Promise<void>;
 }
 
 /** Paddle refused (its error code, e.g. subscription_locked_pending_changes) */
@@ -96,6 +102,20 @@ export function paddleApi(apiKey: string, sandbox: boolean, fetchImpl: typeof fe
       await call("PATCH", `/subscriptions/${subscriptionId}`, {
         items: [{ price_id: priceId, quantity: 1 }],
         proration_billing_mode: "prorated_immediately",
+      });
+    },
+    async nextBilledAt(subscriptionId) {
+      if (!ID.test(subscriptionId)) throw new PaddleApiError(400, "invalid_id");
+      const at = strOrNull(obj((await call("GET", `/subscriptions/${subscriptionId}`))?.data)?.next_billed_at);
+      const ms = at ? Date.parse(at) : NaN;
+      return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+    },
+    async postponeBilling(subscriptionId, at) {
+      if (!ID.test(subscriptionId)) throw new PaddleApiError(400, "invalid_id");
+      await call("PATCH", `/subscriptions/${subscriptionId}`, {
+        next_billed_at: new Date(at * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+        // Neither charged nor credited: the days in between are free
+        proration_billing_mode: "do_not_bill",
       });
     },
   };

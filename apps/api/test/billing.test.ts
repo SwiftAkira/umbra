@@ -16,6 +16,8 @@ function fakePaddle(fail?: string) {
       if (fail) throw new PaddleApiError(400, fail);
       asked.changes.push([subscription, price]);
     },
+    nextBilledAt: async () => null,
+    postponeBilling: async () => undefined,
   };
   return { api, asked };
 }
