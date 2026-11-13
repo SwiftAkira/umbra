@@ -4,7 +4,8 @@
  */
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { createApp, forwardedFor } from "./app.ts";
+import { sourceAddress } from "./addresses.ts";
+import { createApp } from "./app.ts";
 import { backupListSource, signingKeyFromSeed } from "./backuplist.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { startHousekeeping } from "./housekeeping.ts";
@@ -35,6 +36,7 @@ const rotator =
     ? new Rotator(store, providers, {
         publicUrl: config.publicUrl,
         installerUrl: config.installerUrl,
+        installerSha256: config.installerSha256,
         sshPublicKey: config.sshPublicKey,
         rotateHours: config.rotateHours,
         onBlock: config.rotateOnBlock,
@@ -42,12 +44,35 @@ const rotator =
       }, notify)
     : null;
 if (rotator) console.log(`Rotation on: ${[...providers.keys()].join(", ")}`);
+if (rotator && !config.installerSha256) {
+  console.warn(
+    `Rotation runs ${config.installerUrl} as root on every new server, unchecked: whoever can change that file owns the fleet. ` +
+      "Point UMBRA_INSTALLER_URL at a fixed commit and set UMBRA_INSTALLER_SHA256 (apps/api/README.md).",
+  );
+}
+if (config.demo) console.warn("UMBRA_DEMO=1: stand-ins and shortcuts for the local demo are on. Never run a real service like this.");
+if (config.adminAllow.includes("any")) console.warn("UMBRA_ADMIN_ALLOW=any: /internal answers every address; only the admin token protects the fleet.");
 startMonitor(store, notify, rotator);
 
 // The signed backup lists: served at /v1/list and copied to the mirrors
 const backupLists = config.listSigningKey
-  ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors })
+  ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors, cert: config.listCert })
   : null;
+// The signing key's certificate runs out: apps then stop taking the lists. Say so in good time.
+if (config.listCert) {
+  const cert = config.listCert;
+  const check = () => {
+    const days = Math.floor((cert.not_after - Date.now() / 1000) / 86400);
+    if (days >= 14) return;
+    void notify(
+      days < 0
+        ? "🛑 The backup lists' certificate (UMBRA_LIST_CERT) has run out: apps no longer accept the lists. Make a new one now: node src/list-cli.ts delegate (apps/api/README.md)"
+        : `⏳ The backup lists' certificate (UMBRA_LIST_CERT) runs out in ${days} day${days === 1 ? "" : "s"}: make the next one with node src/list-cli.ts delegate (apps/api/README.md)`,
+    ).catch(() => undefined);
+  };
+  check();
+  setInterval(check, 24 * 3600_000).unref();
+}
 if (backupLists && config.listTargets.length) {
   startPublisher(new ListPublisher(store, config.listTargets, backupLists, { notify }));
   console.log(`Backup lists go to: ${config.listTargets.map(targetName).join(", ")}`);
@@ -90,13 +115,16 @@ const app = createApp({
   backupLists,
   onServersChanged: () => relays(),
   freeDaysEveryMs: 10 * 60_000,
+  // Who is calling: the socket's peer, or what our own reverse proxy says it saw (addresses.ts).
+  // The same answer limits guessing and decides who may use /internal.
   clientIp: (c) => {
-    if (config.trustProxy) return forwardedFor(c.req.header("x-forwarded-for"));
+    let peer: string | undefined;
     try {
-      return getConnInfo(c).remote.address ?? "unknown";
+      peer = getConnInfo(c).remote.address;
     } catch {
-      return "unknown";
+      peer = undefined;
     }
+    return sourceAddress(peer, c.req.header("x-forwarded-for"), config.trustProxy);
   },
 });
 

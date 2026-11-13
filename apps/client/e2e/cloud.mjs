@@ -386,6 +386,18 @@ try {
 
   // The payer's sheet notices the new device by itself; rename it, then sign it out
   await payer.page.locator(".toast", { hasText: "Browser is in" }).waitFor({ timeout: 15_000 });
+  // The added phone uses the plan, but the account stays with whoever has the number: no new
+  // number, no billing, no adding or signing out others (in the app, and when asked directly)
+  const refused = await fetch(`${API}/v1/account/number`, { method: "POST", headers: { authorization: `Bearer ${mumState.token}` } });
+  expect(refused.status === 403, `the added phone could swap the account number (${refused.status})`);
+  await mum.page.goto(APP);
+  await mum.page.getByRole("button", { name: "Settings" }).first().click();
+  const mumCard = mum.page.locator(".cloudcard");
+  await mumCard.getByText("With whoever added this device").waitFor({ timeout: 15_000 });
+  expect((await mumCard.getByRole("button", { name: /Change plan|Manage subscription|New number/ }).count()) === 0, "the added phone is offered billing or a new number");
+  await mumCard.getByRole("button", { name: "Manage", exact: true }).click();
+  await mum.page.getByText("This device was added to someone's plan with a code.", { exact: false }).waitFor();
+  expect((await mum.page.getByRole("button", { name: /Add a phone or computer|^Sign .* out$/ }).count()) === 0, "the added phone can add or sign out devices");
   await payer.page.getByRole("button", { name: "Rename Browser", exact: true }).last().click();
   await payer.page.getByLabel("Device name").fill("Mum's phone");
   await payer.page.getByRole("button", { name: "Save" }).click();
@@ -396,7 +408,7 @@ try {
   noErrors(mum.page, "family (added phone)");
   await payer.ctx.close();
   await mum.ctx.close();
-  ok("a code adds a phone without the account number; own servers; renamed and signed out by the payer");
+  ok("a code adds a phone without the account number; own servers; it can't take the account over; renamed and signed out by the payer");
 
   /* 11 ----------------------------------------------------------------- */
   step("a trip pass");

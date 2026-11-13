@@ -7,7 +7,12 @@
  * be replayed later.
  *
  * Checkout passes custom_data {account_id} so the first event can be tied to an account;
- * after that the subscription id is enough.
+ * after that the subscription id is enough. That account id is whatever the buyer's browser
+ * sent, so it only ever starts something on an account: the webhook handler (app.ts) doesn't let
+ * a payment from someone else change an account that's already paid for.
+ *
+ * Money that goes back (adjustment.*: an approved refund, a chargeback) takes a trip pass's days
+ * back and ends a charged-back subscription's access; see moneyBack.
  */
 import { createHmac } from "node:crypto";
 import type { Billing, Config } from "./config.ts";
@@ -90,12 +95,50 @@ export function passPurchase(e: PaddleEvent, passes: Map<string, number>): PassP
   const priceId = obj(obj(items[0])?.price)?.id ?? obj(items[0])?.price_id;
   const days = typeof priceId === "string" ? passes.get(priceId) : undefined;
   if (!days) return null;
+  // Two of the same pass in one purchase: twice the days (they paid for them)
+  const q = obj(items[0])?.quantity;
+  const quantity = typeof q === "number" && Number.isInteger(q) && q >= 1 && q <= 12 ? q : 1;
   const accountId = obj(d.custom_data)?.account_id;
   return {
     transactionId: d.id,
     customerId: typeof d.customer_id === "string" ? d.customer_id : null,
     accountId: typeof accountId === "string" ? accountId : null,
-    days,
+    days: days * quantity,
+    eventAt: e.occurredAt,
+  };
+}
+
+export interface MoneyBack {
+  adjustmentId: string;
+  /** The payment the money went back for */
+  transactionId: string;
+  subscriptionId: string | null;
+  customerId: string | null;
+  action: "refund" | "chargeback";
+  /** All of the payment, not part of it */
+  full: boolean;
+  eventAt: number;
+}
+
+/**
+ * Money that went back to a customer: a refund once Paddle has approved it, or a chargeback
+ * (the bank took it back). Null for anything else an adjustment can be: credits, refunds still
+ * waiting for approval or rejected, chargeback warnings and reversals.
+ */
+export function moneyBack(e: PaddleEvent): MoneyBack | null {
+  if (e.eventType !== "adjustment.created" && e.eventType !== "adjustment.updated") return null;
+  const d = e.data;
+  if (typeof d.id !== "string" || typeof d.transaction_id !== "string") return null;
+  if ((d.action !== "refund" && d.action !== "chargeback") || d.status !== "approved") return null;
+  const items = (Array.isArray(d.items) ? d.items : []).map(obj);
+  return {
+    adjustmentId: d.id,
+    transactionId: d.transaction_id,
+    subscriptionId: typeof d.subscription_id === "string" ? d.subscription_id : null,
+    customerId: typeof d.customer_id === "string" ? d.customer_id : null,
+    action: d.action,
+    // Newer API versions say it on the adjustment; older ones only per item
+    full: d.type === "full" || ((d.type === undefined || d.type === null) && items.length > 0 && items.every((i) => i?.type === "full")),
     eventAt: e.occurredAt,
   };
 }

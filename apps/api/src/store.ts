@@ -17,10 +17,15 @@
  *   settings       switches the owners set at runtime (crackdown mode by hand)
  *   link_codes     short-lived codes for adding a device from one that's signed in (hashed)
  *   promise_credits  down days (per account and month) already made up for with free days
+ *   promise_caps   the owners' OK for more down days than are made up for automatically
  *   outages        minutes per account per day when Umbra didn't work for it (the promise:
- *                  more than a day in a month, and that month is free)
+ *                  every full day adds free days and data)
+ *   pass_purchases which Paddle transaction paid for which trip pass, so a refund or chargeback
+ *                  can take its days back
+ *   admin_log      what was done through /internal, when and from which address (the owners'
+ *                  own, never a customer's)
  *
- * No IP addresses, no connection times, no sites. Dates are kept to the day.
+ * No customers' IP addresses, no connection times, no sites. Dates are kept to the day.
  */
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +48,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   paddle_subscription_id TEXT UNIQUE,
   paddle_customer_id     TEXT,
   paddle_event_at        INTEGER,
-  created_day            TEXT NOT NULL
+  created_day            TEXT NOT NULL,
+  access_since           INTEGER
 );
 CREATE TABLE IF NOT EXISTS devices (
   id           TEXT PRIMARY KEY,
@@ -53,7 +59,8 @@ CREATE TABLE IF NOT EXISTS devices (
   platform     TEXT NOT NULL,
   uuid         TEXT NOT NULL UNIQUE,
   hy2_password TEXT NOT NULL UNIQUE,
-  created_day  TEXT NOT NULL
+  created_day  TEXT NOT NULL,
+  linked       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS devices_account ON devices(account_id);
 CREATE TABLE IF NOT EXISTS servers (
@@ -158,6 +165,28 @@ CREATE TABLE IF NOT EXISTS outages (
   minutes    INTEGER NOT NULL,
   PRIMARY KEY (account_id, day)
 );
+CREATE TABLE IF NOT EXISTS promise_caps (
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  month         TEXT NOT NULL,
+  max_down_days INTEGER NOT NULL,
+  PRIMARY KEY (account_id, month)
+);
+CREATE TABLE IF NOT EXISTS pass_purchases (
+  transaction_id TEXT PRIMARY KEY,
+  account_id     TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  days           INTEGER NOT NULL,
+  bought_at      INTEGER NOT NULL,
+  refunded       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS admin_log (
+  at     INTEGER NOT NULL,
+  method TEXT NOT NULL,
+  path   TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  token  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS admin_log_at ON admin_log(at);
 `;
 
 export interface Account {
@@ -172,6 +201,8 @@ export interface Account {
   paddleCustomerId: string | null;
   paddleEventAt: number | null;
   createdDay: string;
+  /** Unix seconds: when the access it has now began (the first payment after it had none) */
+  accessSince: number | null;
 }
 
 export interface Device {
@@ -182,6 +213,22 @@ export interface Device {
   uuid: string;
   hy2Password: string;
   createdDay: string;
+  /**
+   * Added with a code from another device (family, a friend) rather than with the account
+   * number: it can use the plan, but not take the account over (new number, billing, other devices).
+   */
+  linked: boolean;
+}
+
+/** One thing done through /internal */
+export interface AdminLogEntry {
+  at: number;
+  method: string;
+  path: string;
+  status: number;
+  source: string;
+  /** Which token: "admin" or "read" */
+  token: string;
 }
 
 /** What a server tells the API about itself (`umbra fleet info`), plus where it goes */
@@ -259,6 +306,7 @@ const toAccount = (r: Row): Account => ({
   paddleCustomerId: strOrNull(r.paddle_customer_id),
   paddleEventAt: numOrNull(r.paddle_event_at),
   createdDay: str(r.created_day),
+  accessSince: numOrNull(r.access_since),
 });
 
 const toDevice = (r: Row): Device => ({
@@ -269,6 +317,7 @@ const toDevice = (r: Row): Device => ({
   uuid: str(r.uuid),
   hy2Password: str(r.hy2_password),
   createdDay: str(r.created_day),
+  linked: Number(r.linked ?? 0) === 1,
 });
 
 const toServer = (r: Row): Server => ({
@@ -338,7 +387,11 @@ export class Store {
   /** Columns added after a table first shipped: add them to a database made by an older version */
   private migrate(): void {
     const added: Record<string, [string, string][]> = {
-      accounts: [["billing", "TEXT"]],
+      accounts: [
+        ["billing", "TEXT"],
+        ["access_since", "INTEGER"],
+      ],
+      devices: [["linked", "INTEGER NOT NULL DEFAULT 0"]],
       server_groups: [["backup_key", "TEXT"]],
       servers: [
         ["agent_token_hash", "TEXT"],
@@ -425,18 +478,25 @@ export class Store {
     this.run("UPDATE accounts SET group_id = ? WHERE id = ?", groupId, accountId);
   }
 
-  /** Applies a Paddle subscription change, unless a newer one was already applied */
+  /**
+   * Applies a Paddle subscription change, unless a newer one was already applied. Access that
+   * starts now (there was none, or it had run out) is remembered as starting at the event.
+   */
   applySubscription(
     accountId: string,
     s: { plan: PlanId | null; billing?: Billing | null; accessUntil: number; subscriptionId: string; customerId: string | null; eventAt: number },
   ): boolean {
     return (
       this.run(
-        `UPDATE accounts SET plan = COALESCE(?, plan), billing = COALESCE(?, billing), access_until = ?, paddle_subscription_id = ?,
+        `UPDATE accounts SET plan = COALESCE(?, plan), billing = COALESCE(?, billing),
+           access_since = CASE WHEN access_since IS NULL OR access_until IS NULL OR access_until <= ? THEN ? ELSE access_since END,
+           access_until = ?, paddle_subscription_id = ?,
            paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_event_at = ?
          WHERE id = ? AND (paddle_event_at IS NULL OR paddle_event_at <= ?)`,
         s.plan,
         s.billing ?? null,
+        s.eventAt,
+        s.eventAt,
         s.accessUntil,
         s.subscriptionId,
         s.customerId,
@@ -449,9 +509,13 @@ export class Store {
 
   /**
    * A trip pass bought: access for that many more days (after the current pass, if one is still
-   * running). Not over a running subscription: "subscribed" (the owners refund the pass).
+   * running). Not over a running subscription: "subscribed" (the owners refund the pass). The
+   * transaction is remembered, so a refund or chargeback can take exactly these days back.
    */
-  applyPass(accountId: string, p: { days: number; customerId: string | null; eventAt: number; nowSec: number }): "applied" | "subscribed" | "no_account" {
+  applyPass(
+    accountId: string,
+    p: { days: number; customerId: string | null; eventAt: number; nowSec: number; transactionId?: string },
+  ): "applied" | "subscribed" | "no_account" {
     const a = this.accountById(accountId);
     if (!a) return "no_account";
     const running = a.accessUntil !== null && a.accessUntil > p.nowSec;
@@ -459,14 +523,52 @@ export class Store {
     const from = running ? a.accessUntil! : p.nowSec;
     this.run(
       `UPDATE accounts SET plan = 'trip', billing = 'pass', access_until = ?, paddle_subscription_id = NULL,
-         paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_event_at = MAX(COALESCE(paddle_event_at, 0), ?)
+         access_since = ?, paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_event_at = MAX(COALESCE(paddle_event_at, 0), ?)
        WHERE id = ?`,
       from + p.days * 86400,
+      running ? (a.accessSince ?? p.nowSec) : p.nowSec,
       p.customerId,
       p.eventAt,
       accountId,
     );
+    if (p.transactionId) {
+      this.run(
+        "INSERT INTO pass_purchases (transaction_id, account_id, days, bought_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        p.transactionId,
+        accountId,
+        p.days,
+        p.nowSec,
+      );
+    }
     return "applied";
+  }
+
+  /**
+   * A trip pass's money went back (refund or chargeback): its days come off again, once. Returns
+   * the account, or null if the transaction wasn't a pass we know (or was taken back already).
+   */
+  refundPass(transactionId: string, nowSec: number): { accountId: string; days: number } | null {
+    const r = this.get("SELECT account_id, days FROM pass_purchases WHERE transaction_id = ? AND refunded = 0", transactionId);
+    if (!r) return null;
+    this.run("UPDATE pass_purchases SET refunded = 1 WHERE transaction_id = ?", transactionId);
+    // Never further back than now: what was used is used
+    this.run(
+      "UPDATE accounts SET access_until = MAX(?, access_until - ?) WHERE id = ? AND billing = 'pass' AND access_until IS NOT NULL",
+      nowSec,
+      Number(r.days) * 86400,
+      str(r.account_id),
+    );
+    return { accountId: str(r.account_id), days: Number(r.days) };
+  }
+
+  /** Ends access now (a subscription's payment was refunded or charged back) */
+  endAccess(accountId: string, nowSec: number, eventAt: number): void {
+    this.run(
+      "UPDATE accounts SET access_until = MIN(access_until, ?), paddle_event_at = MAX(COALESCE(paddle_event_at, 0), ?) WHERE id = ? AND access_until IS NOT NULL",
+      nowSec,
+      eventAt,
+      accountId,
+    );
   }
 
   /* devices ----------------------------------------------------------- */
@@ -477,8 +579,8 @@ export class Store {
 
   createDevice(d: Device, tokenHash: string): void {
     this.run(
-      `INSERT INTO devices (id, account_id, token_hash, name, platform, uuid, hy2_password, created_day)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO devices (id, account_id, token_hash, name, platform, uuid, hy2_password, created_day, linked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       d.id,
       d.accountId,
       tokenHash,
@@ -487,6 +589,7 @@ export class Store {
       d.uuid,
       d.hy2Password,
       d.createdDay,
+      d.linked ? 1 : 0,
     );
   }
 
@@ -497,6 +600,11 @@ export class Store {
 
   deleteDevice(deviceId: string, accountId: string): boolean {
     return this.run("DELETE FROM devices WHERE id = ? AND account_id = ?", deviceId, accountId) > 0;
+  }
+
+  deviceById(deviceId: string, accountId: string): Device | null {
+    const r = this.get("SELECT * FROM devices WHERE id = ? AND account_id = ?", deviceId, accountId);
+    return r ? toDevice(r) : null;
   }
 
   renameDevice(deviceId: string, accountId: string, name: string): boolean {
@@ -667,6 +775,26 @@ export class Store {
     });
   }
 
+  /** The owners' OK for this many down days in that month (over the automatic cap); null = none given */
+  promiseCap(accountId: string, month: string): number | null {
+    const r = this.get("SELECT max_down_days FROM promise_caps WHERE account_id = ? AND month = ?", accountId, month);
+    return r ? Number(r.max_down_days) : null;
+  }
+
+  setPromiseCap(accountId: string, month: string, maxDownDays: number | null): void {
+    if (maxDownDays === null) {
+      this.run("DELETE FROM promise_caps WHERE account_id = ? AND month = ?", accountId, month);
+      return;
+    }
+    this.run(
+      `INSERT INTO promise_caps (account_id, month, max_down_days) VALUES (?, ?, ?)
+       ON CONFLICT(account_id, month) DO UPDATE SET max_down_days = excluded.max_down_days`,
+      accountId,
+      month,
+      maxDownDays,
+    );
+  }
+
   /** Down days of that month already made up for with free days */
   creditedDownDays(accountId: string, month: string): number {
     const r = this.get("SELECT down_days FROM promise_credits WHERE account_id = ? AND month = ?", accountId, month);
@@ -701,6 +829,23 @@ export class Store {
   /** More time on the account (a trip pass's free days; a subscription's until Paddle confirms) */
   extendAccess(accountId: string, seconds: number): void {
     this.run("UPDATE accounts SET access_until = access_until + ? WHERE id = ? AND access_until IS NOT NULL", seconds, accountId);
+  }
+
+  /* admin log ------------------------------------------------------------ */
+
+  logAdmin(e: AdminLogEntry): void {
+    this.run("INSERT INTO admin_log (at, method, path, status, source, token) VALUES (?, ?, ?, ?, ?, ?)", e.at, e.method, e.path.slice(0, 200), e.status, e.source.slice(0, 64), e.token);
+  }
+
+  adminLog(limit: number): AdminLogEntry[] {
+    return this.all("SELECT * FROM admin_log ORDER BY at DESC, rowid DESC LIMIT ?", limit).map((r) => ({
+      at: Number(r.at),
+      method: str(r.method),
+      path: str(r.path),
+      status: Number(r.status),
+      source: str(r.source),
+      token: str(r.token),
+    }));
   }
 
   /* settings ------------------------------------------------------------ */
@@ -931,15 +1076,30 @@ export class Store {
     return [...groups].map(([id, list]) => ({ id, servers: list }));
   }
 
-  /** The group with active servers and the fewest accounts, for a new paying account */
-  leastLoadedGroup(): string | null {
-    const r = this.get(
-      `SELECT g.id, (SELECT COUNT(*) FROM accounts a WHERE a.group_id = g.id) AS n
+  /**
+   * The group for a new paying account, among those with servers to hand out.
+   *
+   * With `fill` 0: the one with the fewest accounts, which spreads customers (and load) evenly,
+   * and spreads a censor's sign-ups just as evenly: one account per group shows it the fleet.
+   *
+   * With `fill` N: the fullest group that has fewer than N paying accounts, so groups fill up one
+   * after another. New sign-ups, where a censor's accounts are, land together in one group, and
+   * seeing k groups takes about k × N paid accounts instead of k. Once every group has N, back
+   * to the fewest accounts.
+   */
+  groupForNewAccount(nowSec: number, fill = 0): string | null {
+    const groups = this.all(
+      `SELECT g.id,
+         (SELECT COUNT(*) FROM accounts a WHERE a.group_id = g.id) AS n,
+         (SELECT COUNT(*) FROM accounts a WHERE a.group_id = g.id AND a.access_until > ?) AS paying
        FROM server_groups g
        WHERE EXISTS (SELECT 1 FROM servers s WHERE s.group_id = g.id AND s.active = 1 AND s.retire_at IS NULL AND s.premium = 0)
-       ORDER BY n, g.id LIMIT 1`,
-    );
-    return r ? str(r.id) : null;
+       ORDER BY g.id`,
+      nowSec,
+    ).map((r) => ({ id: str(r.id), n: Number(r.n), paying: Number(r.paying) }));
+    if (!groups.length) return null;
+    const filling = fill > 0 ? groups.filter((g) => g.paying < fill).sort((a, b) => b.paying - a.paying)[0] : undefined;
+    return (filling ?? [...groups].sort((a, b) => a.n - b.n)[0]!).id;
   }
 
   /** Devices of every account in a group, with what's needed to decide who may connect */
@@ -1019,6 +1179,10 @@ export class Store {
     // Outage days go with the data use of their month; link codes once they've run out
     this.run("DELETE FROM outages WHERE day < ?", `${o.usageBefore}-01`);
     this.run("DELETE FROM promise_credits WHERE month < ?", o.usageBefore);
+    this.run("DELETE FROM promise_caps WHERE month < ?", o.usageBefore);
+    // A chargeback can come months after the purchase: passes are kept half a year, the admin log too
+    this.run("DELETE FROM pass_purchases WHERE bought_at < ?", o.nowSec - 180 * 86400);
+    this.run("DELETE FROM admin_log WHERE at < ?", o.nowSec - 180 * 86400);
     this.run("DELETE FROM link_codes WHERE expires_at <= ?", o.nowSec);
     const day = 86400;
     return {

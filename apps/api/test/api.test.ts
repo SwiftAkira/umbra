@@ -41,10 +41,18 @@ const config: Config = {
   drainMinutes: 45,
   corsOrigins: [],
   listSigningKey: null,
+  listCert: null,
   listMirrors: [],
   listTargets: [],
   cdn: null,
   linkUrl: "https://swiftakira.github.io/umbra/link/",
+  // Tests call from made-up addresses: /internal's address check has tests of its own
+  adminAllow: ["any"],
+  adminReadToken: null,
+  installerSha256: null,
+  promiseMaxDownDays: 5,
+  groupFill: 0,
+  demo: false,
 };
 
 const DAY = 24 * 3600;
@@ -348,7 +356,8 @@ describe("paddle", () => {
     expect(r.json).toEqual({
       price_id: "pri_umbra_y",
       custom_data: { account_id: json.account.account_id },
-      url: `https://umbra.example/checkout/?price=pri_umbra_y&account=${json.account.account_id}&plan=umbra&billing=year`,
+      // In the #fragment: the website's host never sees which account is paying
+      url: `https://umbra.example/checkout/#price=pri_umbra_y&account=${json.account.account_id}&plan=umbra&billing=year`,
     });
     expect((await call("GET", "/v1/checkout?plan=gold", { token: json.device_token })).status).toBe(404);
   });
@@ -415,10 +424,11 @@ describe("server agents", () => {
 });
 
 describe("account recovery", () => {
-  /** A stand-in for Paddle: one receipt, INV-1001, paid by alice@example.com on sub_1 */
-  const fakePaddle = (accountId: string): PaddleApi => ({
-    transactionByInvoice: async (n) => (n === "INV-1001" ? { customerId: "ctm_alice", subscriptionId: "sub_1", accountId } : null),
-    customerEmail: async (id) => (id === "ctm_alice" ? "Alice@Example.com" : null),
+  /** A stand-in for Paddle: one receipt, INV-1001, paid by alice@example.com (customer ctm_1) on sub_1 */
+  const fakePaddle = (accountId: string, receipt: { customerId?: string; subscriptionId?: string | null } = {}): PaddleApi => ({
+    transactionByInvoice: async (n) =>
+      n === "INV-1001" ? { customerId: receipt.customerId ?? "ctm_1", subscriptionId: receipt.subscriptionId === undefined ? "sub_1" : receipt.subscriptionId, accountId } : null,
+    customerEmail: async (id) => (id === "ctm_1" ? "Alice@Example.com" : id === "ctm_mallory" ? "mallory@example.com" : null),
     portalUrl: async () => null,
     changePrice: async () => undefined,
     nextBilledAt: async () => null,
@@ -445,6 +455,40 @@ describe("account recovery", () => {
     expect(wrongInvoice.status).toBe(404);
     expect(wrongEmail.json).toEqual(wrongInvoice.json);
     expect((await call("POST", "/v1/recover", { body: { email: "nope", invoice_number: "INV-1001" } })).status).toBe(400);
+  });
+
+  it("only takes a receipt from the customer who pays for the account", async () => {
+    // Mallory knows Alice's account id and paid for something with it in the checkout's
+    // custom data: her own receipt and her own email, but it isn't her account
+    const { number, accountId } = await paidAccount();
+    app = createApp({ store, config, now: () => clock, clientIp: () => ip, paddle: fakePaddle(accountId, { customerId: "ctm_mallory", subscriptionId: null }) });
+    const r = await call("POST", "/v1/recover", { body: { email: "mallory@example.com", invoice_number: "INV-1001" } });
+    expect(r.status).toBe(404);
+    expect((await login(number)).status).toBe(201); // Alice's number still works
+  });
+
+  it("tells the owners, and limits tries per email and per invoice (invoice numbers run in sequence)", async () => {
+    const sent: string[] = [];
+    const { accountId } = await paidAccount();
+    app = createApp({ store, config, now: () => clock, clientIp: () => ip, paddle: fakePaddle(accountId), notify: async (m) => void sent.push(m) });
+    // Walking through invoice numbers for one known email, from ever new addresses
+    for (let i = 0; i < 5; i++) {
+      ip = `198.51.100.${i + 1}`;
+      expect((await call("POST", "/v1/recover", { body: { email: "alice@example.com", invoice_number: `INV-20${i}` } })).status).toBe(404);
+    }
+    ip = "198.51.100.99";
+    expect((await call("POST", "/v1/recover", { body: { email: "ALICE@example.com", invoice_number: "INV-1001" } })).status).toBe(429);
+    // …and through emails for one invoice
+    for (let i = 0; i < 5; i++) {
+      ip = `198.51.100.${i + 101}`;
+      expect((await call("POST", "/v1/recover", { body: { email: `guess${i}@example.com`, invoice_number: "INV-1001" } })).status).toBe(404);
+    }
+    ip = "198.51.100.200";
+    expect((await call("POST", "/v1/recover", { body: { email: "other@example.com", invoice_number: "inv-1001" } })).status).toBe(429);
+    expect(sent).toEqual([]);
+    clock += 86400_000;
+    expect((await call("POST", "/v1/recover", { body: { email: "alice@example.com", invoice_number: "INV-1001" } })).status).toBe(200);
+    expect(sent).toEqual([`🔑 Account ${accountId} got a new account number through recovery (invoice number + email)`]);
   });
 
   it("is limited per address, and off without a Paddle API key", async () => {
