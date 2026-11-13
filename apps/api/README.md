@@ -100,8 +100,8 @@ curl https://api.example.com/health   # {"ok":true}
 | --- | --- | --- |
 | `POST /v1/accounts` | | New account → `{account_number}`, shown once |
 | `POST /v1/login` | `{account_number, device_name, platform, replace_device_id?}` | → `{device_token, device, account}`. At the device limit: `409 device_limit` with the devices, so one can be replaced. |
-| `GET /v1/account` | Bearer device token | Plan, billing period, access, devices, data used this month, `manage` (the subscription can be managed in Paddle's portal), and `outage` (the promise: `month_minutes`, `qualifies`) |
-| `POST /v1/account/outage` | Bearer device token | `{days: {"2026-11-13": 95, …}}`: minutes per day (UTC) this device wanted Umbra Cloud and nothing got through while the network worked, each a running total; the API keeps the most any device reported. Last 40 days, 0–1440 each, 30 reports per account per hour. Passing a day in a month alerts the owners once. → `{month_minutes}` |
+| `GET /v1/account` | Bearer device token | Plan, billing period, access, devices, data used this month, `manage` (the subscription can be managed in Paddle's portal), `data.extra_bytes` (the promise's extra data, included in `limit_bytes`), and `outage` (`month_minutes`, `down_days`, `extra_bytes_per_day`) |
+| `POST /v1/account/outage` | Bearer device token | `{days: {"2026-11-13": 95, …}}`: minutes per day (UTC) this device wanted Umbra Cloud and nothing got through while the network worked, each a running total; the API keeps the most any device reported. Last 40 days, 0–1440 each, 30 reports per account per hour. Each new full day down in a month adds the plan's extra data and alerts the owners. → `{month_minutes}` |
 | `POST /v1/account/portal` | Bearer device token | `{url}`: a signed-in link to Paddle's customer portal for this subscription (cancel, change the card, invoices) |
 | `POST /v1/account/plan` | Bearer device token | `{plan, billing}`: switches the subscription to that price, prorated now (Paddle charges or credits the difference). `202`; the plan here changes when Paddle's `subscription.updated` arrives. `409 same_plan`, `502 paddle_error` with Paddle's `code`. 10 billing calls per account per hour. |
 | `GET /v1/servers` | Bearer device token | `{refresh_after, servers: [{id, name, premium, links}], backup, device, crackdown}`: share links with this device's credentials, in the installer's format; `backup.key` decrypts this group's part of the backup lists, and `device` is what to fill into their links; `crackdown` is crackdown mode or `null` (`refresh_after` drops to 10 minutes while it's on). `402` unpaid, `403` data limit reached. |
@@ -130,7 +130,7 @@ curl https://api.example.com/health   # {"ok":true}
 | `PUT /internal/onboarding/:id` | Bearer admin token | Add or change an onboarding server: `{name, host, links}` from `umbra onboarding info`. Never handed to accounts; its address counts as shared for rate limits. |
 | `DELETE /internal/onboarding/:id` | Bearer admin token | Retire an onboarding server |
 | `GET /internal/onboarding` | Bearer admin token | The active onboarding servers and their links, for app builds and the signed backup lists |
-| `GET /internal/promise?month=YYYY-MM` | Bearer admin token | Accounts that had Umbra down for more than a day that month (default: this month): minutes, days, plan, Paddle subscription and customer ids, to refund in Paddle |
+| `GET /internal/promise?month=YYYY-MM` | Bearer admin token | Accounts Umbra didn't work for for a full day or more that month (default: this month): minutes, down days, the extra data they got, plan and group (worth a look: something is likely blocked for them) |
 | `GET /internal/crackdown` | Bearer admin token | `{current, manual}`: crackdown mode now (`{reason: manual\|blocks\|dates, until, note}` or `null`), and the switch set by hand |
 | `PUT /internal/crackdown` | Bearer admin token | `{on, hours, note?}`: crackdown mode on (or off) by hand for 1–1440 hours, over the automatic rules |
 | `DELETE /internal/crackdown` | Bearer admin token | Back to automatic: sensitive dates and waves of blocks (docs/fleet.md, "Crackdown mode") |
@@ -180,15 +180,17 @@ Subscribing later simply takes over.
 
 ## The promise
 
-"If Umbra doesn't work for you for more than a day in a month, that month is free." Apps count
-the minutes when they want to protect someone through Umbra Cloud and nothing gets through,
-while a direct request to a big website works (so it's Umbra, not the Wi-Fi): the tunnel up but
-dead, or a failed connect within the last hour. They report minutes per day; the API keeps the
-most any of the account's devices saw (devices overlap, so it never adds them up), shows the
-month's total on the account card, and alerts once when an account passes 24 hours in a month.
-The owners refund that month in Paddle (`GET /internal/promise` lists who qualifies). Reports
-come from the customer's own device, so they're evidence, not proof: check the fleet's alerts for
-the same days before refunding a lot. Outage days are deleted with the data use (3 months).
+"For every day Umbra doesn't work for you, we add extra data to your plan." Apps count the
+minutes when they want to protect someone through Umbra Cloud and nothing gets through, while a
+direct request to a big website works (so it's Umbra, not the Wi-Fi): the tunnel up but dead, or
+a failed connect within the last hour. They report minutes per day; the API keeps the most any of
+the account's devices saw (devices overlap, so it never adds them up). Every full 24 hours in a
+month is a down day, and each adds a tenth of the plan's monthly data to that month's limit
+(Penumbra +3 GB, Umbra and trip passes +20 GB; Totality has no limit to raise). The servers let
+the account carry on with it right away. The account card shows it, and the owners get an alert
+for each new down day (`GET /internal/promise` lists them): a customer Umbra doesn't work for is
+worth looking into. Reports come from the customer's own device; extra data costs little, so
+they're taken at their word. Outage days are deleted with the data use (3 months).
 
 ## Not done yet
 

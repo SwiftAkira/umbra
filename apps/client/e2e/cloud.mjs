@@ -14,7 +14,7 @@
  *   8. crackdown mode, turned on while the app still can't reach Umbra Cloud: the list brings it, the
  *      app says so in one sentence and connects through the stealthiest ways in only
  *   9. the promise: connected, nothing gets through, the network works: the app counts the time,
- *      reports it, and the account card says so; past a day, "this month is on us"
+ *      reports it, and the account card says so; a full day adds 20 GB to the month's data
  *  10. family on one plan: a code (and QR code) from a signed-in device adds a phone without the
  *      account number; it gets its own servers; the payer renames it and can sign it out
  *  11. a trip pass: one payment, no subscription; buying another adds the days on
@@ -320,7 +320,7 @@ try {
   await down.page.getByLabel("I've saved my account number").check();
   await down.page.getByRole("button", { name: "Continue", exact: true }).click();
   await down.page.locator(".plan__perks").first().waitFor();
-  await down.page.getByText("Our promise: if Umbra doesn't work for you for more than a day in a month, that month is free.").waitFor();
+  await down.page.getByText("Our promise: for every day Umbra doesn't work for you, we add extra data to your plan.").waitFor();
   const downCheckout = down.ctx.waitForEvent("page");
   await down.page.getByRole("button", { name: "Continue to payment" }).click();
   const downPay = await downCheckout;
@@ -331,8 +331,8 @@ try {
   await down.page.getByRole("button", { name: "Connect now" }).click();
   await down.page.locator(".hero__title", { hasText: "Server not answering" }).waitFor({ timeout: 40_000 });
   await down.page.getByRole("button", { name: "Settings" }).first().click();
-  await down.page.locator(".cloudcard__promise", { hasText: /Umbra didn't work for you for \d+ min this month/ }).waitFor({ timeout: 60_000 });
-  // Past a day (another device of the account saw more): this month is on us
+  await down.page.locator(".cloudcard__promise", { hasText: /Umbra didn't work for you for \d+ min this month\. Each full day adds 20 GB to your data\./ }).waitFor({ timeout: 60_000 });
+  // A whole day (another device of the account saw more): 20 GB more this month
   const deviceToken = await down.page.evaluate(() => JSON.parse(localStorage.getItem("umbra.account")).state.token);
   const today = new Date().toISOString().slice(0, 10);
   const big = await fetch(`${API}/v1/account/outage`, {
@@ -342,10 +342,12 @@ try {
   });
   expect(big.ok, `reporting failed (${big.status})`);
   await down.page.getByRole("button", { name: "Refresh" }).click();
-  await down.page.getByText("This month is on us").waitFor({ timeout: 15_000 });
-  await down.page.getByText("That's more than a day, so we'll refund this month.", { exact: false }).waitFor();
+  await down.page.getByText("Extra data, on us").waitFor({ timeout: 15_000 });
+  await down.page.getByText("so we added 20 GB to this month's data.", { exact: false }).waitFor();
+  await down.page.locator(".cloudcard").getByText(/of 220 GB/).waitFor();
+  await down.page.locator(".cloudcard").getByText("includes 20 GB extra", { exact: false }).waitFor();
   noErrors(down.page, "promise");
-  ok("the promise on the plans; dead tunnel + working network → minutes counted and reported → the card; past a day → on us");
+  ok("the promise on the plans; dead tunnel + working network → minutes counted and reported → the card; a full day → +20 GB this month");
 
   /* 10 ----------------------------------------------------------------- */
   step("family on one plan");
