@@ -33,6 +33,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Fleet follow-ups:** `sudo umbra doctor` on a fleet server now checks the sync timer, the age
+  of the last successful sync (warns after 5 min), that the account API accepts the server's
+  token, that Xray's API answers, and data use waiting to be reported; on an onboarding server it
+  says which hosts and ports get through. The API keeps each server's last check-in time (nothing
+  about customers), `GET /internal/servers` shows every server with `quiet` (active, joined and
+  silent for over 10 min), and a monitor checks once a minute: one alert when a server goes quiet,
+  one when it's back, posted to Discord when `DISCORD_WEBHOOK_URL` is set (mentions disabled) and
+  always to the log. Older databases get the new columns on start. `fleet.sh` now also runs
+  `umbra doctor` and checks the check-in. 47 API tests.
 - **Onboarding servers** (`umbra onboarding on|off|info|status`, docs/fleet.md): the server only
   reaches the listed hosts and ports (account API, checkout page, `*.paddle.com`, plus public DoH
   on 443) and blocks the rest. Sniffing with `routeOnly: false` makes it connect to the sniffed
@@ -79,15 +88,12 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **Fleet follow-ups:** `umbra doctor` checks for fleet servers (last sync age, API reachable);
-   a monitoring/alert when a server's agent hasn't synced for a while. Notes from the Xray
-   experiments are in "Research notes" below.
-2. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
+1. **IP rotation** across 4–5 smaller providers and many IP ranges: make-before-break (new IP
    in the list first, old one off 30–60 min later), daily per server plus at once when blocked.
-3. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
-4. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
+2. **CDN fallback route** (XHTTP through a CDN), moved up after the October 2026 wave.
+3. **Signed backup server lists** on several big clouds (Ed25519-signed, encrypted), and a
    **"before you travel" check** in the app (sign in, connect once, store everything).
-5. **App integration** — sign-in screen with the account number, fetch the server list
+4. **App integration** — sign-in screen with the account number, fetch the server list
    through the tunnel every 15–30 min, show plan/data used, device list.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
@@ -99,9 +105,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      assetlinks.json; Windows Hello passkeys don't sync; Linux has none; cross-device QR sign-in
      relies on Apple/Google relays, unverified in China. The account number always stays as the
      master key.
-6. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
+5. **Burner detection** — accounts whose servers keep getting blocked soon after they see them
    get moved to a quarantine group (uses the `exposures` table).
-7. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
+6. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
 

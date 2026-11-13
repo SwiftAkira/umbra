@@ -21,6 +21,7 @@
  *   PUT    /internal/onboarding/:id     add or change an onboarding server (its links go into the app)
  *   DELETE /internal/onboarding/:id     retire one
  *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
+ *   GET    /internal/servers            every server and when its agent last checked in
  *
  * Nothing here logs requests. Rate limits keep addresses in memory only.
  */
@@ -31,6 +32,7 @@ import { shareLinks } from "./links.ts";
 import { parsePaddleEvent, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
 import { paddleApi, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
+import { QUIET_SECONDS } from "./monitor.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import {
   formatAccountNumber,
@@ -382,6 +384,7 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
   app.get("/agent/users", (c) => {
     const server = agentServer(c);
     if (!server) return c.json({ error: "forbidden" }, 403);
+    store.touchServer(server.id, nowSec());
     // A retired server drops everyone; a premium one only takes plans with premium routes
     if (!server.active) return c.json({ users: [] });
     const used = new Map<string, number>();
@@ -500,6 +503,23 @@ export function createApp({ store, config, now = Date.now, clientIp, paddle }: A
   );
 
   app.get("/internal/onboarding", (c) => c.json({ servers: store.activeOnboarding() }));
+
+  app.get("/internal/servers", (c) => {
+    const t = nowSec();
+    return c.json({
+      servers: store.serverStatus().map((s) => ({
+        id: s.id,
+        group_id: s.groupId,
+        name: s.name,
+        host: s.host,
+        premium: s.premium,
+        active: s.active,
+        joined: s.joined,
+        last_seen_seconds_ago: s.lastSeen === null ? null : t - s.lastSeen,
+        quiet: s.active && s.joined && (s.lastSeen === null || t - s.lastSeen > QUIET_SECONDS),
+      })),
+    });
+  });
 
   return app;
 }

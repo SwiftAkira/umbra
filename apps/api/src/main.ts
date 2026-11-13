@@ -7,6 +7,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp, forwardedFor } from "./app.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { startHousekeeping } from "./housekeeping.ts";
+import { discordNotifier, logNotifier, startMonitor } from "./monitor.ts";
 import { Store } from "./store.ts";
 
 let config: Config;
@@ -22,6 +23,7 @@ try {
 
 const store = new Store(config.dbPath);
 startHousekeeping(store);
+startMonitor(store, config.discordWebhookUrl ? discordNotifier(config.discordWebhookUrl) : logNotifier);
 const app = createApp({
   store,
   config,

@@ -59,7 +59,9 @@ CREATE TABLE IF NOT EXISTS servers (
   hop_ports   TEXT,
   premium     INTEGER NOT NULL DEFAULT 0,
   active      INTEGER NOT NULL DEFAULT 1,
-  agent_token_hash TEXT UNIQUE
+  agent_token_hash TEXT UNIQUE,
+  last_seen   INTEGER,
+  alerted     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS servers_group ON servers(group_id);
 CREATE TABLE IF NOT EXISTS usage (
@@ -174,6 +176,23 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Columns added after a table first shipped: add them to a database made by an older version */
+  private migrate(): void {
+    const added: Record<string, [string, string][]> = {
+      servers: [
+        ["agent_token_hash", "TEXT"],
+        ["last_seen", "INTEGER"],
+        ["alerted", "INTEGER NOT NULL DEFAULT 0"],
+      ],
+    };
+    for (const [table, columns] of Object.entries(added)) {
+      const have = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((r) => String(r.name)));
+      for (const [name, type] of columns) if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS servers_agent_token ON servers(agent_token_hash)");
   }
 
   close(): void {
@@ -317,6 +336,30 @@ export class Store {
   serverByAgentToken(hash: string): Server | null {
     const r = this.get("SELECT * FROM servers WHERE agent_token_hash = ?", hash);
     return r ? toServer(r) : null;
+  }
+
+  /** Notes that a server's agent checked in (only servers are tracked, never customers) */
+  touchServer(serverId: string, nowSec: number): void {
+    this.run("UPDATE servers SET last_seen = ? WHERE id = ?", nowSec, serverId);
+  }
+
+  /** Every server with when its agent last checked in, for the admin and the monitor */
+  serverStatus(): { id: string; groupId: string; name: string; host: string; premium: boolean; active: boolean; joined: boolean; lastSeen: number | null; alerted: boolean }[] {
+    return this.all("SELECT * FROM servers ORDER BY group_id, id").map((r) => ({
+      id: str(r.id),
+      groupId: str(r.group_id),
+      name: str(r.name),
+      host: str(r.host),
+      premium: Number(r.premium) === 1,
+      active: Number(r.active) === 1,
+      joined: r.agent_token_hash !== null,
+      lastSeen: numOrNull(r.last_seen),
+      alerted: Number(r.alerted) === 1,
+    }));
+  }
+
+  setAlerted(serverId: string, alerted: boolean): void {
+    this.run("UPDATE servers SET alerted = ? WHERE id = ?", alerted ? 1 : 0, serverId);
   }
 
   hasAgentToken(serverId: string): boolean {
