@@ -79,3 +79,26 @@ everyone has to download the next version by hand once.
 - The release job collects them into `latest.json` (version, release notes, and a download address
   plus signature per platform) and publishes it with the release. Apps look for it at
   `releases/latest/download/latest.json`.
+
+## Test builds (the dev branch)
+
+Every push to `dev` builds every app and replaces the
+[`dev-build` pre-release](https://github.com/SwiftAkira/umbra/releases/tag/dev-build) with the new
+installers, so you can try a version before it goes out to everyone.
+
+- **Numbered after the last release:** with 0.1.5 released, test builds are `0.1.6-<run>`, e.g.
+  `0.1.6-42`. Each one is newer than the test build before it.
+- **They update to newer test builds only.** Their updater looks at the `dev-build` pre-release's
+  `latest.json` and `android-update.json` (Android's feed writes it as `0.1.6.42`, the same number
+  with a dot). They're signed with the same keys as releases, so a test build installs straight
+  over the public app.
+- **The public never gets them.** A pre-release is never "latest", so the README's download links
+  and the public apps' update checks (`releases/latest/...`) skip it.
+- **Back to the public version:** install it from the
+  [latest release](https://github.com/SwiftAkira/umbra/releases/latest); a test build never switches
+  back by itself. Once that release is newer than your test build (0.1.6 after 0.1.6-42), it installs
+  over it. To go back to an *older* release, Android needs the app uninstalled first, which removes
+  your servers from it, so keep your links.
+
+Releasing works as before: merge `dev` into `main` with the version bumped and the changelog
+section added, and `main` publishes the release.

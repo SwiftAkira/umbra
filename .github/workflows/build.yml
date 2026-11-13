@@ -7,6 +7,12 @@ name: Build apps
 # CHANGELOG.md and push to main. When main's version has no release yet, this
 # workflow tags the commit and publishes the release once every app is built.
 # Pushing a tag like v0.2.0 by hand does the same.
+#
+# Test builds: every push to the dev branch replaces the "dev-build" pre-release
+# with fresh installers, numbered like 0.1.6-42 (next version, run number). Apps
+# installed from it update themselves to newer test builds only. Pre-releases are
+# never "latest", so the public downloads and the public apps' update checks
+# (releases/latest/...) never see them. See docs/updates.md.
 on:
   push:
     branches: ["**"]
@@ -31,25 +37,51 @@ jobs:
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       release: ${{ steps.v.outputs.release }}
+      # dev: a test build for the dev-build pre-release
+      dev: ${{ steps.v.outputs.dev }}
+      # Test builds only: the version stamped into the apps (0.1.6-42), and the
+      # same with dots for the Android feed, which only takes plain numbers (0.1.6.42)
+      version: ${{ steps.v.outputs.version }}
+      feed_version: ${{ steps.v.outputs.feed_version }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         name: Should this commit be released?
         run: |
+          dev=false; version=""; feed_version=""
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"; release=true
           else
-            tag="v$(jq -r .version apps/client/src-tauri/tauri.conf.json)"; release=false
-            if [[ "$GITHUB_REF" == refs/heads/main ]] && [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            base="$(jq -r .version apps/client/src-tauri/tauri.conf.json)"
+            tag="v$base"; release=false
+            released="$(git ls-remote --tags origin "refs/tags/$tag")"
+            if [[ "$GITHUB_REF" == refs/heads/main ]] && [ -z "$released" ]; then
               release=true
+            elif [[ "$GITHUB_REF" == refs/heads/dev ]]; then
+              # The version after the last release, plus this run's number, so every
+              # test build is newer than the one before it and older than the real release
+              next="$base"
+              if [ -n "$released" ]; then
+                IFS=. read -r major minor patch <<<"$base"
+                next="$major.$minor.$((patch + 1))"
+              fi
+              version="$next-$GITHUB_RUN_NUMBER"; feed_version="$next.$GITHUB_RUN_NUMBER"
+              tag=dev-build; dev=true
             fi
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "::notice::Version $tag, publish a release: $release"
+          {
+            echo "tag=$tag"; echo "release=$release"; echo "dev=$dev"
+            echo "version=$version"; echo "feed_version=$feed_version"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$dev" = true ]; then
+            echo "::notice::Test build $version, published as the $tag pre-release"
+          else
+            echo "::notice::Version $tag, publish a release: $release"
+          fi
 
   desktop:
     name: ${{ matrix.name }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +97,8 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -86,18 +120,34 @@ jobs:
           key: ${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --target ${{ matrix.target }}
+      - name: Test build version (dev branch)
+        if: env.DEV_BUILD == 'true'
+        shell: bash
+        working-directory: apps/client
+        run: |
+          # Only in this build: the files in git keep the release version
+          for f in src-tauri/tauri.conf.json package.json; do
+            jq --arg v "$DEV_VERSION" '.version = $v' "$f" > "$RUNNER_TEMP/version.json"
+            mv "$RUNNER_TEMP/version.json" "$f"
+          done
+          echo "::notice::Test build $DEV_VERSION"
       - name: In-app updates
         id: updater
         shell: bash
         working-directory: apps/client
         run: |
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$UPDATER_PUBKEY" ]; then
+            # Test builds look for newer test builds; everything else for the public release
+            feed="https://github.com/SwiftAkira/umbra/releases/latest/download/latest.json"
+            if [ "$DEV_BUILD" = true ]; then
+              feed="https://github.com/SwiftAkira/umbra/releases/download/dev-build/latest.json"
+            fi
             # The public key and where to look go into the app; the private key signs the packages
-            jq -n --arg key "$UPDATER_PUBKEY" '{
+            jq -n --arg key "$UPDATER_PUBKEY" --arg feed "$feed" '{
               bundle: { createUpdaterArtifacts: true },
               plugins: { updater: {
                 pubkey: $key,
-                endpoints: ["https://github.com/SwiftAkira/umbra/releases/latest/download/latest.json"],
+                endpoints: [$feed],
                 windows: { installMode: "passive" }
               } }
             }' > src-tauri/updater.conf.json
@@ -204,6 +254,7 @@ jobs:
 
   android:
     name: Android
+    needs: version
     runs-on: ubuntu-24.04
     # Optimised release APK, signed with your permanent key from these repository
     # secrets (so every update installs over the previous version):
@@ -212,6 +263,8 @@ jobs:
     env:
       KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       NDK_VERSION: 28.2.13676358
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -244,6 +297,16 @@ jobs:
           key: android
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --geo-only
+      - name: Test build version (dev branch)
+        if: env.DEV_BUILD == 'true'
+        working-directory: apps/client
+        run: |
+          # Only in this build: the files in git keep the release version
+          for f in src-tauri/tauri.conf.json package.json; do
+            jq --arg v "$DEV_VERSION" '.version = $v' "$f" > "$RUNNER_TEMP/version.json"
+            mv "$RUNNER_TEMP/version.json" "$f"
+          done
+          echo "::notice::Test build $DEV_VERSION"
       - name: Xray bridge (gomobile → .aar)
         working-directory: apps/client/native/xraybridge
         run: ./build-android.sh
@@ -254,6 +317,9 @@ jobs:
           node scripts/apply-mobile-icons.mjs android
       - name: Build release APK
         working-directory: apps/client
+        env:
+          # Test builds update from the dev-build pre-release; empty means the public feed
+          VITE_ANDROID_FEED: ${{ needs.version.outputs.dev == 'true' && 'https://github.com/SwiftAkira/umbra/releases/download/dev-build/android-update.json' || '' }}
         run: pnpm tauri android build --apk --target aarch64 armv7
       - name: Sign the APK
         working-directory: apps/client
@@ -344,14 +410,19 @@ jobs:
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
-    name: Publish release
-    if: needs.version.outputs.release == 'true'
+    name: ${{ needs.version.outputs.dev == 'true' && 'Publish test build' || 'Publish release' }}
+    if: needs.version.outputs.release == 'true' || needs.version.outputs.dev == 'true'
     needs: [version, desktop, android, ios]
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
+      DEV_FEED_VERSION: ${{ needs.version.outputs.feed_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # test builds list the commits since the last release
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -378,10 +449,25 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           set -euo pipefail
-          v="${TAG#v}"
-          # The "## [x.y.z]" section of the changelog, without the link definitions at the bottom
-          awk -v v="[$v]" '/^## /{p = index($0, v) > 0; next} p && !/^\[[^]]+\]: /' CHANGELOG.md > notes.md
-          test -s notes.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          if [ "$DEV_BUILD" = true ]; then
+            # Test builds: what changed since the last release, from the commit messages
+            last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+            {
+              echo "**Test build $DEV_VERSION** from the \`dev\` branch (commit ${GITHUB_SHA::7}), for trying out before a release."
+              echo
+              echo "Installed from here, the apps update themselves to newer test builds only. To go back to the public version, install it from the [latest release](https://github.com/${GITHUB_REPOSITORY}/releases/latest)."
+              echo
+              echo "## Changes since ${last:-the first release}"
+              echo
+              changes="$(git log -n 50 --no-merges --format='- %s' ${last:+"$last"..}HEAD)"
+              echo "${changes:-- Nothing new yet}"
+            } > notes.md
+          else
+            v="${TAG#v}"
+            # The "## [x.y.z]" section of the changelog, without the link definitions at the bottom
+            awk -v v="[$v]" '/^## /{p = index($0, v) > 0; next} p && !/^\[[^]]+\]: /' CHANGELOG.md > notes.md
+            test -s notes.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          fi
           cat >> notes.md <<'EOF'
 
           ## Install
@@ -424,7 +510,8 @@ jobs:
           add "windows-x86_64 windows-x86_64-nsis" umbra-windows-x64 '*-setup.exe' Umbra-Windows-Setup.exe
           add "windows-x86_64-msi"                umbra-windows-x64 '*.msi'        Umbra-Windows.msi
           add "linux-x86_64 linux-x86_64-appimage" umbra-linux-x64  '*.AppImage'   Umbra-Linux.AppImage
-          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+          # The apps compare this with their own version: the release's, or the test build's (0.1.6-42)
+          jq -n --arg v "${DEV_VERSION:-${TAG#v}}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
             --argjson platforms "$platforms" '{version: $v, notes: $notes, pub_date: $date, platforms: $platforms}' > out/latest.json
           jq '.platforms | keys' out/latest.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
@@ -434,7 +521,8 @@ jobs:
         run: |
           set -euo pipefail
           apk=out/Umbra-Android.apk
-          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+          # Test builds as 0.1.6.42: the feed only takes plain numbers, and compares them the same way
+          jq -n --arg v "${DEV_FEED_VERSION:-${TAG#v}}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
             --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Umbra-Android.apk" \
             --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {android: {url: $url, sha256: $sha, size: $size}}}' \
@@ -442,6 +530,7 @@ jobs:
           jq '{version, android: .platforms.android | {url, size}}' out/android-update.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
+        if: env.DEV_BUILD != 'true'
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
@@ -449,3 +538,15 @@ jobs:
           body_path: notes.md
           files: out/*
           make_latest: true
+      - name: Replace the dev-build pre-release
+        if: env.DEV_BUILD == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # One rolling pre-release, so its download links never change. A pre-release is
+          # never "latest": the public links and the public apps' update checks skip it.
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Umbra test build $DEV_VERSION" --notes-file notes.md --prerelease --latest=false
+          echo "::notice::Published https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG"

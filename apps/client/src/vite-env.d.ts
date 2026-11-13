@@ -2,3 +2,8 @@
 
 /** The app version from package.json, set at build time */
 declare const __APP_VERSION__: string;
+
+interface ImportMetaEnv {
+  /** Test builds only: where Android looks for updates (the dev-build pre-release, set by CI) */
+  readonly VITE_ANDROID_FEED?: string;
+}
