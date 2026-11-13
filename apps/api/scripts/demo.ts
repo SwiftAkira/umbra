@@ -10,7 +10,10 @@
  *   - the app in your browser (http://localhost:1420), pointed at this API
  *
  * Options: --no-app (only the API and checkout, e.g. for `pnpm tauri dev` with
- * VITE_UMBRA_API=http://127.0.0.1:8787), --port <api port> (default 8787).
+ * VITE_UMBRA_API=http://127.0.0.1:8787), --port <api port> (default 8787), --expose (the app
+ * answers on every network interface and any host name, e.g. behind a preview proxy; only on a
+ * machine you trust, it's a demo). With the app, the API and checkout are also reachable through
+ * it at /demo/api and /demo/pay, so the whole demo works from that one address.
  * Nothing here is part of the real API: the test checkout only exists in this script.
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -25,6 +28,7 @@ const args = process.argv.slice(2);
 const apiPort = Number(args[args.indexOf("--port") + 1] || 0) || 8787;
 const payPort = apiPort + 1;
 const withApp = !args.includes("--no-app");
+const expose = args.includes("--expose");
 const API = `http://127.0.0.1:${apiPort}`;
 const PAY = `http://127.0.0.1:${payPort}`;
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -74,7 +78,8 @@ const api = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "s
     UMBRA_DB: join(dir, "demo.db"),
     HOST: "127.0.0.1",
     PORT: String(apiPort),
-    UMBRA_CHECKOUT_URL: `${PAY}/checkout`,
+    // With the app, the checkout goes through its dev server (the browser preview opens it there)
+    UMBRA_CHECKOUT_URL: withApp ? "http://localhost:1420/demo/pay/checkout" : `${PAY}/checkout`,
     UMBRA_CORS_ORIGINS: "http://localhost:1420,http://127.0.0.1:1420",
   },
 });
@@ -200,7 +205,7 @@ const checkout = createServer(async (req, res) => {
           "Test checkout",
           `<span class="tag">Test checkout · no money moves</span><h1>Umbra ${esc(plan[0]!.toUpperCase() + plan.slice(1))}</h1>
 <p>Billed ${billing === "year" ? "yearly" : "monthly"}. In the real app this is Paddle's checkout (card, PayPal, Apple Pay).</p>
-<form method="post" action="/pay"><input type="hidden" name="price" value="${esc(price)}"><input type="hidden" name="account" value="${esc(account)}">
+<form method="post" action="pay"><input type="hidden" name="price" value="${esc(price)}"><input type="hidden" name="account" value="${esc(account)}">
 <button>Pay (test)</button></form><small>The demo sends the same signed notification Paddle would.</small>`,
         ),
       );
@@ -211,7 +216,9 @@ const checkout = createServer(async (req, res) => {
       const form = new URLSearchParams(body);
       const plan = await pay(form.get("price") ?? "", form.get("account") ?? "");
       log(`test payment: ${plan}`);
-      return send(200, page("Paid", `<h1>Paid ✓</h1><p>Your ${esc(plan)} plan is active. Go back to Umbra: it notices by itself within a few seconds.</p>`));
+      // Through the app's dev server, offer the way back (a browser that opened this in the same tab)
+      const back = req.headers["x-umbra-demo"] ? `<a href="/"><button type="button">Back to Umbra</button></a>` : "";
+      return send(200, page("Paid", `<h1>Paid ✓</h1><p>Your ${esc(plan)} plan is active. Go back to Umbra: it notices by itself within a few seconds.</p>${back}`));
     }
     send(404, page("Not found", "<h1>Not found</h1>"));
   } catch (e) {
@@ -230,7 +237,13 @@ if (withApp) {
     detached: process.platform !== "win32",
     shell: process.platform === "win32",
     stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, VITE_UMBRA_API: API },
+    env: {
+      ...process.env,
+      VITE_UMBRA_API: "/demo/api",
+      UMBRA_DEMO_API_PORT: String(apiPort),
+      UMBRA_DEMO_PAY_PORT: String(payPort),
+      UMBRA_DEMO_EXPOSE: expose ? "1" : "0",
+    },
   });
   children.push(app);
   log("the app          http://localhost:1420   (Settings → Umbra Cloud, or Home → Get Umbra Cloud)");
