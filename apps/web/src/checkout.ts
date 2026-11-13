@@ -11,7 +11,7 @@ import "@fontsource-variable/bricolage-grotesque/standard.css";
 import "@fontsource-variable/jetbrains-mono";
 import "./base.css";
 import "./checkout.css";
-import { PLANS, paddleEnvironment, readCheckoutLink, type CheckoutLink } from "./checkout-params";
+import { PASS_FEATURES, PASSES, PLANS, paddleEnvironment, readCheckoutLink, type CheckoutLink } from "./checkout-params";
 
 interface PaddleEvent {
   name?: string;
@@ -41,6 +41,17 @@ function say(text: string, tone: "plain" | "good" | "bad" = "plain") {
 }
 
 function showPlan(link: CheckoutLink) {
+  if (link.passDays) {
+    const p = PASSES[link.passDays];
+    $("plan-name").textContent = `Trip pass · ${p.name}`;
+    $("plan-price").textContent = p.price;
+    $("plan-period").textContent = "once, incl. VAT";
+    $("plan-tagline").textContent = "Umbra Cloud for one trip";
+    $("plan-features").replaceChildren(...PASS_FEATURES.map((f) => Object.assign(document.createElement("li"), { textContent: f })));
+    $("plan").hidden = false;
+    $("title").textContent = `Buy a trip pass for ${p.name}`;
+    return;
+  }
   if (!link.plan) return;
   const p = PLANS[link.plan];
   const yearly = link.billing === "year";

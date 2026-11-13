@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PLANS as API_PLANS } from "../../api/src/plans";
-import { paddleEnvironment, PLANS, readCheckoutLink } from "../src/checkout-params";
+import { paddleEnvironment, PASS_FEATURES, PASSES, PLANS, readCheckoutLink } from "../src/checkout-params";
 
 const price = "pri_01h04vsbhqc62t8hmd4z3b578c";
 const account = "acc_0123456789abcdef01234567";
@@ -9,14 +9,14 @@ describe("readCheckoutLink", () => {
   it("reads what the app puts in the link", () => {
     expect(readCheckoutLink(`?price=${price}&account=${account}&plan=umbra&billing=year`)).toEqual({
       ok: true,
-      link: { priceId: price, accountId: account, plan: "umbra", billing: "year" },
+      link: { priceId: price, accountId: account, plan: "umbra", billing: "year", passDays: null },
     });
   });
 
   it("works without the optional plan and billing", () => {
     expect(readCheckoutLink(`?price=${price}&account=${account}&plan=gold`)).toEqual({
       ok: true,
-      link: { priceId: price, accountId: account, plan: null, billing: null },
+      link: { priceId: price, accountId: account, plan: null, billing: null, passDays: null },
     });
   });
 
@@ -43,6 +43,13 @@ describe("paddleEnvironment", () => {
 describe("PLANS", () => {
   it("matches what the account API enforces", () => {
     for (const [id, api] of Object.entries(API_PLANS)) {
+      if (id === "trip") {
+        // The trip pass has its own card
+        expect(PASS_FEATURES).toContain(`${api.devices} devices`);
+        expect(PASS_FEATURES).toContain(`${api.monthlyBytes! / 1_000_000_000} GB a month`);
+        expect(PASS_FEATURES.includes("Premium routes into China")).toBe(api.premium);
+        continue;
+      }
       const page = PLANS[id as keyof typeof PLANS];
       expect(page.name).toBe(api.name);
       expect(page.features).toContain(`${api.devices} devices`);
@@ -68,5 +75,18 @@ describe("the add-a-device page", () => {
     expect(detectOs("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toBe("android");
     expect(detectOs("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)")).toBe("mac");
     expect(detectOs("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("win");
+  });
+});
+
+describe("trip passes on the checkout page", () => {
+  it("reads a pass from the link", () => {
+    const r = readCheckoutLink(`?price=${price}&account=${account}&plan=trip&billing=pass&days=14`);
+    expect(r).toEqual({ ok: true, link: { priceId: price, accountId: account, plan: null, billing: null, passDays: 14 } });
+    expect(readCheckoutLink(`?price=${price}&account=${account}&plan=trip&billing=pass&days=9`)).toMatchObject({ link: { passDays: null } });
+  });
+
+  it("show the same prices as the app", async () => {
+    const { PASSES: APP_PASSES } = await import("../../client/src/lib/account/plans");
+    for (const p of APP_PASSES) expect(PASSES[p.days as 7 | 14 | 30].price).toBe(`€${p.price.toFixed(2)}`);
   });
 });

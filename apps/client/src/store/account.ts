@@ -415,17 +415,24 @@ export async function startCheckout(plan: PlanId, billing: Billing): Promise<voi
   await engine.openUrl(url);
 }
 
+/** A trip pass: one payment, no subscription */
+export async function startPassCheckout(days: number): Promise<void> {
+  const { url } = await api().checkoutPass(days);
+  await engine.openUrl(url);
+}
+
 /**
  * After the checkout opened: checks every few seconds until the payment arrives (Paddle tells
  * the API within seconds), then fetches the servers. False if stopped or after 20 minutes.
  */
-export async function waitForPayment(signal: AbortSignal): Promise<boolean> {
+export async function waitForPayment(signal: AbortSignal, accessAfter?: number): Promise<boolean> {
   const until = Date.now() + 20 * 60_000;
   while (!signal.aborted && Date.now() < until) {
     try {
       const s = await refreshAccount();
       if (!s) return false;
-      if (s.active) {
+      // Adding days to a running pass: wait for its end to move, not just for "active"
+      if (s.active && (accessAfter === undefined || Date.parse(s.access_until ?? "") > accessAfter)) {
         await refreshServers({ quiet: true });
         return true;
       }

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { parseShareLink } from "@umbra/xray-config";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp, forwardedFor } from "../src/app.ts";
-import { parsePrices, type Config } from "../src/config.ts";
+import { parsePasses, parsePrices, type Config } from "../src/config.ts";
 import { GRACE_SECONDS } from "../src/paddle.ts";
 import { paddleApi, type PaddleApi } from "../src/paddle-api.ts";
 import { pruneOld } from "../src/housekeeping.ts";
@@ -26,6 +26,7 @@ const config: Config = {
       pri_totality_y: "totality:year",
     }),
   ),
+  passes: parsePasses(JSON.stringify({ pri_pass_7: "pass:7", pri_pass_14: "pass:14", pri_pass_30: "pass:30" })),
   trustProxy: false,
   paddleApiKey: null,
   paddleSandbox: false,

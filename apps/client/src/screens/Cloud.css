@@ -368,3 +368,9 @@
 .cloudcard .cloud__fine {
   margin-top: 10px;
 }
+
+.cloud__passperks {
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}

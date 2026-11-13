@@ -6,6 +6,8 @@
 import type { HttpRequest, HttpResult } from "../engine";
 
 export type PlanId = "penumbra" | "umbra" | "totality";
+/** A trip pass shows up as this plan (one-off, no subscription) */
+export type AccountPlanId = PlanId | "trip";
 export type Billing = "month" | "year";
 
 export interface DeviceInfo {
@@ -18,9 +20,9 @@ export interface DeviceInfo {
 
 export interface AccountSummary {
   account_id: string;
-  plan: { id: PlanId; name: string } | null;
-  /** How the plan is billed, while it's active */
-  billing?: Billing | null;
+  plan: { id: AccountPlanId; name: string } | null;
+  /** How the plan is billed, while it's active ("pass": a trip pass, which simply ends) */
+  billing?: Billing | "pass" | null;
   /** True when the subscription can be managed in Paddle's portal */
   manage?: boolean;
   active: boolean;
@@ -121,6 +123,8 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
     recover: (email: string, invoiceNumber: string) =>
       call<{ account_number: string }>("POST", "/v1/recover", { email, invoice_number: invoiceNumber }, false),
     portal: () => call<{ url: string }>("POST", "/v1/account/portal"),
+    /** A trip pass (days: 7, 14 or 30): one payment, no subscription */
+    checkoutPass: (days: number) => call<{ price_id: string; url: string }>("GET", `/v1/checkout?pass=${days}`),
     changePlan: (plan: PlanId, billing: Billing) => call<{ ok: boolean }>("POST", "/v1/account/plan", { plan, billing }),
     reportUnreachable: (serverId: string) => call<{ ok: boolean }>("POST", `/v1/servers/${encodeURIComponent(serverId)}/unreachable`),
     reportOutage: (days: Record<string, number>) => call<{ ok: boolean; month_minutes: number }>("POST", "/v1/account/outage", { days }),
@@ -151,6 +155,8 @@ export function describeError(e: unknown): string {
     switch (e.code) {
       case "wrong_account_number":
         return "There's no account with that number. Check the digits and try again.";
+      case "subscribed":
+        return "You already have a subscription: it covers your trips too.";
       case "wrong_code":
         return "That code doesn't work. Codes last 10 minutes and work once: get a new one on the other device.";
       case "invalid_code":

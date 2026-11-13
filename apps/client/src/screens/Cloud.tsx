@@ -17,6 +17,7 @@ import {
   LogOut,
   MonitorSmartphone,
   Pencil,
+  Plane,
   Plus,
   RefreshCw,
   Sparkles,
@@ -28,7 +29,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, NetworkError, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
 import { hasOnboarding } from "../lib/account/onboarding";
-import { euro, formatData, PLANS, yearlySaving } from "../lib/account/plans";
+import { euro, formatData, PASS_PERKS, PASSES, PLANS, yearlySaving } from "../lib/account/plans";
 import { formatOutage } from "../lib/account/outage";
 import { writeClipboard } from "../lib/clipboard";
 import { relativeTime } from "../lib/format";
@@ -50,6 +51,7 @@ import {
   signInWithCode,
   signOut,
   startCheckout,
+  startPassCheckout,
   useAccount,
   waitForPayment,
 } from "../store/account";
@@ -86,7 +88,7 @@ async function copy(text: string, what: string) {
 /* The sheet: welcome → new number / sign in → plan → payment → done   */
 /* ------------------------------------------------------------------ */
 
-type Step = "welcome" | "created" | "signin" | "code" | "recover" | "devices" | "family" | "plans" | "paying" | "changing" | "done";
+type Step = "welcome" | "created" | "signin" | "code" | "recover" | "devices" | "family" | "plans" | "passes" | "paying" | "changing" | "done";
 
 const TITLES: Record<Step, string> = {
   welcome: "Umbra Cloud",
@@ -97,12 +99,13 @@ const TITLES: Record<Step, string> = {
   family: "Your devices",
   devices: "Too many devices",
   plans: "Choose a plan",
+  passes: "Trip pass",
   paying: "Finish paying",
   changing: "Changing your plan",
   done: "You're in",
 };
 
-const BILLING_LABEL: Record<Billing, string> = { month: "monthly", year: "yearly" };
+const BILLING_LABEL: Record<Billing | "pass", string> = { month: "monthly", year: "yearly", pass: "once (trip pass)" };
 
 /** "k7pq4x" → "K7PQ-4X": what people type, shaped like the code on the other screen */
 export function formatLinkCode(input: string): string {
@@ -125,6 +128,9 @@ export function CloudSheet() {
   const [invoice, setInvoice] = useState("");
   // Signing in with the account number, or with a code from another device
   const [via, setVia] = useState<"number" | "code">("number");
+  // A trip pass (days) instead of a subscription, for the payment step
+  const [passDays, setPassDays] = useState<number>(14);
+  const buying = useRef<"plan" | "pass">("plan");
   const [linkInput, setLinkInput] = useState("");
   const waiting = useRef<AbortController | null>(null);
   // Umbra Cloud unreachable from this network: offer a sign-up server, then try the same step again
@@ -136,14 +142,15 @@ export function CloudSheet() {
   };
   // With a running subscription, "plans" switches it instead of buying another one
   // (two plain values: a selector that builds a new object every time re-renders forever)
-  const currentPlan = useAccount((s) => (s.summary?.active ? (s.summary.plan?.id ?? null) : null));
-  const currentBilling = useAccount((s) => (s.summary?.active ? (s.summary.billing ?? null) : null));
+  // (a trip pass isn't a subscription: choosing a plan then buys one)
+  const currentPlan = useAccount((s) => (s.summary?.active && s.summary.billing !== "pass" ? ((s.summary.plan?.id as PlanId | undefined) ?? null) : null));
+  const currentBilling = useAccount((s) => (s.summary?.active && s.summary.billing !== "pass" ? (s.summary.billing as Billing | null | undefined) ?? null : null));
   const current = currentPlan ? { plan: currentPlan, billing: currentBilling } : null;
 
   // Each time it opens, start where it was asked to
   useEffect(() => {
     if (!open) return;
-    setStep(open === "plans" || open === "signin" || open === "code" || open === "family" ? open : "welcome");
+    setStep(open === "plans" || open === "signin" || open === "code" || open === "family" || open === "passes" ? open : "welcome");
     setVia(open === "code" ? "code" : "number");
     setLinkInput("");
     setError(null);
@@ -151,8 +158,8 @@ export function CloudSheet() {
     setSaved(false);
     setBlocked(false);
     const s = useAccount.getState().summary;
-    if (open === "plans" && s?.active && s.plan) {
-      setPlan(s.plan.id);
+    if (open === "plans" && s?.active && s.plan && s.billing !== "pass") {
+      setPlan(s.plan.id as PlanId);
       if (s.billing) setBilling(s.billing);
     }
   }, [open]);
@@ -234,10 +241,16 @@ export function CloudSheet() {
     if (asked && useUi.getState().cloud) setStep((s) => (s === "changing" ? "plans" : s));
   };
 
-  const doPay = async () => {
+  const openCheckout = () => (buying.current === "pass" ? startPassCheckout(passDays) : startCheckout(plan, billing));
+
+  const doPay = async (what: "plan" | "pass" = "plan") => {
+    buying.current = what;
+    // Adding days to a running pass: "paid" means its end moved
+    const s = useAccount.getState().summary;
+    const before = what === "pass" && s?.active && s.billing === "pass" && s.access_until ? Date.parse(s.access_until) : undefined;
     let opened = false;
     await run(async () => {
-      await startCheckout(plan, billing);
+      await openCheckout();
       opened = true;
     });
     if (!opened) return;
@@ -245,7 +258,7 @@ export function CloudSheet() {
     // Not "busy" while waiting: the page can be opened again, or the sheet closed
     const ctrl = new AbortController();
     waiting.current = ctrl;
-    const paid = await waitForPayment(ctrl.signal);
+    const paid = await waitForPayment(ctrl.signal, before);
     if (ctrl.signal.aborted) return;
     waiting.current = null;
     if (paid) {
@@ -433,6 +446,48 @@ export function CloudSheet() {
 
           {step === "family" && <Family onClose={close} />}
 
+          {step === "passes" && (
+            <>
+              <p className="cloud__lead">
+                One payment for one trip. It simply ends: nothing renews, nothing to cancel. Buying another adds the days on.
+              </p>
+              <div className="plans">
+                {PASSES.map((p) => (
+                  <button
+                    key={p.days}
+                    type="button"
+                    className={`plan ${passDays === p.days ? "plan--on" : ""}`}
+                    onClick={() => {
+                      haptic("selection");
+                      setPassDays(p.days);
+                    }}
+                    aria-pressed={passDays === p.days}
+                  >
+                    <span className="plan__head">
+                      <span className="plan__name">{p.name}</span>
+                    </span>
+                    <span className="plan__price">
+                      <b className="num">{euro(p.price)}</b>
+                      <small>once</small>
+                    </span>
+                    <span className="plan__save">{euro(p.price / p.days)} a day</span>
+                  </button>
+                ))}
+              </div>
+              <ul className="plan__perks cloud__passperks">
+                {PASS_PERKS.map((perk) => (
+                  <li key={perk}>
+                    <Check size={14} /> {perk}
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={() => void doPay("pass")}>
+                {busy ? "Opening…" : `Continue to payment · ${euro(PASSES.find((p) => p.days === passDays)!.price)}`}
+              </button>
+              <p className="faint cloud__fine">Travel often? A plan costs less per day: {euro(PLANS[1]!.price.month)} a month.</p>
+            </>
+          )}
+
           {step === "devices" && limit && (
             <>
               <p className="cloud__lead">
@@ -510,6 +565,18 @@ export function CloudSheet() {
                 <HeartHandshake size={15} aria-hidden /> Our promise: if Umbra doesn't work for you for more than a day in a month, that
                 month is free.
               </p>
+              {!current && (
+                <Choice
+                  icon={<Plane size={22} />}
+                  title="Just one trip?"
+                  hint={`A trip pass: from ${euro(PASSES[0]!.price)}, one payment, no subscription`}
+                  onClick={() => {
+                    setError(null);
+                    setStep("passes");
+                  }}
+                  disabled={busy}
+                />
+              )}
               {current ? (
                 <>
                   <button type="button" className="btn btn--primary btn--block" disabled={busy || isCurrent} onClick={() => void doChange()}>
@@ -543,7 +610,7 @@ export function CloudSheet() {
                 <Cloud size={28} />
               </motion.span>
               <p className="cloud__lead">Finish paying in your browser. This screen moves on by itself once it's done.</p>
-              <button type="button" className="btn btn--ghost btn--block" disabled={busy} onClick={() => void startCheckout(plan, billing).catch((e) => setError(describeError(e)))}>
+              <button type="button" className="btn btn--ghost btn--block" disabled={busy} onClick={() => void openCheckout().catch((e) => setError(describeError(e)))}>
                 Open the payment page again
               </button>
             </div>
@@ -598,6 +665,14 @@ function Choice({ icon, title, hint, onClick, disabled }: { icon: ReactNode; tit
       </span>
     </button>
   );
+}
+
+/** "Trip pass · until 20 Nov · ends in 2 days": nothing renews, so say when it ends */
+function passHint(accessUntil: string): string {
+  const end = Date.parse(accessUntil);
+  const days = Math.ceil((end - Date.now()) / 86400_000);
+  const soon = days <= 1 ? " · ends within a day" : days <= 3 ? ` · ends in ${days} days` : "";
+  return `Trip pass · until ${new Date(end).toLocaleDateString()}${soon}`;
 }
 
 /** Everyone on the plan: their devices, renaming and signing out, and a code to add one more */
@@ -840,7 +915,9 @@ export function CloudCard() {
           </>
         }
         hint={
-          s?.active && s.access_until
+          s?.active && s.access_until && s.billing === "pass"
+            ? passHint(s.access_until)
+            : s?.active && s.access_until
             ? expert
               ? `${s.billing ? `Billed ${BILLING_LABEL[s.billing]} · ` : ""}until ${new Date(s.access_until).toLocaleDateString()}${a.serversAt ? ` · servers updated ${relativeTime(a.serversAt)}` : ""}`
               : `${s.billing ? `${s.billing === "year" ? "Yearly" : "Monthly"} · ` : ""}renews ${new Date(s.access_until).toLocaleDateString()}`
@@ -968,10 +1045,21 @@ export function CloudCard() {
       <AnimatePresence mode="wait" initial={false}>
         {confirm === null ? (
           <motion.div key="actions" className="cloudcard__actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            {s?.active && (
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("plans")}>
-                <ArrowLeftRight size={15} /> Change plan
-              </button>
+            {s?.active && s.billing === "pass" ? (
+              <>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("passes")}>
+                  <Plane size={15} /> Add days
+                </button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("plans")}>
+                  <ArrowLeftRight size={15} /> Subscribe instead
+                </button>
+              </>
+            ) : (
+              s?.active && (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("plans")}>
+                  <ArrowLeftRight size={15} /> Change plan
+                </button>
+              )
             )}
             {s?.manage && (
               <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act(openPortal)}>

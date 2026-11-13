@@ -53,6 +53,10 @@ const WEBHOOK = secret();
 const PRICES: Record<string, string> = {};
 // Shaped like Paddle's ids (pri_ + 26 characters), as the real API checks
 for (const plan of ["penumbra", "umbra", "totality"]) for (const b of ["month", "year"]) PRICES[`pri_${`demo${plan}${b}`.padEnd(26, "0")}`] = `${plan}:${b}`;
+// Trip passes: one-off prices in Paddle
+for (const days of [7, 14, 30]) PRICES[`pri_${`demopass${days}`.padEnd(26, "0")}`] = `pass:${days}`;
+const isPass = (price: string) => PRICES[price]?.startsWith("pass:") ?? false;
+const passName = (price: string) => ({ "7": "1 week", "14": "2 weeks", "30": "1 month" })[PRICES[price]!.split(":")[1]!] ?? "?";
 
 const dir = mkdtempSync(join(tmpdir(), "umbra-demo-"));
 const children: ChildProcess[] = [];
@@ -194,7 +198,9 @@ const paddleId = (prefix: string) => `${prefix}_${randomBytes(13).toString("hex"
 
 /** What "Paddle" knows in this demo */
 interface Sub {
+  /** A subscription (sub_…), or a trip pass's one-off transaction (txn_…) */
   id: string;
+  pass: boolean;
   accountId: string;
   customerId: string;
   price: string;
@@ -210,20 +216,30 @@ let invoiceN = 10000;
 const periodFrom = (start: Date, price: string) =>
   new Date(start.getTime() + (PRICES[price]?.endsWith(":year") ? 365 : 30) * 86400_000);
 
-/** Sends a signed subscription.* notification for `sub`, exactly as Paddle would */
+/** Sends a signed notification for `sub`, exactly as Paddle would: subscription.*, or a trip pass's transaction.completed */
 async function notifyApi(type: string, sub: Sub) {
   const raw = JSON.stringify({
     event_id: paddleId("evt"),
     event_type: type,
     occurred_at: new Date().toISOString(),
-    data: {
-      id: sub.id,
-      status: sub.status,
-      customer_id: sub.customerId,
-      custom_data: { account_id: sub.accountId },
-      items: [{ price: { id: sub.price } }],
-      current_billing_period: { starts_at: sub.periodStart.toISOString(), ends_at: sub.periodEnd.toISOString() },
-    },
+    data: sub.pass
+      ? {
+          id: sub.id,
+          status: "completed",
+          customer_id: sub.customerId,
+          subscription_id: null,
+          custom_data: { account_id: sub.accountId },
+          items: [{ price: { id: sub.price }, quantity: 1 }],
+          invoice_number: sub.invoices[0],
+        }
+      : {
+          id: sub.id,
+          status: sub.status,
+          customer_id: sub.customerId,
+          custom_data: { account_id: sub.accountId },
+          items: [{ price: { id: sub.price } }],
+          current_billing_period: { starts_at: sub.periodStart.toISOString(), ends_at: sub.periodEnd.toISOString() },
+        },
   });
   const ts = Math.floor(Date.now() / 1000);
   const h1 = createHmac("sha256", WEBHOOK).update(`${ts}:${raw}`).digest("hex");
@@ -237,7 +253,18 @@ function pay(price: string, account: string, email: string): Sub {
   const customerId = [...emails].find(([, e]) => e === email.toLowerCase())?.[0] ?? paddleId("ctm");
   emails.set(customerId, email.toLowerCase());
   const now = new Date();
-  const sub: Sub = { id: paddleId("sub"), accountId: account, customerId, price, status: "active", periodStart: now, periodEnd: periodFrom(now, price), invoices: [`325-${++invoiceN}`] };
+  const pass = isPass(price);
+  const sub: Sub = {
+    id: paddleId(pass ? "txn" : "sub"),
+    pass,
+    accountId: account,
+    customerId,
+    price,
+    status: "active",
+    periodStart: now,
+    periodEnd: periodFrom(now, price),
+    invoices: [`325-${++invoiceN}`],
+  };
   subs.set(sub.id, sub);
   return sub;
 }
@@ -268,12 +295,14 @@ const checkout = createServer(async (req, res) => {
       const price = url.searchParams.get("price") ?? "";
       const account = url.searchParams.get("account") ?? "";
       const [plan = "?", billing = "?"] = (PRICES[price] ?? "").split(":");
+      const what = isPass(price) ? `Trip pass · ${passName(price)}` : cap(plan);
+      const terms = isPass(price) ? "One payment, no subscription: it simply ends." : `Billed ${billing === "year" ? "yearly" : "monthly"}.`;
       return send(
         200,
         page(
           "Test checkout",
-          `<span class="tag">Test checkout · no money moves</span><h1>Umbra Cloud · ${esc(cap(plan))}</h1>
-<p>Billed ${billing === "year" ? "yearly" : "monthly"}. In the real app this is Paddle's checkout (card, PayPal, Apple Pay).</p>
+          `<span class="tag">Test checkout · no money moves</span><h1>Umbra Cloud · ${esc(what)}</h1>
+<p>${terms} In the real app this is Paddle's checkout (card, PayPal, Apple Pay).</p>
 <form method="post" action="pay"><input type="hidden" name="price" value="${esc(price)}"><input type="hidden" name="account" value="${esc(account)}">
 <label>Email for the receipt<input name="email" type="email" value="you@example.com" required></label>
 <button>Pay (test)</button></form><small>The demo sends the same signed notification Paddle would.</small>`,
@@ -283,14 +312,15 @@ const checkout = createServer(async (req, res) => {
     if (url.pathname === "/pay" && req.method === "POST") {
       const f = await form();
       const sub = pay(f.get("price") ?? "", f.get("account") ?? "", (f.get("email") ?? "").trim());
-      await notifyApi("subscription.created", sub);
+      await notifyApi(sub.pass ? "transaction.completed" : "subscription.created", sub);
       const [plan] = PRICES[sub.price]!.split(":");
-      log(`test payment: ${plan}, receipt ${sub.invoices[0]} to ${emails.get(sub.customerId)}`);
+      const what = sub.pass ? `trip pass (${passName(sub.price)})` : `${cap(plan!)} plan`;
+      log(`test payment: ${sub.pass ? `trip pass ${passName(sub.price)}` : plan}, receipt ${sub.invoices[0]} to ${emails.get(sub.customerId)}`);
       return send(
         200,
         page(
           "Paid",
-          `<h1>Paid ✓</h1><p>Your ${esc(cap(plan!))} plan is active. Go back to Umbra: it notices by itself within a few seconds.</p>
+          `<h1>Paid ✓</h1><p>Your ${esc(what)} is active. Go back to Umbra: it notices by itself within a few seconds.</p>
 <div class="receipt">Receipt emailed to <b>${esc(emails.get(sub.customerId)!)}</b><br>Invoice number <b>${esc(sub.invoices[0]!)}</b><br><small>(with these two, "Lost your account number?" gets you in again)</small></div>${back}`,
         ),
       );
@@ -342,7 +372,9 @@ const paddle = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/transactions") {
     const n = url.searchParams.get("invoice_number");
     const sub = [...subs.values()].find((s) => s.invoices.includes(n ?? ""));
-    return json(200, { data: sub ? [{ invoice_number: n, customer_id: sub.customerId, subscription_id: sub.id, custom_data: { account_id: sub.accountId } }] : [] });
+    return json(200, {
+      data: sub ? [{ invoice_number: n, customer_id: sub.customerId, subscription_id: sub.pass ? null : sub.id, custom_data: { account_id: sub.accountId } }] : [],
+    });
   }
   if (req.method === "GET" && (m = /^\/customers\/(ctm_\w+)$/.exec(url.pathname))) {
     const email = emails.get(m[1]!);
