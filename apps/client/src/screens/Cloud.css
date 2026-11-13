@@ -75,6 +75,11 @@
 .cloud__link:hover {
   color: var(--text-2);
 }
+.cloud__signup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .cloud__error {
   margin: 0;
   padding: 10px 12px;

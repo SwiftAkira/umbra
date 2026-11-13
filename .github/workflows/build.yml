@@ -101,6 +101,8 @@ jobs:
       # Umbra Cloud's account API (docs/testing.md): staging for test builds, the real one for
       # releases. Unset: the app has no Umbra Cloud (Settings → Advanced can still point it somewhere).
       VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
+      # Sign-up server links (docs/fleet.md, "Onboarding servers"), whitespace-separated
+      VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
       DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -327,6 +329,7 @@ jobs:
           # Test builds update from the dev-build pre-release; empty means the public feed
           VITE_ANDROID_FEED: ${{ needs.version.outputs.dev == 'true' && 'https://github.com/SwiftAkira/umbra/releases/download/dev-build/android-update.json' || '' }}
           VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
+          VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
         run: pnpm tauri android build --apk --target aarch64 armv7
       - name: Sign the APK
         working-directory: apps/client

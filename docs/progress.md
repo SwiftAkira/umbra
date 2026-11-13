@@ -35,6 +35,16 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **When nothing works** (the app's side of onboarding servers): builds carry sign-up server links
+  (`VITE_UMBRA_ONBOARDING` from the repository variables `UMBRA_ONBOARDING_LINKS_DEV` /
+  `UMBRA_ONBOARDING_LINKS`). When the account API can't be reached directly, the Umbra Cloud sheet
+  offers **Connect through a sign-up server**, then tries the same step again; Home and the sidebar
+  say "Sign-up connection" (health and location checks are skipped, they can't get through), and
+  as soon as the customer's own servers arrive the app switches to them. Settings offers "Get
+  fresh servers" the same way when a signed-in account can't reach Umbra Cloud. The browser
+  preview has `?blocked` to pretend the network blocks Umbra Cloud; the browser e2e covers it
+  (6 flows now). CI fix on the way: the demo's app server listens on 127.0.0.1 (on CI runners
+  "localhost" was IPv6 only).
 - **App integration, second part:** **Change plan** (Settings → the plan sheet marks yours;
   switching calls `POST /v1/account/plan`, which moves the Paddle subscription to the new price,
   prorated now; the plan changes here when Paddle's `subscription.updated` arrives; monthly ↔
@@ -141,12 +151,11 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-1. **App integration, the rest** (the first part is done, see above):
-   - **When nothing works**: connect through the built-in onboarding servers (links baked into
-     the build) to sign up, pay or fetch fresh servers, then switch to the real ones.
+1. **App integration, the rest** (sign-up, billing, recovery and the sign-up servers are done):
    - Staging (docs/testing.md, part 3) once the owners have a domain, a server and a Paddle
      sandbox: test on real phones, Android and iPhone. The Paddle API key needs
      `transaction.read`, `customer.read`, `customer_portal_session.write`, `subscription.write`.
+     Also list every host Paddle's checkout loads on the onboarding servers.
    - **Sign-in options (proposed, not decided):** (a) add a device from one that's already
      signed in: the new device shows a short code/QR, the old one approves with Face ID or a
      fingerprint (like Signal/WhatsApp linking); works everywhere incl. Linux and from China.

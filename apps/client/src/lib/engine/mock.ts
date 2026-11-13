@@ -32,6 +32,8 @@ export class MockEngine implements VpnEngine {
   private burst = 0;
   private rate = 0;
   private outboundTags: string[] = ["proxy-0"];
+  /** ?blocked: pretend this network blocks Umbra Cloud (only reachable through the tunnel) */
+  private blocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("blocked");
 
   async capabilities(): Promise<EngineCapabilities> {
     const ua = navigator.userAgent.toLowerCase();
@@ -156,6 +158,10 @@ export class MockEngine implements VpnEngine {
    * through for real while the tunnel itself stays simulated.
    */
   async httpRequest(req: HttpRequest): Promise<HttpResult> {
+    if (this.blocked && (req.direct || this.state.state !== "connected")) {
+      await sleep(rand(600, 1200));
+      throw new Error("Connection timed out (the preview pretends this network blocks Umbra Cloud)");
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), req.timeoutMs);
     try {

@@ -27,7 +27,8 @@ export default defineConfig({
   server: {
     port: demo?.app ?? 1420,
     strictPort: true,
-    host: host || (demo?.expose ? "0.0.0.0" : false),
+    // The demo listens on 127.0.0.1 itself: "localhost" can mean only ::1 (IPv6), e.g. on CI runners
+    host: host || (demo ? (demo.expose ? "0.0.0.0" : "127.0.0.1") : false),
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
     ...(demo && {

@@ -57,7 +57,8 @@ function useView(): EclipseView {
 function Hero() {
   const view = useView();
   const cloud = useAccount((s) => s.apiUrl.trim() !== "");
-  const title = view === "empty" && cloud ? "Get started" : TITLE[view];
+  const signup = useConnection((s) => s.purpose === "onboarding");
+  const title = view === "empty" && cloud ? "Get started" : view === "connected" && signup ? "Sign-up connection" : TITLE[view];
   return (
     <div className={`hero hero--${view}`}>
       <Eclipse view={view} onConnect={() => void connect()} onDisconnect={() => void disconnect()} />
@@ -97,6 +98,7 @@ function Whereabouts({ view }: { view: EclipseView }) {
   const loading = useConnection((s) => s.exitLoading);
   const error = useConnection((s) => s.error);
   const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signup = useConnection((s) => s.purpose === "onboarding");
 
   let content: React.ReactNode;
   let key: string;
@@ -107,6 +109,14 @@ function Whereabouts({ view }: { view: EclipseView }) {
         {cloud
           ? "Umbra Cloud's servers keep working where VPNs are blocked. Or use your own server."
           : "Paste the links your server printed, and you're ready to go."}
+      </span>
+    );
+  } else if (signup && (view === "connected" || view === "connecting")) {
+    key = "signup";
+    content = (
+      <span className="where__note">
+        Through a sign-up server: only Umbra's own pages work, just enough to sign up and pay. Your own servers take over
+        once they're ready.
       </span>
     );
   } else if (view === "unreachable") {

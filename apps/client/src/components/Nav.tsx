@@ -153,6 +153,7 @@ export function Nav() {
   const go = useUi((s) => s.go);
   const state = useConnection((s) => s.state);
   const unreachable = useConnection((s) => s.state === "connected" && s.reachable === false);
+  const signup = useConnection((s) => s.purpose === "onboarding");
 
   return (
     <nav className="nav" aria-label="Main">
@@ -185,6 +186,8 @@ export function Nav() {
         <span>
           {unreachable
             ? "Server not answering"
+            : state === "connected" && signup
+            ? "Sign-up connection"
             : state === "connected"
             ? "Protected"
             : state === "connecting"

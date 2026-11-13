@@ -3,16 +3,18 @@
  * choosing a plan and paying (in the browser), and the account card in Settings.
  */
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeftRight, Check, Cloud, Copy, CreditCard, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Check, Cloud, Copy, CreditCard, DoorOpen, Eye, EyeOff, KeyRound, LogOut, MonitorSmartphone, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, EASE_OUT, Pill, Row, Segmented, Sheet } from "../components/ui";
-import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
+import { describeError, formatAccountNumber, isCompleteNumber, maskAccountNumber, NetworkError, type Billing, type DeviceInfo, type PlanId } from "../lib/account/api";
+import { hasOnboarding } from "../lib/account/onboarding";
 import { euro, formatData, PLANS, yearlySaving } from "../lib/account/plans";
 import { writeClipboard } from "../lib/clipboard";
 import { relativeTime } from "../lib/format";
 import { haptic } from "../lib/haptics";
 import {
   changePlan,
+  connectForSignup,
   createAccount,
   newAccountNumber,
   openPortal,
@@ -89,6 +91,13 @@ export function CloudSheet() {
   const [email, setEmail] = useState("");
   const [invoice, setInvoice] = useState("");
   const waiting = useRef<AbortController | null>(null);
+  // Umbra Cloud unreachable from this network: offer a sign-up server, then try the same step again
+  const [blocked, setBlocked] = useState(false);
+  const lastAction = useRef<(() => void) | null>(null);
+  const attempt = (fn: () => unknown) => {
+    lastAction.current = () => void fn();
+    void fn();
+  };
   // With a running subscription, "plans" switches it instead of buying another one
   // (two plain values: a selector that builds a new object every time re-renders forever)
   const currentPlan = useAccount((s) => (s.summary?.active ? (s.summary.plan?.id ?? null) : null));
@@ -102,6 +111,7 @@ export function CloudSheet() {
     setError(null);
     setNumber(open === "signin" ? (useAccount.getState().number ?? "") : "");
     setSaved(false);
+    setBlocked(false);
     const s = useAccount.getState().summary;
     if (open === "plans" && s?.active && s.plan) {
       setPlan(s.plan.id);
@@ -124,10 +134,20 @@ export function CloudSheet() {
       await fn();
     } catch (e) {
       setError(describeError(e));
+      setBlocked(e instanceof NetworkError && useConnection.getState().state !== "connected" && hasOnboarding());
     } finally {
       setBusy(false);
     }
   };
+
+  const viaSignupServer = () =>
+    run(async () => {
+      if (!(await connectForSignup())) {
+        throw new Error(useConnection.getState().error ?? "Couldn't reach a sign-up server either. Try another network, or again in a while.");
+      }
+      setBlocked(false);
+      lastAction.current?.();
+    });
 
   const afterSignIn = (active: boolean) => {
     haptic("success");
@@ -215,7 +235,7 @@ export function CloudSheet() {
                 Servers that keep working where VPNs are blocked, kept up to date for you. No email, no password: your
                 account is a number only you have.
               </p>
-              <Choice icon={<Sparkles size={22} />} title="Create an account" hint="Takes a second. Then pick a plan." onClick={doCreate} disabled={busy} />
+              <Choice icon={<Sparkles size={22} />} title="Create an account" hint="Takes a second. Then pick a plan." onClick={() => attempt(doCreate)} disabled={busy} />
               <Choice
                 icon={<KeyRound size={22} />}
                 title="I have an account number"
@@ -244,7 +264,7 @@ export function CloudSheet() {
               className="cloud__form"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (email.includes("@") && invoice.trim()) void doRecover();
+                if (email.includes("@") && invoice.trim()) attempt(doRecover);
               }}
             >
               <p className="cloud__lead">
@@ -295,7 +315,7 @@ export function CloudSheet() {
                 <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
                 <span>I've saved my account number</span>
               </label>
-              <button type="button" className="btn btn--primary btn--block" disabled={!saved || busy} onClick={() => doSignIn()}>
+              <button type="button" className="btn btn--primary btn--block" disabled={!saved || busy} onClick={() => attempt(() => doSignIn())}>
                 {busy ? "One moment…" : "Continue"}
               </button>
             </>
@@ -306,7 +326,7 @@ export function CloudSheet() {
               className="cloud__form"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (isCompleteNumber(number)) void doSignIn();
+                if (isCompleteNumber(number)) attempt(() => doSignIn());
               }}
             >
               <p className="cloud__lead">Enter the 16-digit account number you got when you created the account.</p>
@@ -413,7 +433,7 @@ export function CloudSheet() {
                 </>
               ) : (
                 <>
-                  <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={doPay}>
+                  <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={() => attempt(doPay)}>
                     {busy ? "Opening the payment page…" : "Continue to payment"}
                   </button>
                   <p className="cloud__fine faint">
@@ -463,6 +483,17 @@ export function CloudSheet() {
               </motion.p>
             )}
           </AnimatePresence>
+          {blocked && (
+            <div className="cloud__signup">
+              <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={() => void viaSignupServer()}>
+                <DoorOpen size={18} /> Connect through a sign-up server
+              </button>
+              <p className="cloud__fine faint">
+                It only reaches Umbra's own pages: just enough to sign up and pay. Your own servers take over as soon as
+                they're ready.
+              </p>
+            </div>
+          )}
         </motion.div>
       </AnimatePresence>
     </Sheet>
@@ -615,6 +646,27 @@ export function CloudCard() {
         </div>
       )}
       {a.serversError === "data_limit_reached" && <p className="cloud__error">This month's data is used up. It resets on {s?.data.resets_on}.</p>}
+      {a.serversError === "network" && hasOnboarding() && (
+        <Row
+          icon={<DoorOpen size={17} />}
+          title="Can't reach Umbra Cloud"
+          hint="If your servers are blocked here, a sign-up server can fetch fresh ones."
+        >
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                if (!(await connectForSignup())) throw new NetworkError("no sign-up server");
+                await refreshAll();
+              })
+            }
+          >
+            Get fresh servers
+          </button>
+        </Row>
+      )}
 
       <Row icon={<KeyRound size={17} />} title="Account number" hint={a.number ? (reveal ? a.number : maskAccountNumber(a.number)) : "—"}>
         {a.number && (

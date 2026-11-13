@@ -3,7 +3,8 @@ import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
-import { activeServers, newId, useServers } from "./servers";
+import { onboardingServers } from "../lib/account/onboarding";
+import { activeServers, newId, useServers, type ServerEntry } from "./servers";
 import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
@@ -44,6 +45,8 @@ interface ConnectionState {
   /** In automatic mode: which server Xray is currently using */
   activeTag: string | null;
   sessionServers: SessionServer[];
+  /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
+  purpose: "normal" | "onboarding";
 }
 
 export const HISTORY_SECONDS = 90;
@@ -69,6 +72,7 @@ export const useConnection = create<ConnectionState>()(() => ({
   error: null,
   since: null,
   sessionServers: [],
+  purpose: "normal",
   ...initialLive,
 }));
 
@@ -212,7 +216,8 @@ async function statsTick() {
  * misses in a row means nothing gets through, so say so instead of "Protected".
  */
 async function pingTick() {
-  if (pinging) return;
+  // A sign-up server only reaches Umbra's own pages: the probe can't get through, and needn't
+  if (pinging || get().purpose === "onboarding") return;
   pinging = true;
   let ms: number;
   try {
@@ -266,6 +271,7 @@ export async function refreshHere(force = false) {
 }
 
 export async function refreshExit() {
+  if (get().purpose === "onboarding") return; // the lookup site isn't reachable through a sign-up server
   set({ exitLoading: true });
   const info = await fetchExitInfo();
   if (get().state !== "connected") return set({ exitLoading: false });
@@ -349,11 +355,13 @@ export async function initEngine() {
   }
 }
 
-export async function connect() {
+/** Connects with the selected servers, or (`servers`) with given ones, e.g. sign-up servers */
+export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding" } = {}) {
   const s = get();
   if (s.state === "connecting" || s.state === "connected") return;
   const { servers, selected } = useServers.getState();
-  const list = activeServers(servers, selected);
+  const list = opts.servers ?? activeServers(servers, selected);
+  const purpose = opts.purpose ?? "normal";
   if (!list.length) {
     toast({ kind: "info", title: "Add a server first", body: "Paste the link your server gave you." });
     return;
@@ -388,6 +396,7 @@ export async function connect() {
     error: null,
     since: null,
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
+    purpose,
   });
 
   try {
@@ -397,7 +406,7 @@ export async function connect() {
       socksPort: st.ports.socks,
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
-      sessionName: list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
+      sessionName: purpose === "onboarding" ? "Umbra · sign-up" : list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
     });
   } catch (e) {
     set({ state: "error", error: friendlyError(e) });
@@ -421,7 +430,7 @@ export async function disconnect() {
   } catch (e) {
     console.warn("disconnect failed", e);
   }
-  set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null });
+  set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null, purpose: "normal" });
   void refreshHere();
 }
 
@@ -433,7 +442,14 @@ export function toggle() {
 
 /** Reconnect with fresh settings (e.g. after the user changes routing) */
 export async function reconnectIfConnected() {
-  if (get().state !== "connected") return;
+  const s = get();
+  if (s.state !== "connected") return;
+  if (s.purpose === "onboarding") {
+    // Settings changed while on a sign-up server: stay on it
+    await disconnect();
+    await connect({ servers: onboardingServers(), purpose: "onboarding" });
+    return;
+  }
   await disconnect();
   await connect();
 }
