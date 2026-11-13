@@ -29,6 +29,8 @@ export interface RotationSettings {
   publicUrl: string;
   /** Where new servers download the installer from */
   installerUrl: string;
+  /** The installer's SHA-256 (hex): a new server runs nothing else. Null = whatever the address serves. */
+  installerSha256?: string | null;
   /** Optional: an SSH key to log in to new servers with */
   sshPublicKey: string | null;
   /** Replace every server after this many hours; 0 = only when blocked or asked */
@@ -62,6 +64,8 @@ export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 /** The cloud-init script for a new fleet server: install Umbra, enroll, done */
 export function userData(o: {
   installerUrl: string;
+  /** SHA-256 of the installer, hex: checked before anything is run as root */
+  installerSha256?: string | null;
   apiUrl: string;
   enrollToken: string;
   name: string;
@@ -81,6 +85,10 @@ export function userData(o: {
     'f="$(mktemp)"',
     `for _ in 1 2 3 4 5 6; do curl -fsSL --max-time 120 ${shq(o.installerUrl)} -o "$f" && break; sleep 10; done`,
     'head -n 1 "$f" | grep -q bash || { echo "Could not download the Umbra installer" >&2; exit 1; }',
+    // The installer runs as root on every new server: with a checksum set, only that exact file does
+    ...(o.installerSha256 && /^[0-9a-f]{64}$/.test(o.installerSha256)
+      ? [`[ "$(sha256sum "$f" | cut -d ' ' -f 1)" = ${shq(o.installerSha256)} ] || { echo "The Umbra installer isn't the expected one (SHA-256 differs): not running it" >&2; exit 1; }`]
+      : []),
     `${env.join(" ")} bash "$f" install`,
     ...(o.cdnPort ? [`bash "$f" cdn on ${Number(o.cdnPort)}`] : []),
     `bash "$f" fleet enroll ${shq(o.apiUrl)} ${shq(o.enrollToken)}`,
@@ -272,6 +280,7 @@ export class Rotator {
           size: old.placement.size,
           userData: userData({
             installerUrl: this.settings.installerUrl,
+            installerSha256: this.settings.installerSha256 ?? null,
             apiUrl: this.settings.publicUrl,
             enrollToken: token,
             name: old.name,

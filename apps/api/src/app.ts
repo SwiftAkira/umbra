@@ -11,7 +11,7 @@
  *   POST   /v1/account/outage           minutes per day Umbra didn't work for this device (the promise)
  *   POST   /v1/account/link             a short code to add another device (family, a new phone)
  *   POST   /v1/link                     add this device with such a code (no account number needed)
- *   PATCH  /v1/devices/:id              rename a device ("Mum's iPhone")
+ *   PATCH  /v1/devices/:id              rename a device ("Mum's iPhone"); PUT does the same
  *   DELETE /v1/devices/:id       sign a device out (also this one)
  *   POST   /v1/account/number    swap the account number for a new one (if it leaked)
  *   GET    /v1/checkout          the Paddle price and custom data for a plan
@@ -39,23 +39,29 @@
  *   GET    /internal/onboarding         the active ones, for app builds and the signed backup lists
  *   GET    /internal/crackdown          crackdown mode now, and the owners' switch
  *   GET    /internal/promise?month=     accounts Umbra didn't work for for a day or more that month
+ *   PUT    /internal/promise/:account   {month, max_down_days}: make up for more down days than the automatic cap
+ *   GET    /internal/audit              what was done through /internal lately, and from where
  *   PUT    /internal/crackdown          {on, hours, note?}: turn it on (or off) by hand for a while
  *   DELETE /internal/crackdown          back to automatic (sensitive dates, waves of blocks)
  *   GET    /internal/servers            every server and when its agent last checked in
  *
- * Nothing here logs requests. Rate limits keep addresses in memory only.
+ *   /internal only answers addresses on UMBRA_ADMIN_ALLOW (this machine, unless set), and
+ *   UMBRA_ADMIN_READ_TOKEN, if set, can only GET.
+ *
+ * Nothing here logs customers' requests. Rate limits keep addresses in memory only.
  */
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { addressMatcher, forwardedFor, limitKey } from "./addresses.ts";
 import type { Config } from "./config.ts";
 import { shareLinks } from "./links.ts";
-import { parsePaddleEvent, passPurchase, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
+import { moneyBack, parsePaddleEvent, passPurchase, subscriptionChange, verifyPaddleSignature } from "./paddle.ts";
 import { paddleApi, PaddleApiError, type PaddleApi } from "./paddle-api.ts";
 import { PLANS, UNPAID_DEVICES, type Plan } from "./plans.ts";
 import { backupListSource, signingKeyFromSeed, type SignedList } from "./backuplist.ts";
 import { CRACKDOWN_REFRESH_SECONDS, currentCrackdown, manualCrackdown } from "./crackdown.ts";
-import { DOWN_DAY_MINUTES, downDays, FREE_DAYS_PER_DOWN_DAY, FreeDays, promiseData } from "./promise.ts";
+import { creditableMinutes, DOWN_DAY_MINUTES, downDayCap, downDays, FREE_DAYS_PER_DOWN_DAY, FreeDays, previousMonth, promiseData, reportedDownDays } from "./promise.ts";
 import { logNotifier, QUIET_SECONDS, type Notify } from "./monitor.ts";
 import { PROVIDER_NAMES } from "./providers.ts";
 import { RateLimiter } from "./ratelimit.ts";
@@ -87,6 +93,8 @@ export interface AppDeps {
   now?: () => number;
   /** The caller's address, for rate limiting only */
   clientIp?: (c: Context) => string;
+  /** The caller's address as the admin allowlist sees it (the same one, unless given) */
+  adminSource?: (c: Context) => string;
   /** Paddle's API, for account recovery (tests pass a fake; null switches recovery off) */
   paddle?: PaddleApi | null;
   /** Where fleet alerts go (a server that looks blocked) */
@@ -101,15 +109,7 @@ export interface AppDeps {
   freeDaysEveryMs?: number;
 }
 
-/**
- * The client's address from X-Forwarded-For, behind a reverse proxy we run. The last entry is
- * the one our proxy added; anything before it came from the client and could be made up.
- */
-export function forwardedFor(header: string | undefined): string {
-  const parts = (header ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-  return parts[parts.length - 1] ?? "unknown";
-}
-
+export { forwardedFor } from "./addresses.ts";
 export { DOWN_DAY_MINUTES } from "./promise.ts";
 
 /** How long a code for adding a device works */
@@ -119,6 +119,9 @@ export const LINK_SECONDS = 10 * 60;
 export const REFRESH_SECONDS = 30 * 60;
 
 const PLATFORMS = new Set(["android", "ios", "macos", "windows", "linux", "box", "other"]);
+
+/** The most a server can report for one device at once: 100 TB */
+const MAX_REPORT_BYTES = 1e14;
 
 type Json = Record<string, unknown>;
 
@@ -195,6 +198,7 @@ export function createApp({
   config,
   now = Date.now,
   clientIp,
+  adminSource,
   paddle,
   notify = logNotifier,
   rotator = null,
@@ -211,7 +215,8 @@ export function createApp({
         : null;
   const nowSec = () => Math.floor(now() / 1000);
   // The promise's free days (data is worked out on the fly)
-  const freeDays = new FreeDays(store, paddleClient, { notify, now });
+  const maxDownDays = config.promiseMaxDownDays;
+  const freeDays = new FreeDays(store, paddleClient, { notify, now, maxDownDays });
   if (freeDaysEveryMs) setInterval(() => void freeDays.sweep(month()).catch((e) => console.error("free days:", e)), freeDaysEveryMs).unref();
   const day = () => new Date(now()).toISOString().slice(0, 10);
   const month = () => new Date(now()).toISOString().slice(0, 7);
@@ -221,19 +226,51 @@ export function createApp({
   };
 
   const ipOf = clientIp ?? ((c: Context) => (config.trustProxy ? forwardedFor(c.req.header("x-forwarded-for")) : "unknown"));
-  // Customers reach the API through Umbra's own servers too, many behind one address: per-address
-  // limits would let one person lock out everyone there, so those addresses only get the overall ones
+  // Customers reach the API through Umbra's own servers too, many behind one address. The usual
+  // per-address limits would let one person lock out everyone there, so those addresses get a
+  // roomier one of their own (never none: anyone can connect through a sign-up server, and from
+  // there a single person could otherwise use up the limits everyone shares)
   const shared = (ip: string) => ip !== "unknown" && store.isFleetAddress(ip);
+  const SHARED = 5;
+  /** A limit per address, with SHARED times the room for our own servers' addresses */
+  const perAddress = (capacity: number, windowMs: number) => {
+    const own = new RateLimiter(capacity, windowMs, now);
+    const fleet = new RateLimiter(capacity * SHARED, windowMs, now);
+    const pick = (ip: string) => (shared(ip) ? fleet : own);
+    // IPv6 by its /64: one line has all of those addresses
+    return { available: (ip: string) => pick(ip).available(limitKey(ip)), take: (ip: string) => pick(ip).take(limitKey(ip)) };
+  };
+  /** A ceiling for everyone together; the owners hear about it when it's hit (at most every 10 minutes) */
+  const ceiling = (what: string, capacity: number, windowMs: number) => {
+    const all = new RateLimiter(capacity, windowMs, now);
+    let toldAt = 0;
+    const tell = () => {
+      if (now() - toldAt < 600_000) return;
+      toldAt = now();
+      void notify(`🚦 The limit on ${what} for everyone together was hit: someone may be trying to guess, or to lock others out`).catch(() => undefined);
+    };
+    return {
+      available: () => all.available("all") || (tell(), false),
+      take: () => all.take("all") || (tell(), false),
+    };
+  };
 
   // Signing up: a few per address per hour, and a ceiling for everyone together
-  const signupPerIp = new RateLimiter(5, 3600_000, now);
-  const signupAll = new RateLimiter(60, 60_000, now);
-  // Wrong account numbers: guessing a 16-digit number is hopeless, and this keeps it that way
-  const failPerIp = new RateLimiter(20, 600_000, now);
-  const failAll = new RateLimiter(100, 60_000, now);
-  // Recovery asks Paddle on every try: a few per address per hour
-  const recoverPerIp = new RateLimiter(5, 3600_000, now);
-  const recoverAll = new RateLimiter(30, 60_000, now);
+  const signupPerIp = perAddress(5, 3600_000);
+  const signupAll = ceiling("new accounts", 60, 60_000);
+  // Wrong account numbers: guessing a 16-digit number is hopeless, and this keeps it that way.
+  // Link codes have limits of their own, so hammering one can't lock the other.
+  const failPerIp = perAddress(20, 600_000);
+  const failAll = ceiling("wrong account numbers", 100, 60_000);
+  const linkFailPerIp = perAddress(20, 600_000);
+  const linkFailAll = ceiling("wrong device codes", 100, 60_000);
+  // Recovery asks Paddle on every try: a few per address per hour. Invoice numbers run in
+  // sequence, so someone who knows a customer's email could walk through them: a few tries per
+  // email and per invoice a day (memory only, as hashes)
+  const recoverPerIp = perAddress(5, 3600_000);
+  const recoverAll = ceiling("account recovery", 30, 60_000);
+  const recoverPerEmail = new RateLimiter(5, 86400_000, now);
+  const recoverPerInvoice = new RateLimiter(5, 86400_000, now);
   // "Can't reach this server" reports: memory only, a few per account per hour
   const reports = new BlockReports(3600_000, now);
   const reportsPerAccount = new RateLimiter(10, 3600_000, now);
@@ -243,20 +280,24 @@ export function createApp({
   const outagesPerAccount = new RateLimiter(30, 3600_000, now);
   // Codes for adding a device: a few per account per hour
   const linksPerAccount = new RateLimiter(10, 3600_000, now);
+  // Wrong admin tokens: a few per address, then not even looked at
+  const adminFailPerIp = new RateLimiter(10, 3600_000, now);
+  // Accounts already flagged this month for reporting more down days than the cap (memory only)
+  const overCapTold = new Set<string>();
 
   // The signed backup list (null without a signing key)
   const backupList: (() => SignedList) | null =
     backupLists !== undefined
       ? backupLists
       : config.listSigningKey
-        ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors, now })
+        ? backupListSource(store, { signingKey: signingKeyFromSeed(config.listSigningKey), mirrors: config.listMirrors, cert: config.listCert, now })
         : null;
 
   const isActive = (a: Account) => a.accessUntil !== null && a.accessUntil > nowSec();
   const planOf = (a: Account): Plan | null => (a.plan && isActive(a) ? PLANS[a.plan] : null);
   const deviceLimit = (a: Account) => planOf(a)?.devices ?? UNPAID_DEVICES;
   /** This month's data: the plan's, plus the promise's extra (this month's and what carried in); null = no limit */
-  const dataLimit = (accountId: string, p: Plan | null, m: string) => promiseData(store, accountId, p, m).limit;
+  const dataLimit = (accountId: string, p: Plan | null, m: string) => promiseData(store, accountId, p, m, maxDownDays).limit;
   const overDataLimit = (a: Account, used: number) => {
     const limit = dataLimit(a.id, planOf(a), month());
     return limit !== null && used >= limit;
@@ -267,19 +308,24 @@ export function createApp({
     name: d.name,
     platform: d.platform,
     created_day: d.createdDay,
+    // Added with a code from another device: it uses the plan, the account stays with its owner
+    linked: d.linked,
     ...(current !== undefined ? { this_device: d.id === current } : {}),
   });
 
-  function summary(a: Account, currentDevice?: string): Json {
+  function summary(a: Account, current?: Device): Json {
     const plan = planOf(a);
+    const currentDevice = current?.id;
     const used = store.usage(a.id, month());
-    const extra = promiseData(store, a.id, plan, month());
+    const extra = promiseData(store, a.id, plan, month(), maxDownDays);
     return {
       account_id: a.id,
       plan: plan ? { id: plan.id, name: plan.name } : null,
       billing: plan ? a.billing : null,
       // A subscription can be managed in Paddle's portal (a trip pass has nothing to manage)
-      manage: paddleClient !== null && a.paddleCustomerId !== null && a.billing !== "pass",
+      manage: paddleClient !== null && a.paddleCustomerId !== null && a.billing !== "pass" && !current?.linked,
+      // False on a device added with a code: the number, billing and other devices are the owner's
+      owner: !current?.linked,
       active: isActive(a),
       access_until: a.accessUntil ? new Date(a.accessUntil * 1000).toISOString() : null,
       device_limit: deviceLimit(a),
@@ -297,7 +343,9 @@ export function createApp({
       // The promise, this month: how long Umbra didn't work for this account, and what it earned
       outage: {
         month_minutes: store.outageMinutes(a.id, month()),
-        down_days: downDays(store, a.id, month()),
+        // Down days that count; more than max_down_days a month needs the owners' OK
+        down_days: downDays(store, a.id, month(), maxDownDays),
+        max_down_days: downDayCap(store, a.id, month(), maxDownDays),
         extra_bytes_per_day: plan?.downDayBytes ?? null,
         free_days_per_day: FREE_DAYS_PER_DOWN_DAY,
         free_days_given: store.creditedDownDays(a.id, month()) * FREE_DAYS_PER_DOWN_DAY,
@@ -328,7 +376,17 @@ export function createApp({
     const h = c.req.header("authorization") ?? "";
     return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   };
-  const isAdmin = (c: Context) => safeEqual(bearer(c), config.adminToken);
+  /** Which admin token the request carries: the full one, the read-only one, or neither */
+  const adminToken = (c: Context): "admin" | "read" | null => {
+    const token = bearer(c);
+    if (!token) return null;
+    // Both compared every time, so the answer's timing doesn't say which one came close
+    const full = safeEqual(token, config.adminToken);
+    const read = config.adminReadToken !== null && safeEqual(token, config.adminReadToken);
+    return full ? "admin" : read ? "read" : null;
+  };
+  const adminAllowed = addressMatcher(config.adminAllow);
+  const adminIpOf = adminSource ?? ipOf;
   /** The server an agent token belongs to */
   const agentServer = (c: Context): Server | null => {
     const token = bearer(c);
@@ -339,7 +397,7 @@ export function createApp({
   if (config.corsOrigins.length) {
     app.use(
       "/v1/*",
-      cors({ origin: config.corsOrigins, allowMethods: ["GET", "POST", "DELETE"], allowHeaders: ["authorization", "content-type"], maxAge: 600 }),
+      cors({ origin: config.corsOrigins, allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"], allowHeaders: ["authorization", "content-type"], maxAge: 600 }),
     );
   }
   app.use("*", async (c, next) => {
@@ -360,7 +418,7 @@ export function createApp({
 
   app.post("/v1/accounts", (c) => {
     const ip = ipOf(c);
-    if (!signupAll.available("all") || (!shared(ip) && !signupPerIp.take(ip)) || !signupAll.take("all")) {
+    if (!signupAll.available() || !signupPerIp.take(ip) || !signupAll.take()) {
       return c.json({ error: "slow_down" }, 429);
     }
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -378,17 +436,16 @@ export function createApp({
     const number = normalizeAccountNumber(body?.account_number);
     if (!number) return c.json({ error: "invalid_account_number" }, 400);
     const ip = ipOf(c);
-    const viaFleet = shared(ip);
-    if ((!viaFleet && !failPerIp.available(ip)) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
+    if (!failPerIp.available(ip) || !failAll.available()) return c.json({ error: "slow_down" }, 429);
 
     const account = store.accountByNumberHash(hashAccountNumber(config.pepper, number));
     if (!account) {
-      if (!viaFleet) failPerIp.take(ip);
-      failAll.take("all");
+      failPerIp.take(ip);
+      failAll.take();
       return c.json({ error: "wrong_account_number" }, 401);
     }
 
-    return addDevice(c, account, body);
+    return addDevice(c, account, body, { linked: false });
   });
 
   /**
@@ -396,13 +453,15 @@ export function createApp({
    * at the plan's device limit it answers with the devices, so the person can pick one to sign
    * out (replace_device_id) and try again.
    */
-  function addDevice(c: Context, account: Account, body: Json | null, done?: () => void) {
+  function addDevice(c: Context, account: Account, body: Json | null, o: { linked: boolean; done?: () => void }) {
     const name = typeof body?.device_name === "string" && body.device_name.trim() ? body.device_name.trim().slice(0, 40) : "Device";
     const platform = typeof body?.platform === "string" && PLATFORMS.has(body.platform) ? body.platform : "other";
     const replace = typeof body?.replace_device_id === "string" ? body.replace_device_id : null;
 
     const out = store.tx(() => {
-      if (replace) store.deleteDevice(replace, account.id);
+      // With a code, only a device that came in with a code itself can be pushed out: the
+      // account number's own devices are the owner's to sign out
+      if (replace && (!o.linked || store.deviceById(replace, account.id)?.linked)) store.deleteDevice(replace, account.id);
       const devices = store.devicesOf(account.id);
       const limit = deviceLimit(account);
       if (devices.length >= limit) return { full: true as const, devices, limit };
@@ -415,23 +474,31 @@ export function createApp({
         uuid: newUuid(),
         hy2Password: newPassword(),
         createdDay: day(),
+        linked: o.linked,
       };
       store.createDevice(device, hashToken(token));
-      done?.();
+      o.done?.();
       return { full: false as const, token, device };
     });
 
     if (out.full) {
       return c.json({ error: "device_limit", limit: out.limit, devices: out.devices.map((d) => deviceJson(d)) }, 409);
     }
-    return c.json({ device_token: out.token, device: deviceJson(out.device), account: summary(account, out.device.id) }, 201);
+    return c.json({ device_token: out.token, device: deviceJson(out.device), account: summary(account, out.device) }, 201);
   }
+
+  /**
+   * What only a device signed in with the account number may do: a device added with a code
+   * (family, a friend) uses the plan, but can't take the account over or run up a bill.
+   */
+  const ownerOnly = (c: Context) => c.json({ error: "owner_only", hint: "Sign in with the account number to do this" }, 403);
 
   // A code to add another device from this one (shown as text and as a QR code): 10 minutes,
   // single use, and a new one replaces the last
   app.post("/v1/account/link", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    if (me.device.linked) return ownerOnly(c);
     if (!linksPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
     const code = newLinkCode();
     const expiresAt = nowSec() + LINK_SECONDS;
@@ -446,43 +513,48 @@ export function createApp({
     const code = normalizeLinkCode(body?.code);
     if (!code) return c.json({ error: "invalid_code" }, 400);
     const ip = ipOf(c);
-    const viaFleet = shared(ip);
-    if ((!viaFleet && !failPerIp.available(ip)) || !failAll.available("all")) return c.json({ error: "slow_down" }, 429);
+    if (!linkFailPerIp.available(ip) || !linkFailAll.available()) return c.json({ error: "slow_down" }, 429);
     const hash = hashLinkCode(config.pepper, code);
     const accountId = store.linkCodeAccount(hash, nowSec());
     const account = accountId ? store.accountById(accountId) : null;
     if (!account) {
-      if (!viaFleet) failPerIp.take(ip);
-      failAll.take("all");
+      linkFailPerIp.take(ip);
+      linkFailAll.take();
       return c.json({ error: "wrong_code" }, 401);
     }
     // Used up only once a device got in (at the device limit it can be tried again)
-    return addDevice(c, account, body, () => store.deleteLinkCode(hash));
+    return addDevice(c, account, body, { linked: true, done: () => store.deleteLinkCode(hash) });
   });
 
-  app.patch("/v1/devices/:id", async (c) => {
+  // PUT as well as PATCH: Android's built-in HTTP client, which the app uses while it isn't
+  // connected, can't send PATCH
+  app.on(["PATCH", "PUT"], "/v1/devices/:id", async (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
     const name = (await readJson(c))?.name;
     if (typeof name !== "string" || !name.trim() || name.trim().length > 40) return c.json({ error: "bad_request", expected: "{name: 1–40 characters}" }, 400);
+    if (me.device.linked && c.req.param("id") !== me.device.id) return ownerOnly(c);
     return store.renameDevice(c.req.param("id"), me.account.id, name.trim()) ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
   });
 
   app.get("/v1/account", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
-    return c.json(summary(me.account, me.device.id));
+    return c.json(summary(me.account, me.device));
   });
 
   app.delete("/v1/devices/:id", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    // A linked device can sign itself out, not the others
+    if (me.device.linked && c.req.param("id") !== me.device.id) return ownerOnly(c);
     return store.deleteDevice(c.req.param("id"), me.account.id) ? c.body(null, 204) : c.json({ error: "not_found" }, 404);
   });
 
   app.post("/v1/account/number", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    if (me.device.linked) return ownerOnly(c);
     for (let attempt = 0; attempt < 5; attempt++) {
       const number = newAccountNumber();
       const hash = hashAccountNumber(config.pepper, number);
@@ -505,16 +577,24 @@ export function createApp({
       return c.json({ error: "bad_request" }, 400);
     }
     const ip = ipOf(c);
-    if (!recoverAll.available("all") || (!shared(ip) && !recoverPerIp.take(ip)) || !recoverAll.take("all")) {
+    const emailKey = hashToken(`recover-email:${email}`);
+    const invoiceKey = hashToken(`recover-invoice:${invoice.toLowerCase()}`);
+    if (!recoverAll.available() || !recoverPerEmail.available(emailKey) || !recoverPerInvoice.available(invoiceKey) || !recoverPerIp.take(ip) || !recoverAll.take()) {
       return c.json({ error: "slow_down" }, 429);
     }
+    recoverPerEmail.take(emailKey);
+    recoverPerInvoice.take(invoiceKey);
     const receipt = await paddleClient.transactionByInvoice(invoice);
     const paidWith = receipt?.customerId ? await paddleClient.customerEmail(receipt.customerId) : null;
-    const account = receipt
+    const found = receipt
       ? ((receipt.subscriptionId && store.accountBySubscription(receipt.subscriptionId)) ||
         (receipt.accountId && store.accountById(receipt.accountId)) ||
         null)
       : null;
+    // The receipt must be from the customer our own records say pays for this account. The account
+    // id on a receipt is whatever the buyer's checkout sent: on its own it proves nothing, or
+    // anyone could pay for someone else's account once and then "recover" it.
+    const account = found && receipt?.customerId && found.paddleCustomerId === receipt.customerId ? found : null;
     // One answer for every kind of mismatch, so the endpoint can't confirm emails or invoices
     if (!account || !paidWith || !safeEqual(hashToken(paidWith.trim().toLowerCase()), hashToken(email))) {
       return c.json({ error: "no_match" }, 404);
@@ -524,6 +604,8 @@ export function createApp({
       const hash = hashAccountNumber(config.pepper, number);
       if (store.accountByNumberHash(hash)) continue;
       store.setNumberHash(account.id, hash);
+      // Worth knowing every time: it's rare, and it's how an account would be taken over
+      await notify(`🔑 Account ${account.id} got a new account number through recovery (invoice number + email)`).catch(() => undefined);
       return c.json({ account_number: formatAccountNumber(number) });
     }
     throw new Error("couldn't find a free account number");
@@ -535,6 +617,7 @@ export function createApp({
   app.post("/v1/account/portal", async (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    if (me.device.linked) return ownerOnly(c);
     if (!paddleClient) return c.json({ error: "not_available" }, 503);
     if (!me.account.paddleCustomerId) return c.json({ error: "no_subscription" }, 404);
     if (!billingPerAccount.take(me.account.id)) return c.json({ error: "slow_down" }, 429);
@@ -552,6 +635,7 @@ export function createApp({
   app.post("/v1/account/plan", async (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
+    if (me.device.linked) return ownerOnly(c);
     if (!paddleClient) return c.json({ error: "not_available" }, 503);
     const body = await readJson(c);
     const want = [...config.prices].find(([, p]) => p.plan === body?.plan && p.billing === body?.billing);
@@ -584,7 +668,7 @@ export function createApp({
     // Each account sees only its own small group, so one account can never learn the fleet
     let groupId = me.account.groupId;
     if (!groupId) {
-      groupId = store.leastLoadedGroup();
+      groupId = store.groupForNewAccount(nowSec(), config.groupFill);
       if (!groupId) return c.json({ error: "no_servers" }, 503);
       store.setGroup(me.account.id, groupId);
     }
@@ -632,21 +716,39 @@ export function createApp({
       return Number.isFinite(t) && new Date(t * 1000).toISOString().startsWith(day) && t >= today - 40 * 86400 && t <= today + 86400;
     };
     if (entries.length > 45 || !entries.every(([d, m]) => valid(d, m))) return c.json({ error: "bad_request" }, 400);
+    // The app's own word, so it only counts as far as it can be true: the part of each day that
+    // has passed and that the account had paid for (promise.ts). Anything beyond is dropped
+    // quietly: the app's clock may simply be off, and it shouldn't keep resending.
+    const counted = (day: string, minutes: number) => (config.demo ? minutes : Math.min(minutes, creditableMinutes(day, me.account, nowSec())));
     const months = [...new Set(entries.map(([d]) => d.slice(0, 7)))];
-    const before = new Map(months.map((m) => [m, store.outageMinutes(me.account.id, m)]));
+    const before = new Map(months.map((m) => [m, downDays(store, me.account.id, m, maxDownDays)]));
     store.tx(() => {
-      for (const [day, minutes] of entries) if ((minutes as number) > 0) store.recordOutage(me.account.id, day, minutes as number);
+      for (const [day, minutes] of entries) {
+        const m = counted(day, minutes as number);
+        if (m > 0) store.recordOutage(me.account.id, day, m);
+      }
     });
     // Tell the owners about each new down day (something is likely blocked for this customer),
     // and make up for it: the extra data counts from now on, the free days are given here
     const plan = planOf(me.account);
     for (const m of months) {
-      const was = Math.floor(before.get(m)! / DOWN_DAY_MINUTES);
-      const days = downDays(store, me.account.id, m);
+      const was = before.get(m)!;
+      const days = downDays(store, me.account.id, m, maxDownDays);
       if (days > was) {
         const extra = plan?.downDayBytes ? `, +${((days - was) * plan.downDayBytes) / 1e9} GB` : "";
         await notify(
           `⚠️ Umbra hasn't worked for account ${me.account.id} for ${days} day${days === 1 ? "" : "s"} in ${m} (+${(days - was) * FREE_DAYS_PER_DOWN_DAY} free days${extra}): something may be blocked for them (GET /internal/promise?month=${m})`,
+        ).catch(() => undefined);
+      }
+      // More than is made up for automatically: the owners decide (once per account and month)
+      const reported = reportedDownDays(store, me.account.id, m);
+      const cap = downDayCap(store, me.account.id, m, maxDownDays);
+      if (reported > cap && !overCapTold.has(`${me.account.id}:${m}:${cap}`)) {
+        overCapTold.add(`${me.account.id}:${m}:${cap}`);
+        if (overCapTold.size > 10_000) overCapTold.clear();
+        await notify(
+          `🧾 Account ${me.account.id} reports ${reported} days without Umbra in ${m}; ${cap} are made up for automatically. Reports come from the app and can be made up: ` +
+            `look into it, and to make up for more: PUT /internal/promise/${me.account.id} {"month": "${m}", "max_down_days": ${reported}}`,
         ).catch(() => undefined);
       }
     }
@@ -684,6 +786,18 @@ export function createApp({
 
   /* billing ----------------------------------------------------------------- */
 
+  /**
+   * The checkout page's address with what it needs. In the #fragment, which browsers keep to
+   * themselves: the website's host never sees (or logs) which account is paying. The demo's
+   * stand-in checkout is rendered by a server, so there it stays in the query.
+   */
+  const checkoutLink = (params: Record<string, string>): string => {
+    const url = new URL(config.checkoutUrl);
+    if (config.demo) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    else url.hash = new URLSearchParams(params).toString();
+    return url.toString();
+  };
+
   app.get("/v1/checkout", (c) => {
     const me = auth(c);
     if (!me) return c.json({ error: "signed_out" }, 401);
@@ -693,22 +807,16 @@ export function createApp({
       if (isActive(me.account) && me.account.billing !== "pass") return c.json({ error: "subscribed" }, 409);
       const found = [...config.passes].find(([, days]) => String(days) === pass);
       if (!found) return c.json({ error: "unknown_pass" }, 404);
-      const url = new URL(config.checkoutUrl);
-      for (const [k, v] of Object.entries({ price: found[0], account: me.account.id, plan: "trip", billing: "pass", days: String(found[1]) })) {
-        url.searchParams.set(k, v);
-      }
-      return c.json({ price_id: found[0], custom_data: { account_id: me.account.id }, url: url.toString() });
+      const url = checkoutLink({ price: found[0], account: me.account.id, plan: "trip", billing: "pass", days: String(found[1]) });
+      return c.json({ price_id: found[0], custom_data: { account_id: me.account.id }, url });
     }
     const plan = c.req.query("plan");
     const billing = c.req.query("billing") ?? "month";
     for (const [priceId, p] of config.prices) {
       if (p.plan === plan && p.billing === billing) {
         // The website's checkout page opens Paddle with these; the app just opens the url
-        const url = new URL(config.checkoutUrl);
-        for (const [k, v] of Object.entries({ price: priceId, account: me.account.id, plan: p.plan, billing: p.billing })) {
-          url.searchParams.set(k, v);
-        }
-        return c.json({ price_id: priceId, custom_data: { account_id: me.account.id }, url: url.toString() });
+        const url = checkoutLink({ price: priceId, account: me.account.id, plan: p.plan, billing: p.billing });
+        return c.json({ price_id: priceId, custom_data: { account_id: me.account.id }, url });
       }
     }
     return c.json({ error: "unknown_plan" }, 404);
@@ -722,28 +830,81 @@ export function createApp({
     const event = parsePaddleEvent(raw);
     if (!event) return c.json({ error: "bad_request" }, 400);
 
-    let alert: string | null = null;
+    const alerts: string[] = [];
     store.tx(() => {
       if (!store.markPaddleEvent(event.eventId, day())) return; // a retry of one we've handled
+      const t = nowSec();
+      const running = (a: Account) => a.accessUntil !== null && a.accessUntil > t;
+      // Someone else's payment for an account that's already paid for. The account id comes from
+      // the buyer's checkout, so it could be anyone's: letting it through would hand the account
+      // (its recovery, and the power to cancel it) to whoever paid last.
+      const stranger = (a: Account, customerId: string | null) => running(a) && a.paddleCustomerId !== null && customerId !== a.paddleCustomerId;
+
+      // Money went back: a trip pass loses its days again; a charged-back subscription ends now
+      const back = moneyBack(event);
+      if (back) {
+        const what = `${back.full ? "" : "partial "}${back.action} ${back.adjustmentId} (${back.transactionId})`;
+        const pass = back.full ? store.refundPass(back.transactionId, t) : null;
+        const subscriber = back.subscriptionId ? store.accountBySubscription(back.subscriptionId) : null;
+        if (pass) {
+          alerts.push(`↩️ Paddle ${what}: took the trip pass's ${pass.days} days back from account ${pass.accountId}`);
+        } else if (subscriber && back.full && back.action === "chargeback") {
+          store.endAccess(subscriber.id, t, event.occurredAt);
+          alerts.push(`↩️ Paddle ${what}: account ${subscriber.id}'s access ended now. Cancel ${back.subscriptionId} in Paddle too, or it comes back with the next payment.`);
+        } else {
+          alerts.push(
+            `↩️ Paddle ${what}${subscriber ? ` for account ${subscriber.id}` : ""}: nothing changed here. ` +
+              (subscriber ? `If they're leaving, cancel ${back.subscriptionId} in Paddle right away: access ends when Paddle confirms.` : "Not a payment known here (a pass older than half a year, or already taken back)."),
+          );
+        }
+        return;
+      }
+
       // A trip pass (a one-off transaction)
       const pass = passPurchase(event, config.passes);
       if (pass) {
-        const r = pass.accountId ? store.applyPass(pass.accountId, { ...pass, nowSec: nowSec() }) : "no_account";
-        if (r === "subscribed") alert = `💳 Account ${pass.accountId} bought a ${pass.days}-day trip pass while subscribed: refund it in Paddle (${pass.transactionId})`;
-        if (r === "no_account") console.warn(`Paddle ${event.eventType}: a trip pass for no account (${pass.transactionId})`);
+        const account = pass.accountId ? store.accountById(pass.accountId) : null;
+        if (!account) {
+          console.warn(`Paddle ${event.eventType}: a trip pass for no account (${pass.transactionId})`);
+          return;
+        }
+        if (stranger(account, pass.customerId)) {
+          alerts.push(`💳 A ${pass.days}-day trip pass (${pass.transactionId}) was bought for account ${account.id} by a different Paddle customer than the one paying for it: not added. Refund it, or sort it out with them.`);
+          return;
+        }
+        const r = store.applyPass(account.id, { ...pass, nowSec: t });
+        if (r === "subscribed") alerts.push(`💳 Account ${pass.accountId} bought a ${pass.days}-day trip pass while subscribed: refund it in Paddle (${pass.transactionId})`);
         return;
       }
+
       const change = subscriptionChange(event, config.prices);
       if (!change) return;
-      const account =
-        store.accountBySubscription(change.subscriptionId) ?? (change.accountId ? store.accountById(change.accountId) : null);
+      const known = store.accountBySubscription(change.subscriptionId);
+      const account = known ?? (change.accountId ? store.accountById(change.accountId) : null);
       if (!account) {
         console.warn(`Paddle ${event.eventType}: no account for this subscription`);
         return;
       }
+      // A subscription this account doesn't have on record, while it has access from something else
+      if (!known && running(account)) {
+        const paying = change.accessUntil > change.eventAt;
+        if (stranger(account, change.customerId)) {
+          if (paying && event.eventType === "subscription.created") {
+            alerts.push(`💳 Subscription ${change.subscriptionId} was started for account ${account.id} by a different Paddle customer than the one paying for it: not attached. Cancel and refund it, or sort it out with them.`);
+          }
+          return;
+        }
+        if (account.billing !== "pass" && account.paddleSubscriptionId !== null) {
+          // Its own second subscription. A new one takes over (they may have canceled the old one
+          // for the end of its period); anything else is an older subscription's news and must
+          // not touch the one that counts now.
+          if (event.eventType !== "subscription.created" || !paying) return;
+          alerts.push(`💳 Account ${account.id} started a second subscription (${change.subscriptionId}) while ${account.paddleSubscriptionId} is still running: the new one counts from now. Cancel the old one in Paddle unless it's ending anyway.`);
+        }
+      }
       store.applySubscription(account.id, change);
     });
-    if (alert) await notify(alert).catch(() => undefined);
+    for (const alert of alerts) await notify(alert).catch(() => undefined);
     return c.json({ ok: true });
   });
 
@@ -779,10 +940,12 @@ export function createApp({
     if (!devices || typeof devices !== "object" || Array.isArray(devices)) return c.json({ error: "bad_request" }, 400);
     const byDevice = new Map<string, number>();
     for (const [id, bytes] of Object.entries(devices as Json)) {
-      if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return c.json({ error: "bad_request" }, 400);
+      // More than a server could have carried since its last report isn't a number to add up
+      if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_REPORT_BYTES) return c.json({ error: "bad_request" }, 400);
       if (bytes > 0) byDevice.set(id, bytes);
     }
-    const m = typeof body?.month === "string" && /^\d{4}-\d{2}$/.test(body.month) ? body.month : month();
+    // This month, or last month's leftovers from a report that waited while the API was away
+    const m = body?.month === previousMonth(month()) ? previousMonth(month()) : month();
     const applied = store.tx(() => store.addUsage(m, byDevice, server.groupId));
     return c.json({ applied });
   });
@@ -827,10 +990,41 @@ export function createApp({
 
   /* admin ------------------------------------------------------------------- */
 
+  // Three things must hold: the caller's address is one the owners work from (this machine,
+  // unless UMBRA_ADMIN_ALLOW says otherwise), it carries an admin token, and that token may do
+  // this (the read-only one only reads). Changes are written down (GET /internal/audit).
+  let wrongTokenToldAt = 0;
   app.use("/internal/*", async (c, next) => {
-    if (!isAdmin(c)) return c.json({ error: "forbidden" }, 403);
+    const source = adminIpOf(c);
+    if (!adminAllowed(source)) {
+      return c.json({ error: "forbidden", hint: "/internal only answers the addresses in UMBRA_ADMIN_ALLOW (this machine, unless set)" }, 403);
+    }
+    if (!adminFailPerIp.available(limitKey(source))) return c.json({ error: "slow_down" }, 429);
+    const who = adminToken(c);
+    if (!who) {
+      // A wrong token from an allowed address is worth a word (no token at all is just a stray request)
+      if (bearer(c)) {
+        adminFailPerIp.take(limitKey(source));
+        if (now() - wrongTokenToldAt >= 3600_000) {
+          wrongTokenToldAt = now();
+          void notify(`🔑 A wrong admin token was tried on ${c.req.method} ${c.req.path.slice(0, 80)} from ${source}`).catch(() => undefined);
+        }
+      }
+      return c.json({ error: "forbidden" }, 403);
+    }
+    const reading = c.req.method === "GET" || c.req.method === "HEAD";
+    if (who === "read" && !reading) return c.json({ error: "forbidden", hint: "this token can only read" }, 403);
     await next();
+    if (!reading) {
+      store.logAdmin({ at: nowSec(), method: c.req.method, path: c.req.path, status: c.res.status, source, token: who });
+      console.log(`admin: ${c.req.method} ${c.req.path.slice(0, 200)} → ${c.res.status} from ${source}`);
+    }
   });
+
+  // What was changed through /internal lately (kept for half a year)
+  app.get("/internal/audit", (c) =>
+    c.json({ entries: store.adminLog(200).map((e) => ({ at: new Date(e.at * 1000).toISOString(), method: e.method, path: e.path, status: e.status, source: e.source, token: e.token })) }),
+  );
 
   const groupOf = (b: Json | null) =>
     typeof b?.group_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.group_id) ? b.group_id : null;
@@ -916,19 +1110,50 @@ export function createApp({
     return c.json({
       month: m,
       down_day_minutes: DOWN_DAY_MINUTES,
+      max_down_days: maxDownDays,
       accounts: store.outagesOver(m, DOWN_DAY_MINUTES).map(({ account, minutes, days }) => {
         const p = account.plan ? PLANS[account.plan] : null;
+        const counted = downDays(store, account.id, m, maxDownDays);
         return {
           account_id: account.id,
           minutes,
           days_reported: days,
-          down_days: Math.floor(minutes / DOWN_DAY_MINUTES),
-          extra_bytes: p?.downDayBytes ? Math.floor(minutes / DOWN_DAY_MINUTES) * p.downDayBytes : 0,
+          // What the app reported, what counts (up to the cap), and the cap if the owners set one
+          down_days_reported: Math.floor(minutes / DOWN_DAY_MINUTES),
+          down_days: counted,
+          max_down_days: downDayCap(store, account.id, m, maxDownDays),
+          extra_bytes: p?.downDayBytes ? counted * p.downDayBytes : 0,
           free_days_given: store.creditedDownDays(account.id, m) * FREE_DAYS_PER_DOWN_DAY,
           plan: account.plan,
           group_id: account.groupId,
         };
       }),
+    });
+  });
+
+  // The owners' OK for more down days than are made up for automatically (or fewer: 0 gives an
+  // account that made its reports up nothing more). null goes back to the automatic cap. Free
+  // days already given stay given.
+  app.put("/internal/promise/:account", async (c) => {
+    const b = await readJson(c);
+    const m = b?.month;
+    const max = b?.max_down_days;
+    if (typeof m !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m) || !(max === null || (typeof max === "number" && Number.isInteger(max) && max >= 0 && max <= 31))) {
+      return c.json({ error: "bad_request", expected: "{month: YYYY-MM, max_down_days: 0–31 or null}" }, 400);
+    }
+    const account = store.accountById(c.req.param("account"));
+    if (!account) return c.json({ error: "not_found" }, 404);
+    store.setPromiseCap(account.id, m, max);
+    const given = await freeDays.grant(account.id, [m]);
+    return c.json({
+      ok: true,
+      account_id: account.id,
+      month: m,
+      down_days_reported: reportedDownDays(store, account.id, m),
+      down_days: downDays(store, account.id, m, maxDownDays),
+      max_down_days: downDayCap(store, account.id, m, maxDownDays),
+      free_days_given_now: given,
+      free_days_given: store.creditedDownDays(account.id, m) * FREE_DAYS_PER_DOWN_DAY,
     });
   });
 

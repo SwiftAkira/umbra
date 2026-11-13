@@ -1,6 +1,8 @@
 import { createDecipheriv, createPublicKey, verify } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { PASSWORD_PLACEHOLDER, publicKeyOf, signingKeyFromSeed, slotOf, UUID_PLACEHOLDER } from "../src/backuplist.ts";
+import { execFileSync } from "node:child_process";
+import { certMessage, checkListCert, makeListCert, PASSWORD_PLACEHOLDER, publicKeyFromRaw, publicKeyOf, signingKeyFromSeed, slotOf, UUID_PLACEHOLDER } from "../src/backuplist.ts";
+import { ConfigError, loadConfig } from "../src/config.ts";
 import { ADMIN, harness } from "./harness.ts";
 
 const SEED = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"; // RFC 8032 test key 1
@@ -98,5 +100,58 @@ describe("backup server lists", () => {
     const c = await off.customer();
     await off.server("s1");
     expect((await off.call("GET", "/v1/servers", { token: c.token })).json.backup).toBeNull();
+  });
+
+  describe("with a root key kept off the server", () => {
+    const ROOT = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"; // RFC 8032 test key 2
+    const signing = signingKeyFromSeed(SEED);
+    const root = signingKeyFromSeed(ROOT);
+    const until = Math.floor(Date.parse("2027-02-01T00:00:00Z") / 1000);
+
+    it("attaches the root's certificate for the signing key to every list", async () => {
+      const cert = makeListCert(root, publicKeyOf(signing), until);
+      const t = harness({ config: { listSigningKey: SEED, listCert: cert, listMirrors: MIRRORS } });
+      await t.server("s1");
+      const list = (await t.call("GET", "/v1/list")).json;
+      expect(list.cert).toEqual({ key: publicKeyOf(signing), not_after: until, sig: cert.sig });
+      // What an app built with the root key does: the root vouches for the key, the key signed the list
+      expect(verify(null, certMessage(list.cert.key, list.cert.not_after), createPublicKey(root), Buffer.from(list.cert.sig, "base64"))).toBe(true);
+      expect(verify(null, Buffer.from(list.payload), publicKeyFromRaw(list.cert.key), Buffer.from(list.sig, "base64"))).toBe(true);
+      // The root never signed the list itself, and a later date isn't what it vouched for
+      expect(verify(null, Buffer.from(list.payload), createPublicKey(root), Buffer.from(list.sig, "base64"))).toBe(false);
+      expect(verify(null, certMessage(list.cert.key, list.cert.not_after + 86400), createPublicKey(root), Buffer.from(list.cert.sig, "base64"))).toBe(false);
+      // Without one, lists look as they always did
+      const plain = harness({ config: { listSigningKey: SEED } });
+      await plain.server("s1");
+      expect((await plain.call("GET", "/v1/list")).json.cert).toBeUndefined();
+    });
+
+    it("refuses a certificate that isn't for this signing key, or was damaged", () => {
+      const base = { UMBRA_PEPPER: "p".repeat(40), UMBRA_ADMIN_TOKEN: "a".repeat(40), PADDLE_WEBHOOK_SECRET: "s".repeat(20), UMBRA_LIST_SIGNING_KEY: SEED };
+      const cert = makeListCert(root, publicKeyOf(signing), until);
+      expect(loadConfig({ ...base, UMBRA_LIST_CERT: JSON.stringify(cert) }).listCert).toEqual(cert);
+      expect(loadConfig(base).listCert).toBeNull();
+      const other = makeListCert(root, publicKeyOf(root), until);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_CERT: JSON.stringify(other) })).toThrow(/different signing key/);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_CERT: JSON.stringify({ ...cert, not_after: until + 1 }) })).toThrow(/signature/);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_CERT: JSON.stringify({ ...cert, root: publicKeyOf(signing) }) })).toThrow(/signature/);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_CERT: "{not json" })).toThrow(ConfigError);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_CERT: "{}" })).toThrow(/delegate/);
+      expect(() => loadConfig({ ...base, UMBRA_LIST_SIGNING_KEY: "", UMBRA_LIST_CERT: JSON.stringify(cert) })).toThrow(/UMBRA_LIST_SIGNING_KEY/);
+      expect(() => checkListCert(null, signing)).toThrow();
+    });
+
+    it("is made on the owners' own computer: list-cli.ts delegate", () => {
+      const run = (args: string[], env: Record<string, string> = {}) =>
+        execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", "src/list-cli.ts", ...args], { env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      const out = run(["delegate", publicKeyOf(signing), "30"], { UMBRA_LIST_ROOT_SEED: ROOT });
+      const cert = checkListCert(JSON.parse(out.trim().replace(/^UMBRA_LIST_CERT=/, "")), signing);
+      expect(cert.root).toBe(publicKeyOf(root));
+      expect(cert.not_after - Date.now() / 1000).toBeGreaterThan(29 * 86400);
+      expect(cert.not_after - Date.now() / 1000).toBeLessThan(31 * 86400);
+      expect(() => run(["delegate", publicKeyOf(signing)])).toThrow(); // no root seed
+      expect(() => run(["delegate", "not-a-key"], { UMBRA_LIST_ROOT_SEED: ROOT })).toThrow();
+      expect(run(["keygen"])).toMatch(/^UMBRA_LIST_SIGNING_KEY=[0-9a-f]{64}\nUMBRA_LIST_KEY=[A-Za-z0-9+/]{43}=\n$/);
+    });
   });
 });

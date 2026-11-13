@@ -73,6 +73,9 @@ describe("family on one plan: adding a device with a code", () => {
     expect((await t.call("PATCH", `/v1/devices/${me.id}`, { token: c.token, body: { name: "  Dad's laptop " } })).status).toBe(200);
     expect((await t.call("GET", "/v1/account", { token: c.token })).json.devices[0].name).toBe("Dad's laptop");
     expect((await t.call("PATCH", `/v1/devices/${me.id}`, { token: c.token, body: { name: "" } })).status).toBe(400);
+    // PUT does the same (Android can't send PATCH while it isn't connected)
+    expect((await t.call("PUT", `/v1/devices/${me.id}`, { token: c.token, body: { name: "Dad's old laptop" } })).status).toBe(200);
+    expect((await t.call("GET", "/v1/account", { token: c.token })).json.devices[0].name).toBe("Dad's old laptop");
     const other = await t.customer();
     expect((await t.call("PATCH", `/v1/devices/${me.id}`, { token: other.token, body: { name: "Mine now" } })).status).toBe(404);
   });

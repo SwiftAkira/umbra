@@ -29,7 +29,7 @@ describe("trip passes (one-off, no subscription)", () => {
     const { t, token, accountId } = await setup();
     const checkout = await t.call("GET", "/v1/checkout?pass=7", { token });
     expect(checkout.json.price_id).toBe("pri_pass_7");
-    expect(Object.fromEntries(new URL(checkout.json.url).searchParams)).toEqual({ price: "pri_pass_7", account: accountId, plan: "trip", billing: "pass", days: "7" });
+    expect(Object.fromEntries(new URLSearchParams(new URL(checkout.json.url).hash.slice(1)))).toEqual({ price: "pri_pass_7", account: accountId, plan: "trip", billing: "pass", days: "7" });
     expect((await t.call("GET", "/v1/checkout?pass=3", { token })).status).toBe(404);
 
     await t.buyPass(accountId);
