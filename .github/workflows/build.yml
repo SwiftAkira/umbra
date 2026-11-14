@@ -41,9 +41,11 @@ on:
   workflow_dispatch:
 
 # One build per branch at a time: a newer push cancels the branch's older,
-# outdated build. Tag builds are never cancelled.
+# outdated build. Tag builds are never cancelled. Pull requests have groups of their own:
+# when one is merged seconds after it was opened, its run starts with the base branch as
+# its ref, and in the branch's group it would cancel the release build of that merge.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name == 'pull_request' && 'pr-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 # Read-only by default: the build jobs run npm, cargo and Go dependencies. Only the release
@@ -58,6 +60,9 @@ env:
 jobs:
   version:
     name: Version
+    # A pull request that was already merged when its run started (its ref is then the base
+    # branch, not refs/pull/…) builds nothing: the push to that branch builds the same commit
+    if: github.event_name != 'pull_request' || startsWith(github.ref, 'refs/pull/')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.v.outputs.tag }}
@@ -76,6 +81,9 @@ jobs:
         name: Should this commit be released?
         run: |
           dev=false; version=""; feed_version=""; sign=false
+          # Signing and publishing are for pushes (and runs started by hand), whatever
+          # ref a pull request's run reports
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then GITHUB_REF="refs/pull"; fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"; release=true; sign=true
           else
@@ -424,6 +432,8 @@ jobs:
 
   ios:
     name: iOS (unsigned)
+    # Like the version job: nothing for a pull request that was merged before its run started
+    if: github.event_name != 'pull_request' || startsWith(github.ref, 'refs/pull/')
     runs-on: macos-15
     # Produces an unsigned .ipa. Re-sign it with your own (paid) Apple developer
     # account to install it. See docs/mobile.md.

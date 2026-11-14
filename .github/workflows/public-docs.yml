@@ -3,8 +3,11 @@ name: Public guides
 # Only does anything when the source repository is private and releases live in a public one
 # (repository variable UMBRA_RELEASES_REPO, see build.yml). The website and the release notes
 # link to a few guides, the licence and the changelog: those links then lead to the public
-# repository, so the files are copied there whenever they change on main. Nothing else is
-# copied: no code, no notes on how the service is run.
+# repository, so the files are copied there whenever they change on main, together with that
+# repository's front page (.github/public/README.md), its picture, and the security policy
+# (whose "report privately" link then leads to the public repository: switch on private
+# vulnerability reporting there). Nothing else is copied: no code, no notes on how the
+# service is run.
 on:
   push:
     branches: [main]
@@ -12,9 +15,12 @@ on:
       - LICENSE.md
       - NOTICE
       - CHANGELOG.md
+      - SECURITY.md
       - docs/server-setup.md
       - docs/mobile.md
       - docs/anti-censorship.md
+      - docs/images/phones.webp
+      - .github/public/**
       - .github/workflows/public-docs.yml
   workflow_dispatch:
 
@@ -43,12 +49,13 @@ jobs:
           # The token goes in a header for these two commands only, never into a URL or a config file
           auth="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c "$auth" clone --quiet --depth 1 "https://github.com/${THERE}.git" there
-          mkdir -p there/docs
-          cp LICENSE.md NOTICE CHANGELOG.md there/
+          mkdir -p there/docs/images
+          cp LICENSE.md NOTICE CHANGELOG.md SECURITY.md .github/public/README.md there/
           cp docs/server-setup.md docs/mobile.md docs/anti-censorship.md there/docs/
+          cp docs/images/phones.webp there/docs/images/
           cd there
           # Links into the private repository lead to the public one instead
-          grep -rlF "github.com/${GITHUB_REPOSITORY}" LICENSE.md NOTICE CHANGELOG.md docs |
+          grep -rlF "github.com/${GITHUB_REPOSITORY}" README.md LICENSE.md NOTICE CHANGELOG.md SECURITY.md docs/*.md |
             xargs -r sed -i "s#github\.com/${GITHUB_REPOSITORY}\([^A-Za-z0-9_.-]\|\$\)#github.com/${THERE}\1#g"
           git add -A
           if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi

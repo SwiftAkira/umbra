@@ -281,7 +281,7 @@ write_service() {
   cat > "$UNIT" <<EOF
 [Unit]
 Description=Umbra VPN server (Xray-core)
-Documentation=https://github.com/SwiftAkira/umbra
+Documentation=https://swiftakira.github.io/umbra/
 After=network-online.target
 Wants=network-online.target
 
@@ -354,7 +354,7 @@ hop_enable() {
   cat > "$HOP_UNIT" <<EOF
 [Unit]
 Description=Umbra port hopping (UDP $HOP_PORTS to $PORT)
-Documentation=https://github.com/SwiftAkira/umbra
+Documentation=https://swiftakira.github.io/umbra/
 After=network.target
 Before=umbra.service
 
@@ -929,7 +929,7 @@ home_network_hint() {
     warn "${B}This computer is behind a router.${R} One more step on your router:"
     say "      forward ${B}TCP $PORT${R} and ${B}UDP $PORT${R} to ${B}$lan${R}"
     say "      ${D}(Router settings → \"Port forwarding\" / \"Virtual server\". The guide has pictures:"
-    say "      https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md#4-open-the-door-on-your-router)${R}"
+    say "      https://swiftakira.github.io/umbra/setup/#s4)${R}"
     say "      ${D}On a cloud server instead? Open TCP $PORT and UDP $PORT in your provider's firewall.${R}"
   fi
 }
@@ -1655,7 +1655,7 @@ cdn_enable() {
   cat > "$CDN_UNIT" <<EOF
 [Unit]
 Description=Umbra CDN relay (TCP $CDN_PORT only from the CDN)
-Documentation=https://github.com/SwiftAkira/umbra
+Documentation=https://swiftakira.github.io/umbra/
 After=network-online.target
 Wants=network-online.target
 Before=umbra.service
@@ -1767,7 +1767,7 @@ cmd_help() {
     repair             rebuild the config and restart
     uninstall          remove Umbra from this computer
 
-  Guide: https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md
+  Guide: https://swiftakira.github.io/umbra/setup/
 
 EOF
 }

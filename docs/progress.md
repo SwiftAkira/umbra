@@ -46,6 +46,25 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Release 0.1.6, and releases in a public repository** (14 November 2026). `SwiftAkira/umbra-releases`
+  holds the releases, the guides, the licence and the changelog. 0.1.6 went to both repositories,
+  so apps on 0.1.5 find it at the old address and from 0.1.6 on they look at the new one. Checked
+  for real, not just in tests:
+  - The token: test build 0.1.6-76 was published to both repositories before the release.
+  - The release: `latest` in both repositories is 0.1.6, every update link leads to the public
+    repository, the checksums are the same in both, and all ten files download.
+  - The website: it serves the installer byte for byte as on `main`, and every link on the page
+    leads to the public repository.
+  - The guides: copied by the "Public guides" workflow on its first run.
+  - Found on the way: a pull request that is merged seconds after it was opened starts its run
+    with the base branch as its ref. That run cancelled the release build of the merge and did
+    the release itself (same commit, signed, so 0.1.6 is fine). build.yml and ci.yml now give
+    pull requests their own concurrency groups, a pull request's run never signs or publishes,
+    and one that was already merged builds nothing.
+  - What the public sees no longer says the code is open: the website's banner, and the app's
+    Settings row is "License" and opens the public copy (in the next version). The installer's
+    guide links lead to the website. The public repository gets a front page
+    (`.github/public/README.md`) and the security policy, copied with the guides.
 - **Expert review and hardening** ([review-handoff.md](review-handoff.md) says what was found and
   what's still open, item by item). In short:
   - **The promise** can no longer be gamed into never paying: only time that has passed and was
@@ -302,12 +321,19 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-0. **Going private** ([updates.md](updates.md), "A private source repository"): the code is
-   ready (the installer on the website, releases to a public repository through
-   `UMBRA_RELEASES_REPO`, builds only where they're needed). The owners' six steps are listed
-   there; the release and guide-copying workflows haven't run for real yet, so watch their first
-   run. Still to do afterwards: a public README for the releases repository, and SECURITY.md's
-   reporting address.
+0. **Going private** ([updates.md](updates.md), "A private source repository"): steps 1 to 5 are
+   done (see Done). What's left, for the owners:
+   - Merge the follow-up (public wording, the front page, the workflow fix) through `dev` to
+     `main`, so the website and the public repository carry it.
+   - Switch on private vulnerability reporting in the public repository: the security policy
+     copied there sends reports to it.
+   - Give people a few days to update to 0.1.6, then Settings → General → Change visibility →
+     Private, and check Settings → Pages afterwards.
+   - Known leftovers, none of them blocking: `docs/images/banner.webp` still says "Open source"
+     (it is only used by this repository's README; redo it before using it anywhere public); the
+     changelog's links to releases before 0.1.6 lead nowhere in the public repository; the public
+     copy of docs/mobile.md links into the source tree in two places; commits made by hand in the
+     public repository carry their author's git name and email (the workflow's own don't).
 0. **After the review** ([review-handoff.md](review-handoff.md), "After the review"). For the
    owners to decide:
    - The promise's cap (5 down days a month now), and whether to keep "every day" in its wording.

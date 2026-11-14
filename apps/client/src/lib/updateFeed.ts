@@ -11,8 +11,10 @@
  * Test builds from the dev branch get the dev-build pre-release's feed instead
  * (VITE_ANDROID_FEED, set by CI), so they only ever update to newer test builds.
  */
+import { PUBLIC_REPO } from "./publicRepo";
+
 export const ANDROID_FEED: string =
-  import.meta.env.VITE_ANDROID_FEED || "https://github.com/SwiftAkira/umbra/releases/latest/download/android-update.json";
+  import.meta.env.VITE_ANDROID_FEED || `https://github.com/${PUBLIC_REPO}/releases/latest/download/android-update.json`;
 
 export interface AndroidRelease {
   version: string;
