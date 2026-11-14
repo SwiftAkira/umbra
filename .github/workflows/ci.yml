@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# A pull request merged seconds after it was opened starts its run with the base branch as
+# its ref: in a group of its own it can't cancel the check of the branch itself
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && 'pr-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
