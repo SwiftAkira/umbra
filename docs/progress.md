@@ -83,6 +83,9 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
     when either repository has its tag (before, the next push to `main` would have published
     the same version again); and a test build's public notes no longer list this repository's
     commit messages.
+  - Artifacts, which a private repository pays for in storage: the first build after the
+    switch was refused for a full quota. Pull request builds upload none now, published builds
+    delete theirs, the rest live a day, and "Clean up artifacts" removes what is left.
 - **Expert review and hardening** ([review-handoff.md](review-handoff.md) says what was found and
   what's still open, item by item). In short:
   - **The promise** can no longer be gamed into never paying: only time that has passed and was
@@ -347,8 +350,12 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
    - Switch on private vulnerability reporting in the public repository: the security policy
      copied there sends reports to it.
    - Apps on 0.1.5 or older, and servers set up before 0.1.6, can't update by themselves any
-     more (the switch came hours, not days, after 0.1.6): tell the people who have them to
-     install once from the website.
+     more (the switch came hours, not days, after 0.1.6). Only the owners had Umbra installed
+     then: install once from the website, and run the install command once on the server.
+   - **Storage:** uploads are refused until the old artifacts are gone and GitHub has counted
+     the space (6 to 12 hours), or the account's Actions budget allows going over. Until then
+     nothing can be built, released or deployed. The clean-up runs by itself when the workflow
+     reaches `dev`.
    - Decide whether PolyForm Noncommercial stays the licence now that the code isn't published.
      It still fits (free for personal use, no commercial use), but it speaks of changing and
      sharing the software, which only applies to what is released.
