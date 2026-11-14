@@ -4,7 +4,7 @@ name: Public guides
 # (repository variable UMBRA_RELEASES_REPO, see build.yml). The website and the release notes
 # link to a few guides, the licence and the changelog: those links then lead to the public
 # repository, so the files are copied there whenever they change on main, together with that
-# repository's front page (.github/public/README.md), its picture, and the security policy
+# repository's front page (.github/public/README.md), its pictures, and the security policy
 # (whose "report privately" link then leads to the public repository: switch on private
 # vulnerability reporting there). Nothing else is copied: no code, no notes on how the
 # service is run.
@@ -19,7 +19,7 @@ on:
       - docs/server-setup.md
       - docs/mobile.md
       - docs/anti-censorship.md
-      - docs/images/phones.webp
+      - docs/images/**
       - .github/public/**
       - .github/workflows/public-docs.yml
   workflow_dispatch:
@@ -52,7 +52,8 @@ jobs:
           mkdir -p there/docs/images
           cp LICENSE.md NOTICE CHANGELOG.md SECURITY.md .github/public/README.md there/
           cp docs/server-setup.md docs/mobile.md docs/anti-censorship.md there/docs/
-          cp docs/images/phones.webp there/docs/images/
+          # The pictures the front page shows
+          cp docs/images/banner.webp docs/images/demo.gif docs/images/phones.webp docs/images/desktop.webp docs/images/usage.webp there/docs/images/
           cd there
           # Links into the private repository lead to the public one instead
           grep -rlF "github.com/${GITHUB_REPOSITORY}" README.md LICENSE.md NOTICE CHANGELOG.md SECURITY.md docs/*.md |

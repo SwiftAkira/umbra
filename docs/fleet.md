@@ -145,9 +145,9 @@ Setting it up:
    placement for servers that are Umbra fleet servers and nothing else.
 3. Keep a few servers per group at different providers or regions, so a group never depends on one.
 4. Pin the installer. Every server rotation creates downloads the installer and runs it as root;
-   by default that's whatever the `main` branch holds at that moment. Point `UMBRA_INSTALLER_URL`
-   at a commit you've reviewed and set `UMBRA_INSTALLER_SHA256` to that file's checksum: the new
-   server then runs exactly that file or nothing
+   by default that's whatever the `main` branch holds at that moment. Set
+   `UMBRA_INSTALLER_SHA256` to the checksum of the file you've reviewed: the new server then
+   runs exactly that file or nothing, so update it whenever the installer changes on `main`
    ([how](../apps/api/README.md#the-installer-new-servers-run)). The API warns at start while
    it isn't set.
 
