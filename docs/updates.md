@@ -133,13 +133,19 @@ things used to depend on the repository being public; each now has a public home
 Going private, in this order:
 
 1. Make an empty public repository for the releases (for example `umbra-releases`), with a
-   README so it has a first commit, and Issues switched on if you want public bug reports.
+   README so it has a first commit, Issues switched on if you want public bug reports, and
+   private vulnerability reporting switched on (Settings → Advanced Security): the security
+   policy sends reports there.
 2. Make a fine-grained token (GitHub → Settings → Developer settings) that can only reach that
    repository, with **Contents: read and write**. Add it here as the secret `RELEASES_TOKEN`, and
-   the repository's name as the variable `UMBRA_RELEASES_REPO`.
-3. Run **Actions → Public guides → Run workflow** once: it copies the licence, the changelog and
-   the three guides the website links to into the public repository (and again whenever they
-   change on `main`).
+   the repository's name as the variable `UMBRA_RELEASES_REPO`. A run keeps the variables it
+   started with, so set both before the push whose build should use them; the next push to `dev`
+   then publishes its test build to both repositories, which shows the token works before a
+   release depends on it.
+3. Run **Actions → Public guides → Run workflow** once: it copies the licence, the changelog,
+   the security policy, the three guides the website links to and the public repository's front
+   page (`.github/public/README.md`) into the public repository (and again whenever they change
+   on `main`).
 4. Publish one release from `main` **while this repository is still public**. It goes to both
    repositories: apps installed earlier find it at the old address, and from that version on they
    look at the new one. Push to `dev` too, for the test builds. Give people a few days to update.
@@ -158,8 +164,9 @@ After that:
   `dev` or `main` builds every app (two Macs and the iPhone build among them); pull requests are
   built once. If the minutes run short, the first things to drop from `dev` are the Intel Mac and
   iPhone builds.
-- Private vulnerability reports (SECURITY.md) go through GitHub's advisories, which need a
-  public repository: switch them to the public one, or to an email address.
+- Private vulnerability reports go through GitHub's advisories, which need a public repository:
+  the copy of SECURITY.md in the public repository links to that repository's advisories, so
+  private vulnerability reporting has to be switched on there (step 1).
 - What was public stays out there: the repository was public before, and the apps and the
   installer are public by nature. Private keeps what comes next to yourself, above all the
   account API and the notes on how the service is run.
