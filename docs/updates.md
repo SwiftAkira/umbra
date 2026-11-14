@@ -178,6 +178,14 @@ After that:
   `dev` or `main` builds every app (two Macs and the iPhone build among them); pull requests are
   built once. If the minutes run short, the first things to drop from `dev` are the Intel Mac and
   iPhone builds.
+- Artifacts count against the account's storage (about 330 MB for one build of every app), and
+  when it is full GitHub refuses uploads: no app builds, no release, no website deploy. That
+  happened hours after the switch, with ninety days of builds stored from when the repository
+  was public. Since then a pull request's build uploads no installers, a published build
+  deletes its artifacts once they are in the release, and the rest are kept for a day. **Clean
+  up artifacts** (Actions → Run workflow) deletes everything that finished runs left behind;
+  GitHub takes 6 to 12 hours to count the space as free again, unless the account's budget for
+  Actions allows going over in the meantime.
 - Private vulnerability reports go through GitHub's advisories, which need a public repository:
   the copy of SECURITY.md in the public repository links to that repository's advisories, so
   private vulnerability reporting has to be switched on there (step 1).

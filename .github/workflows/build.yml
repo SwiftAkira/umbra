@@ -1,9 +1,14 @@
 name: Build apps
 
 # Builds every app on pushes to main and dev, on pull requests into them, on tags, and by hand
-# (Actions → Build apps → Run workflow, on any branch), and keeps the installers as downloadable
-# artifacts (Actions → this run → Artifacts). Not on every push to every branch: the macOS
-# builds count tenfold against a private repository's minutes.
+# (Actions → Build apps → Run workflow, on any branch). Not on every push to every branch: the
+# macOS builds count tenfold against a private repository's minutes.
+#
+# Artifacts count against the account's storage in a private repository (about 330 MB a run),
+# and uploads are refused once it is full. So the installers are kept as artifacts only as long
+# as something needs them: a pull request's build uploads none, a published build deletes its
+# own once they are in the release, and anything else (a run by hand, a push to main without a
+# new version) keeps them for a day (Actions → the run → Artifacts).
 #
 # Releasing: bump the version (tauri.conf.json and friends), add its section to
 # CHANGELOG.md and push to main. When main's version has no release yet, this
@@ -305,10 +310,13 @@ jobs:
           name: installer-preview
           path: ${{ runner.temp }}/preview/*.png
           if-no-files-found: ignore
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
+          retention-days: 1
           path: |
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
@@ -430,9 +438,11 @@ jobs:
           "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/out/umbra-android.apk" | head -3
           ls -lh "$RUNNER_TEMP/out/umbra-android.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: umbra-android
           if-no-files-found: error
+          retention-days: 1
           path: ${{ runner.temp }}/out/*.apk
 
   ios:
@@ -497,9 +507,11 @@ jobs:
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/umbra-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: umbra-ios-unsigned
           if-no-files-found: error
+          retention-days: 1
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
@@ -509,6 +521,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write # to delete this run's artifacts once they are published
     env:
       TAG: ${{ needs.version.outputs.tag }}
       DEV_BUILD: ${{ needs.version.outputs.dev }}
@@ -695,3 +708,13 @@ jobs:
             test -n "$THERE_TOKEN" || { echo "::error::UMBRA_RELEASES_REPO is set but the secret RELEASES_TOKEN isn't"; exit 1; }
             publish "$THERE" "$THERE_TOKEN"
           fi
+      # Everything is in the release now: a second copy as artifacts would only fill the
+      # account's storage. (To publish again after this, run all jobs again, not just this one.)
+      - name: Delete this run's artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
