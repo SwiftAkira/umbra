@@ -2,6 +2,34 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## [0.1.6] - 2026-11-14
+
+**A safety update, and a simpler app.** Please update: this version closes a hole in how the app read server links.
+
+### Safer
+
+- **Server links can no longer reach into your device.** A link, or a subscription that refreshes by itself, could carry extra settings that made the VPN core write files on your computer, and in whole-device mode the core runs with administrator rights. Links are now stripped of everything that touches the device rather than the connection, and on macOS, Windows and Linux the app checks every configuration once more before it runs. If you ever added a link from someone you don't know, update first
+- **Whole-device mode on Mac and Linux** no longer keeps anything in the app's folder that another program could swap while the password prompt is open
+- The app's own web requests stop reading after 1 MB, follow only a few redirects, and never from a secure address to a plain one
+- The app's window can't be steered away to a web page
+
+### Apps
+
+- **Simple by default.** Home shows the eclipse, whether you're protected, where websites see you, and your location. Three tabs: Home, Locations, Settings, with one row per location. **Expert mode** (Settings, at the bottom) brings back the protocols, milliseconds, charts, Usage and every setting
+- Square flags, instead of cropped ones
+
+### Server
+
+- **Relay: a way in for when your server's address gets blocked.** `sudo umbra cdn on relay.example.com` adds a connection that goes through Cloudflare instead of straight to your server; it prints one more link, **Relay**. Slower from China, but it's there when nothing else is. You need a domain on Cloudflare ([guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md#extra-a-relay-through-cloudflare-for-when-your-address-gets-blocked)). Its port only answers Cloudflare, and stays shut if anything goes wrong while setting that up
+- **A new install address:** `curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash`. On a server you set up earlier, run it once: `umbra update` then uses the new address too, and your settings and links stay as they are
+- The installer only accepts the exact Xray download it expects (its checksum is written into the installer), and checks its own download for completeness
+- `umbra address` refuses anything that isn't an address or a domain name
+
+### Under the hood
+
+- Downloads and updates move to [their own page](https://github.com/SwiftAkira/umbra-releases/releases). This version finds its next update there by itself; older versions need this one installed first
+- Only builds from the release branches are signed as Umbra, and the tools the builds use are pinned to exact versions
+
 ## [0.1.5] - 2026-11-12
 
 **This is the last version you install by hand.** From here on, Umbra updates itself on your computer and on Android.
@@ -108,6 +136,7 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
+[0.1.6]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.6
 [0.1.5]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.5
 [0.1.4]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.4
 [0.1.3]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.3
