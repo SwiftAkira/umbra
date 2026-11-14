@@ -25,7 +25,7 @@ pnpm fetch-core
 pnpm tauri build             # .dmg / .msi+.exe / .AppImage+.deb for this OS
 ```
 
-Mobile (Android APK, iOS) is covered in [docs/mobile.md](../../docs/mobile.md).
+Mobile (Android APK, iOS) is covered in [docs/building-mobile.md](../../docs/building-mobile.md).
 
 ## How it fits together
 

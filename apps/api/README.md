@@ -110,8 +110,9 @@ pointing at it. The files are in [deploy/](deploy).
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
 sudo apt-get install -y nodejs caddy git
 
-# The code, and only the API's own dependencies
-sudo git clone https://github.com/SwiftAkira/umbra /opt/umbra
+# The code, and only the API's own dependencies. The repository is private: give this machine a
+# read-only deploy key (the repository's Settings → Deploy keys) and clone over SSH
+sudo git clone git@github.com:SwiftAkira/umbra.git /opt/umbra
 cd /opt/umbra && sudo corepack enable && sudo pnpm install --frozen-lockfile --prod --filter @umbra/api
 
 # Its own system user, and its settings (fill in the secrets: openssl rand -hex 32)
