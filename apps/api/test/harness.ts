@@ -37,10 +37,18 @@ export const testConfig: Config = {
   drainMinutes: 45,
   corsOrigins: [],
   listSigningKey: null,
+  listCert: null,
   listMirrors: [],
   listTargets: [],
   cdn: null,
   linkUrl: "https://swiftakira.github.io/umbra/link/",
+  // Tests call from made-up addresses: /internal's address check has tests of its own
+  adminAllow: ["any"],
+  adminReadToken: null,
+  installerSha256: null,
+  promiseMaxDownDays: 5,
+  groupFill: 0,
+  demo: false,
 };
 
 /** A provider that remembers what it was asked, and fails when told to */

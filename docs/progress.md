@@ -34,10 +34,61 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Simple and Expert | **Simple is the default** and assumes no technical knowledge ("like Apple"): Home is the button, Protected / Not protected, where websites see you, and the location; three tabs (Home, Locations, Settings); one row per location, speed only mentioned when it's a problem; Settings: the plan and data, block ads, connect on open, version, and an **Expert mode** toggle at the bottom that brings back everything (protocols, milliseconds, charts, Usage, advanced settings) | Owners' request: the most user-friendly VPN, with a switch between basic and expert |
 | Standing out | Built for where VPNs are blocked (three disguised protocols with automatic failover, self-healing servers, sign-up servers), censors can't harvest the server list (small groups), no email/password/logs, smart routing for Chinese apps by default, Umbra Home. Ideas to add: **gift an account number** (pay abroad for family in China), plain-language status ("your network blocks Turbo, using Stealth") and a public "works in China today" page, the "before you travel" check | Owners: it must offer benefits other VPNs don't |
 | The promise | For every full day Umbra doesn't work for someone (the network works, no Umbra route does): 2 free days (the next payment moves back in Paddle) and two days' worth of data, carried into the next month; no refunds | Owners: a free month is too expensive; free days and data cost little and still make it right |
+| The promise's limits | A day's outage only counts as far as that day has passed and the account had paid for it. At most **5 down days a month** are made up for automatically (`UMBRA_PROMISE_MAX_DOWN_DAYS`); more is flagged to the owners, who give it per account and month (`PUT /internal/promise/:account`) or not. Whether servers saw traffic from the account isn't checked. | Reports come from the app, and an app can be changed to report 24 hours every day and never pay again. Checking traffic would mean keeping per-day activity per account, which we don't. **Owners: confirm the number 5.** |
+| Admin access | `/internal` only answers the API server itself (use an SSH tunnel) unless `UMBRA_ADMIN_ALLOW` lists addresses; an optional read-only token; every change logged with its address | The admin token can create and delete cloud servers: a leaked token alone should be worth nothing |
+| Whose account it is | The Paddle customer who paid for the access it has now. While an account has access, a payment from another customer isn't applied (the owners get an alert to refund it), and recovery needs a receipt from that customer. An account with nothing running takes anyone's payment. | The account id is in checkout links and alerts. Paying for someone's account must not hand it over (recovery), or let the payer cancel it |
+| Devices added with a code | They're "linked": they use the plan, and can't get a new account number, touch billing, make codes, or rename and sign out other devices | A code given to family or a friend shouldn't be able to take the account or run up the card |
+| Refunds and chargebacks | A refunded or charged-back trip pass loses its days; a charged-back subscription ends at once; a refunded subscription is the owners' call (cancel it in Paddle) | Money-back guarantee, and "charge back after the trip" |
+| Signed builds | Only `main`, `dev` and `v*` tags are built with the update key and the Android keystore | Any branch push used to produce builds that installed apps accept as updates |
+| Backup-list keys | The apps can be built with a root key that stays off every server; it vouches for the API's signing key with a certificate that runs out (90 days). One key still works. | Whoever gets into the API server shouldn't be able to sign lists that apps trust for good. **Owners: decide before the first public build**, since the key is in the app |
+| Open or closed source | The source repository goes **private**. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
 
+- **Expert review and hardening** ([review-handoff.md](review-handoff.md) says what was found and
+  what's still open, item by item). In short:
+  - **The promise** can no longer be gamed into never paying: only time that has passed and was
+    paid for counts, 5 down days a month at most without the owners' OK, and an override per
+    account (see Decisions).
+  - **The admin endpoints**: an address check (this machine by default), a read-only token,
+    limits and an alert on wrong tokens, an audit log (`GET /internal/audit`). The caller's
+    address is taken from `X-Forwarded-For` only when the connection comes from our own proxy.
+  - **Billing**: payments are tied to the payer (see Decisions), recovery checks the customer on
+    record and is limited per email and invoice (invoice numbers run in sequence), refunds and
+    chargebacks are handled (`adjustment.*`), two passes bought at once give twice the days.
+  - **Linked devices** (see Decisions), in the API and in the app.
+  - **Limits**: IPv6 counted per /64; Umbra's own servers' addresses get a roomier limit instead
+    of none (anyone can use a sign-up server); the limits everyone shares alert when hit; wrong
+    device codes no longer lock sign-ins.
+  - **Demo-only settings** need `UMBRA_DEMO=1`, which the API refuses behind a reverse proxy.
+  - **The app**: a server link could make Xray write files on the device (as root in
+    whole-device mode): the config builder strips such settings and the desktop engine checks
+    every config before running it. The script that runs as root on macOS and Linux can no
+    longer be swapped or pointed at other files. Native HTTP reads at most 1 MiB, follows few
+    redirects and never re-sends a body. Backup lists: expired, future-dated and older-than-seen
+    lists are refused, several keys or a root key with a certificate are accepted, learned mirrors
+    must be https. The API's address follows the build unless set by hand.
+  - **The servers**: sign-up servers let no UDP out (after one datagram to an allowed resolver a
+    UDP session reached any address: the links in every app were a free UDP VPN). The installer
+    only takes the exact Xray files whose checksums it carries; it can check its own download
+    (`UMBRA_INSTALLER_SHA256`) and the API pins the installer new servers run
+    (`UMBRA_INSTALLER_URL` at a commit + `UMBRA_INSTALLER_SHA256`). The refusal of private
+    addresses at connect time (the server's own Xray API, the cloud's metadata service) is
+    written into the config and tested, not left to Xray's default. Tokens never appear on a
+    command line; the CDN relay's firewall fails shut, and `umbra cdn on` no longer stops the
+    service (Xray couldn't read the relay's key). Signing devices in and out in a loop can't
+    keep restarting Turbo for a group any more (10 new devices an hour per account).
+  - **Builds and deployment**: only `main`, `dev` and tags are signed; actions pinned to commits;
+    read-only tokens for build jobs; Caddy logs no client addresses on errors; tighter systemd
+    units.
+  - New settings: `UMBRA_ADMIN_ALLOW`, `UMBRA_ADMIN_READ_TOKEN`, `UMBRA_PROMISE_MAX_DOWN_DAYS`,
+    `UMBRA_INSTALLER_SHA256`, `UMBRA_LIST_CERT`, `UMBRA_GROUP_FILL`, `UMBRA_DEMO`
+    (apps/api/README.md). 184 API tests, 42 app tests, 10 website tests, 10 engine tests (new, in
+    CI), 12 browser flows; the server tests try UDP through a sign-up server and a name that
+    turns private at connect time.
+  **Needs from the owners:** add `adjustment.created` and `adjustment.updated` to Paddle's
+  notification destination; decide the open points under "Next", item 0.
 - **Ads** (apps/client/marketing): eight concepts, each its own idea in Umbra's eclipse style,
   with real screenshots of the app: the phone inside a giant eclipse ("The VPN that doesn't quit
   mid-trip"), a 3:12 a.m. log of a blocked server being swapped while you sleep, a calendar with
@@ -251,8 +302,42 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-0. **Expert review and hardening** ([review-handoff.md](review-handoff.md)): the handoff lists what
-   to look at first, starting with a cap on the promise (self-reported outages can be gamed).
+0. **Going private** ([updates.md](updates.md), "A private source repository"): the code is
+   ready (the installer on the website, releases to a public repository through
+   `UMBRA_RELEASES_REPO`, builds only where they're needed). The owners' six steps are listed
+   there; the release and guide-copying workflows haven't run for real yet, so watch their first
+   run. Still to do afterwards: a public README for the releases repository, and SECURITY.md's
+   reporting address.
+0. **After the review** ([review-handoff.md](review-handoff.md), "After the review"). For the
+   owners to decide:
+   - The promise's cap (5 down days a month now), and whether to keep "every day" in its wording.
+   - **How new accounts are put into groups.** Today each new account goes to the emptiest group,
+     so as many accounts as there are groups see the whole fleet, and the money-back guarantee
+     makes that nearly free. `UMBRA_GROUP_FILL=N` fills one group before the next (new sign-ups
+     stay together); pick N with the group sizes, and consider refunds only after a look at the
+     account. Burner detection (item 6) is the other half.
+   - Admin from SSH only (now), or your own addresses in `UMBRA_ADMIN_ALLOW`.
+   - One list key or a root key with certificates, before the first public build.
+   - Rules on GitHub for who can push to `main`, `dev` and `v*` tags (docs/updates.md): those
+     pushes produce signed builds.
+   Still open in the code, most important first:
+   - The device token in the OS keychain, and a native "account request" with the API's address
+     fixed natively instead of the open `http_request` (days of work on four platforms).
+   - iPhone: native HTTP still buffers whole answers and follows redirects with a body; Android:
+     `allowBackup` (a cloud backup could clone a device), config left in app files.
+   - A privileged helper for whole-device mode (root still runs the app's own Xray binary and
+     reads a config the user owns); Windows runs the whole app elevated, and its builds are
+     unsigned.
+   - Checksums for the geo data files the app builds download (they decide what bypasses the
+     tunnel), as for Xray and wintun.
+   - A removed customer (canceled, over the data limit) keeps service over a connection that's
+     already open; only Turbo is restarted. Restarting the other inbounds needs a debounce.
+   - Sign-up servers: DoH to the public resolvers can still carry a slow tunnel (the app would
+     have to stop needing them there), and the checkout page shares its host with every other
+     GitHub Pages site (give it a domain of its own).
+   - Credentials per server instead of per group (a seized server knows what the group's other
+     servers accept); deleting accounts that never paid; database backups encrypted before they
+     leave the server; more systemd hardening for `umbra.service` (needs a real server to try).
 1. **Never goes dark** (owners' first choice: "it never dies mid-trip"):
    a. ~~Signed backup server lists~~ (done, see above). Still to do: a "before you travel" check
       that makes sure the app has fresh servers, mirrors and sign-up servers before a trip.

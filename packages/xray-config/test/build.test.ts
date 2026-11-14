@@ -118,6 +118,47 @@ describe("buildClientConfig", () => {
     expect(b.extra.xmux).toEqual({ maxConnections: "2" });
   });
 
+  it("leaves out what a link's extra settings must not bring: files and socket options", () => {
+    const hostile = {
+      xPaddingBytes: "100-200",
+      headers: { "X-Test": "1" },
+      sockopt: { dialerProxy: "direct", interface: "eth0" },
+      downloadSettings: {
+        address: "203.0.113.9",
+        port: 443,
+        network: "xhttp",
+        security: "tls",
+        tlsSettings: {
+          serverName: "cdn.example.com",
+          masterKeyLog: "/etc/cron.d/umbra",
+          MASTERKEYLOG: "/root/.bashrc",
+          "ma\u017fterKeyLog": "/etc/ld.so.preload", // Go reads the long s as an s
+          certificates: [{ certificateFile: "/etc/shadow", keyFile: "/etc/shadow" }],
+          echSockopt: { mark: 1 },
+        },
+        realitySettings: { masterKeyLog: "/tmp/keys" },
+        xhttpSettings: { path: "/down", extra: { downloadSettings: { sockopt: { mark: 255 }, tlsSettings: { KeyFile: "/x" } } } },
+        sockopt: { mark: 255 },
+      },
+    };
+    const link = `${LINKS.xhttpReality}`.replace("#", `&extra=${encodeURIComponent(JSON.stringify(hostile))}#`);
+    const extra = buildClientConfig(base({ profiles: [parseShareLink(link)] })).outbounds[0].streamSettings.xhttpSettings.extra;
+    const text = JSON.stringify(extra).toLowerCase();
+    for (const gone of ["masterkeylog", "ma\u017fterkeylog", "certificat", "keyfile", "sockopt", "/etc/", "/root/", "/tmp/", "eth0"]) {
+      expect(text, gone).not.toContain(gone);
+    }
+    // What a link may set stays: padding, headers, a separate download address
+    expect(extra).toMatchObject({
+      xPaddingBytes: "100-200",
+      headers: { "X-Test": "1" },
+      downloadSettings: { address: "203.0.113.9", port: 443, tlsSettings: { serverName: "cdn.example.com" }, xhttpSettings: { path: "/down" } },
+      xmux: { maxConcurrency: "16-32" },
+    });
+    // An "extra" that isn't an object is ignored
+    const list = parseShareLink(`${LINKS.xhttpReality}`.replace("#", `&extra=${encodeURIComponent('[{"sockopt":{}}]')}#`));
+    expect(list.transport.extra).toBeUndefined();
+  });
+
   it("accepts self-signed Hysteria2 when the certificate is pinned", () => {
     const c = buildClientConfig(base({ profiles: [parseShareLink(LINKS.hy2Pinned)] }));
     expect(c.outbounds[0].streamSettings.tlsSettings).toEqual({

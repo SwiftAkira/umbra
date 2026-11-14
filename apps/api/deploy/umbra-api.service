@@ -26,7 +26,11 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+# Other users' processes (and their command lines) stay out of sight
+ProtectProc=invisible
+RemoveIPC=yes
 ProtectClock=yes
 ProtectHostname=yes
 RestrictNamespaces=yes
@@ -37,6 +41,8 @@ CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# Not set on purpose: MemoryDenyWriteExecute (Node's JIT needs memory that is writable, then
+# executable) and IPAddressDeny (the API calls Paddle, Cloudflare and the cloud providers)
 
 [Install]
 WantedBy=multi-user.target

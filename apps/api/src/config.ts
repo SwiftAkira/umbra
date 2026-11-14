@@ -2,7 +2,10 @@
  * Settings, all from the environment. Secrets never have defaults: the API refuses
  * to start without them rather than run with a guessable one.
  */
+import { AddressListError, parseAddressList } from "./addresses.ts";
+import { checkListCert, signingKeyFromSeed, type ListCert } from "./backuplist.ts";
 import { PASS_DAYS, type PlanId } from "./plans.ts";
+import { DEFAULT_MAX_DOWN_DAYS } from "./promise.ts";
 import type { ListTarget } from "./publish.ts";
 
 export type Billing = "month" | "year";
@@ -18,6 +21,14 @@ export interface Config {
   /** Bearer token for managing the fleet (adding servers). Never put it on a server: each server
    *  gets its own agent token instead, which only covers that server's group. */
   adminToken: string;
+  /**
+   * Addresses /internal answers to (UMBRA_ADMIN_ALLOW), as addresses.ts reads them: "loopback"
+   * (this machine only, the default), single addresses, ranges, or "any". The token alone isn't
+   * enough from anywhere else.
+   */
+  adminAllow: string[];
+  /** Optional second token that can only read /internal (GET): for dashboards and checks */
+  adminReadToken: string | null;
   /** Paddle notification destination's secret key, for the webhook signature */
   paddleWebhookSecret: string;
   /** Paddle price id for each plan and billing period, and the reverse */
@@ -46,6 +57,8 @@ export interface Config {
   publicUrl: string | null;
   /** Where new servers download the server installer from */
   installerUrl: string;
+  /** SHA-256 of that installer (64 hex): new servers refuse to run anything else. Null = unchecked. */
+  installerSha256: string | null;
   /** Optional SSH public key put on servers that rotation creates */
   sshPublicKey: string | null;
   /** Replace each server with a fresh one after this many hours; 0 = only when blocked or asked */
@@ -61,12 +74,35 @@ export interface Config {
   corsOrigins: string[];
   /** Ed25519 seed (64 hex) that signs the backup server lists; null = no lists */
   listSigningKey: string | null;
+  /**
+   * A root key's certificate for the signing key (UMBRA_LIST_CERT; backuplist.ts, "Two keys"):
+   * apps built with the root key accept lists from this signing key until it runs out
+   */
+  listCert: ListCert | null;
   /** Every address the backup list is published at, put into the list so apps learn new ones */
   listMirrors: string[];
   /** Where the publisher uploads the list (S3-compatible buckets; see publish.ts) */
   listTargets: ListTarget[];
   /** CDN relays (cdn.ts): Cloudflare's DNS for the names; null = relays get no names, no links */
   cdn: { token: string; zoneId: string; domain: string; baseUrl: string | null } | null;
+  /**
+   * How new accounts are put into server groups (UMBRA_GROUP_FILL): 0 spreads them evenly; N fills
+   * one group to N paying accounts before the next, which keeps new sign-ups (and a censor's
+   * accounts among them) together instead of showing each one a different group.
+   */
+  groupFill: number;
+  /**
+   * The promise: down days per account and month that are made up for without anyone looking
+   * (UMBRA_PROMISE_MAX_DOWN_DAYS). Apps report their own outages, so this is what a made-up
+   * report can get at most; more than this needs the owners' OK (PUT /internal/promise/:account).
+   */
+  promiseMaxDownDays: number;
+  /**
+   * The local demo and the test scripts (UMBRA_DEMO=1): the only way the stand-in settings
+   * (PADDLE_API_BASE_URL, CLOUDFLARE_API_BASE_URL, UMBRA_CORS_ORIGINS) are accepted, and outage
+   * reports aren't checked against the clock (the demo runs a day in seconds). Never in production.
+   */
+  demo: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -166,6 +202,18 @@ function listKey(raw: string | undefined): string | null {
   return raw.trim();
 }
 
+function listCert(env: NodeJS.ProcessEnv): ListCert | null {
+  const raw = env.UMBRA_LIST_CERT?.trim();
+  if (!raw) return null;
+  const seed = listKey(env.UMBRA_LIST_SIGNING_KEY);
+  if (!seed) throw new ConfigError("UMBRA_LIST_CERT needs UMBRA_LIST_SIGNING_KEY: it's a certificate for that key");
+  try {
+    return checkListCert(JSON.parse(raw), signingKeyFromSeed(seed));
+  } catch (e) {
+    throw new ConfigError(`UMBRA_LIST_CERT: ${e instanceof SyntaxError ? "it isn't valid JSON" : e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 function mirrors(raw: string | undefined): string[] {
   const list = (raw ?? "").split(/[\s,]+/).filter(Boolean);
   for (const u of list) if (!/^https:\/\/\S+$/.test(u)) throw new ConfigError(`UMBRA_LIST_MIRRORS: "${u}" should be an https:// address`);
@@ -223,10 +271,56 @@ function origins(raw: string | undefined): string[] {
   return list;
 }
 
+/** Settings that point the API at stand-ins or open it to browsers: only with UMBRA_DEMO=1 */
+const DEMO_ONLY = ["PADDLE_API_BASE_URL", "CLOUDFLARE_API_BASE_URL", "UMBRA_CORS_ORIGINS"];
+
+function demo(env: NodeJS.ProcessEnv): boolean {
+  const on = env.UMBRA_DEMO === "1";
+  if (!on) {
+    const set = DEMO_ONLY.filter((k) => env[k]);
+    if (set.length) throw new ConfigError(`${set.join(", ")}: only for the local demo and tests (with UMBRA_DEMO=1). Remove ${set.length > 1 ? "them" : "it"} in production.`);
+    return false;
+  }
+  // A reverse proxy in front means real customers: the demo's shortcuts must never be on there
+  if (env.TRUST_PROXY === "1") throw new ConfigError("UMBRA_DEMO=1 is for the local demo and tests: it can't be combined with TRUST_PROXY=1");
+  return true;
+}
+
+function adminAllow(raw: string | undefined): string[] {
+  try {
+    const list = parseAddressList(raw?.trim() ? raw : "loopback");
+    if (!list.length) throw new AddressListError("it's empty");
+    return list;
+  } catch (e) {
+    if (e instanceof AddressListError) throw new ConfigError(`UMBRA_ADMIN_ALLOW: ${e.message}`);
+    throw e;
+  }
+}
+
+function adminReadToken(env: NodeJS.ProcessEnv): string | null {
+  if (!env.UMBRA_ADMIN_READ_TOKEN) return null;
+  const token = secret(env, "UMBRA_ADMIN_READ_TOKEN");
+  if (token === env.UMBRA_ADMIN_TOKEN) throw new ConfigError("UMBRA_ADMIN_READ_TOKEN must differ from UMBRA_ADMIN_TOKEN (it's the one that can only look)");
+  return token;
+}
+
+function sha256(env: NodeJS.ProcessEnv, name: string): string | null {
+  const raw = env[name]?.trim().toLowerCase();
+  if (!raw) return null;
+  if (!/^[0-9a-f]{64}$/.test(raw)) throw new ConfigError(`${name} should be a SHA-256 in hex (64 characters; sha256sum prints it)`);
+  return raw;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a port number");
   return {
+    demo: demo(env),
+    adminAllow: adminAllow(env.UMBRA_ADMIN_ALLOW),
+    adminReadToken: adminReadToken(env),
+    installerSha256: sha256(env, "UMBRA_INSTALLER_SHA256"),
+    promiseMaxDownDays: wholeNumber(env, "UMBRA_PROMISE_MAX_DOWN_DAYS", DEFAULT_MAX_DOWN_DAYS, 0, 31),
+    groupFill: wholeNumber(env, "UMBRA_GROUP_FILL", 0, 0, 100_000),
     host: env.HOST || "127.0.0.1",
     port,
     dbPath: env.UMBRA_DB || "umbra.db",
@@ -244,13 +338,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     linkUrl: env.UMBRA_LINK_URL || (env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/").replace(/checkout\/?(\?.*)?$/, "link/") || null,
     discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
     publicUrl: publicUrl(env),
-    installerUrl: env.UMBRA_INSTALLER_URL || "https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh",
+    installerUrl: env.UMBRA_INSTALLER_URL || "https://swiftakira.github.io/umbra/install.sh",
     sshPublicKey: sshKey(env.UMBRA_SSH_PUBLIC_KEY),
     rotateHours: wholeNumber(env, "UMBRA_ROTATE_HOURS", 0, 0, 24 * 30),
     rotateOnBlock: env.UMBRA_ROTATE_ON_BLOCK !== "0",
     drainMinutes: wholeNumber(env, "UMBRA_DRAIN_MINUTES", 45, 0, 24 * 60),
     corsOrigins: origins(env.UMBRA_CORS_ORIGINS),
     listSigningKey: listKey(env.UMBRA_LIST_SIGNING_KEY),
+    listCert: listCert(env),
     listMirrors: mirrors(env.UMBRA_LIST_MIRRORS),
     listTargets: listTargets(env),
     cdn: cdn(env),

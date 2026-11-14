@@ -22,7 +22,7 @@ import {
 } from "../lib/account/api";
 import { unreachableCloudServers } from "../lib/account/blocked";
 import { engine, type HttpRequest, type Platform } from "../lib/engine";
-import { fetchLists, fillLinks, LIST_KEY, LIST_URLS, readGroup } from "../lib/account/backup";
+import { fetchLists, fillLinks, LIST_KEY, LIST_URLS, readGroup, safeMirrors } from "../lib/account/backup";
 import { hasOnboarding, onboardingServers, setSignupLinks } from "../lib/account/onboarding";
 import { crackdownOn, parseCrackdown } from "../lib/account/crackdown";
 import { addMinute, countsAsDown, dayOf, NETWORK_PROBES, unsent } from "../lib/account/outage";
@@ -35,7 +35,10 @@ import { toast } from "./toast";
 export const DEFAULT_API: string = import.meta.env.VITE_UMBRA_API ?? "";
 
 export interface AccountState {
+  /** Where the account API is: this build's address, unless Settings → Advanced set another one */
   apiUrl: string;
+  /** True when apiUrl was typed in by hand; otherwise it follows the build (see mergeStored) */
+  apiCustom: boolean;
   /** This device's token (umb_…), while signed in */
   token: string | null;
   /** "1234 5678 9012 3456": the only way into the account, shown in the app so it can be saved */
@@ -52,16 +55,19 @@ export interface AccountState {
   /** Backup server lists: this group's key, this device's credentials (to fill into the list's links) */
   backupKey: string | null;
   device: { uuid: string; hy2_password: string } | null;
-  /** Mirrors learned from lists, the newest list seen (issued_at, s) and its sign-up links */
+  /** Mirrors learned from lists, and the sign-up links of the newest list */
   mirrors: string[];
-  listAt: number | null;
   signupLinks: string[];
+  /** The newest list this device took servers from (issued_at, s) */
+  listAt: number | null;
+  /** The newest list this device has accepted at all (issued_at, s): an older one is never listened to again */
+  listSeenAt: number | null;
   /** The promise: minutes per day Umbra didn't work here, and what the API has heard of them */
   outage: Record<string, number>;
   outageSent: Record<string, number>;
 }
 
-const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
+const SIGNED_OUT: Omit<AccountState, "apiUrl" | "apiCustom"> = {
   token: null,
   number: null,
   deviceId: null,
@@ -73,15 +79,59 @@ const SIGNED_OUT: Omit<AccountState, "apiUrl"> = {
   backupKey: null,
   device: null,
   mirrors: [],
-  listAt: null,
   signupLinks: [],
+  listAt: null,
+  listSeenAt: null,
   outage: {},
   outageSent: {},
 };
 
+/**
+ * What was stored by a version that kept the build's own address like a setting: a device that's
+ * signed in keeps talking to the server its token came from; one that isn't follows the build.
+ */
+export function migrateStored(stored: unknown, version: number): Partial<AccountState> {
+  const s = (stored && typeof stored === "object" ? stored : {}) as Partial<AccountState>;
+  if (version < 2) s.apiCustom = typeof s.token === "string" && typeof s.apiUrl === "string" && s.apiUrl !== DEFAULT_API;
+  return s;
+}
+
+/**
+ * The stored state over this build's defaults. The account API's address comes from the build
+ * unless it was set by hand: an update that moves Umbra Cloud to a new address (the old one
+ * blocked, or given up) must reach every installed app, and nobody's token or account number
+ * should keep going to an address Umbra no longer owns.
+ */
+export function mergeStored(stored: unknown, current: AccountState): AccountState {
+  const merged = { ...current, ...(stored && typeof stored === "object" ? (stored as Partial<AccountState>) : {}) };
+  if (merged.apiCustom !== true || typeof merged.apiUrl !== "string") return { ...merged, apiUrl: DEFAULT_API, apiCustom: false };
+  return merged;
+}
+
 export const useAccount = create<AccountState>()(
-  persist((): AccountState => ({ apiUrl: DEFAULT_API, ...SIGNED_OUT }), { name: "umbra.account", version: 1 }),
+  persist((): AccountState => ({ apiUrl: DEFAULT_API, apiCustom: false, ...SIGNED_OUT }), {
+    name: "umbra.account",
+    version: 2,
+    migrate: migrateStored,
+    merge: mergeStored,
+  }),
 );
+
+/**
+ * An address typed into Settings → Advanced: https, or this computer itself over http (the local
+ * demo). Anything else in plain http would send the account number over the network in the clear.
+ */
+export function validApiAddress(url: string): boolean {
+  if (/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(url)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(\/[^\s]*)?$/.test(url);
+}
+
+/** Points the app at another account API (testing, staging); "" switches Umbra Cloud off. Only while signed out. */
+export function setApiAddress(url: string): void {
+  if (signedIn()) throw new Error("The address can only change while signed out");
+  if (url !== "" && url !== DEFAULT_API && !validApiAddress(url)) throw new Error("That isn't an address Umbra can use");
+  useAccount.setState({ apiUrl: url, apiCustom: url !== DEFAULT_API });
+}
 
 const set = useAccount.setState;
 const get = useAccount.getState;
@@ -123,8 +173,8 @@ function thisDevice(): { name: string; platform: string } {
 
 /** Forgets the account on this device (and its cloud servers); what lists taught us stays */
 function forget() {
-  const { mirrors, signupLinks, listAt } = get();
-  set({ ...SIGNED_OUT, mirrors, signupLinks, listAt });
+  const { mirrors, signupLinks, listAt, listSeenAt } = get();
+  set({ ...SIGNED_OUT, mirrors, signupLinks, listAt, listSeenAt });
   useServers.getState().replaceCloudServers([]);
 }
 
@@ -295,7 +345,14 @@ export async function refreshFromBackups(): Promise<boolean> {
   if (!urls.length) return false;
   const [best] = await fetchLists(urls, transport).catch(() => []);
   if (!best) return false;
-  set({ mirrors: best.mirrors.slice(0, 20), signupLinks: best.onboarding.slice(0, 10) });
+  // Older than a list this device already accepted: a mirror serving an old copy must not bring
+  // back the mirrors, sign-up servers or crackdown state that a newer list replaced
+  if (s0.listSeenAt !== null && best.issued_at < s0.listSeenAt) return false;
+  set({
+    mirrors: safeMirrors(best.mirrors),
+    signupLinks: best.onboarding.filter((l) => l.length <= 2000).slice(0, 10),
+    listSeenAt: best.issued_at,
+  });
   const s = get();
   // Crackdown mode, unless the account API has said something newer
   if (s.serversAt === null || best.issued_at >= Math.floor(s.serversAt / 1000)) setCrackdown(parseCrackdown(best.crackdown));

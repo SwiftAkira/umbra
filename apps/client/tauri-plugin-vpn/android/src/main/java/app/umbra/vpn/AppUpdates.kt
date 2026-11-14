@@ -43,6 +43,8 @@ object AppUpdates {
     const val ACTION_STATUS = "app.umbra.vpn.UPDATE_STATUS"
     private const val BACKGROUND_DELAY_MS = 5 * 60_000L
     private val SHA256 = Regex("^[0-9a-f]{64}$")
+    /** No update is anywhere near this big: stop a download that would fill the phone */
+    private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
     /** Download progress 0..1 while a download runs, else null */
     @Volatile var progress: Double? = null
@@ -162,9 +164,10 @@ object AppUpdates {
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
+                            got += n
+                            if (got > MAX_APK_BYTES) throw IllegalStateException("The download is too big to be an update")
                             out.write(buf, 0, n)
                             md.update(buf, 0, n)
-                            got += n
                             if (total > 0) progress = got.toDouble() / total
                         }
                     }

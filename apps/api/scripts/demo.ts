@@ -95,6 +95,9 @@ const api = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "s
     UMBRA_DB: join(dir, "demo.db"),
     HOST: "127.0.0.1",
     PORT: String(apiPort),
+    // The switch for everything demo-only below (stand-ins, browser origins) and for outage
+    // reports that aren't checked against the clock: the e2e runs a "day" in seconds
+    UMBRA_DEMO: "1",
     // With the app, the checkout goes through its dev server (the browser preview opens it there)
     UMBRA_CHECKOUT_URL: withApp ? `http://127.0.0.1:${appPort}/demo/pay/checkout` : `${PAY}/checkout`,
     UMBRA_CORS_ORIGINS: `http://localhost:${appPort},http://127.0.0.1:${appPort}`,

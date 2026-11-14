@@ -140,7 +140,7 @@ first number, e.g. `192.168.1.50`).
 Copy this, paste it into the server's terminal and press Enter:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 ```
 
 It asks for your password once, then two questions:
@@ -163,7 +163,7 @@ Write down that local IP (`192.168.1.50` here; yours will differ). You need it i
 <details>
 <summary>What the installer actually does (for the curious)</summary>
 
-- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (checksum-verified) and installs it as a
+- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (only the exact file whose SHA-256 is written in the installer) and installs it as a
   service called `umbra` that starts automatically.
 - Creates fresh encryption keys that never leave your server, except inside your links.
 - Picks a well-known "cover" website. To anyone watching, your connection looks like a visit to it.
@@ -630,7 +630,7 @@ The server restarts Umbra automatically after a reboot or power cut.
 | Stealth stopped working in China, Turbo still works | Normal during blocking waves. Automatic mode already switched for you. |
 | Nothing works in China at all | Your IP may be blocked. Ask your provider for a new IP (or restart the router if your IP is dynamic), then `sudo umbra address auto` and re-import. A second server is the best insurance. |
 | Slow in China | Evenings in China are congested on every route; try the *Turbo* server in the app. On cable/DSL, check your home **upload** speed (section 1). |
-| `Port 443 is already used by another program` | Something else (usually a web server like nginx or apache) uses 443. Stop it, or install on another port (a bit easier to spot): `curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh \| sudo UMBRA_PORT=8443 bash`. Then forward 8443 instead of 443 in step 4. |
+| `Port 443 is already used by another program` | Something else (usually a web server like nginx or apache) uses 443. Stop it, or install on another port (a bit easier to spot): `curl -fsSL https://swiftakira.github.io/umbra/install.sh \| sudo UMBRA_PORT=8443 bash`. Then forward 8443 instead of 443 in step 4. |
 | `This installer supports Ubuntu, Debian and Raspberry Pi OS` | Your server runs another Linux. Reinstall it with Ubuntu (step 2). |
 | `sudo: umbra: command not found` | Run the install command again; it's safe to repeat. |
 

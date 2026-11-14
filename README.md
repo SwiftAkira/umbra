@@ -83,7 +83,7 @@ A neutral name, a calm low-glow look that doesn't light up a screen in public, a
 On any computer running Ubuntu, Debian or Raspberry Pi OS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 ```
 
 Two minutes later it prints your connection links and a QR code. Running it at home? Forward **TCP + UDP port 443** on your router.
