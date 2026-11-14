@@ -441,11 +441,16 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         val m = method.uppercase()
         // HttpURLConnection has no PATCH, and the app doesn't need it
         require(m in setOf("GET", "POST", "PUT", "DELETE")) { "Method $m not supported" }
-        val conn = URL(url).openConnection() as HttpURLConnection
+        // Web addresses only (never file:, jar:, content: …)
+        val target = URL(url)
+        require(target.protocol == "https" || target.protocol == "http") { "Only http and https addresses can be requested" }
+        val conn = target.openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
-            conn.instanceFollowRedirects = true
+            // Only a plain GET follows redirects: a request with a body (signing in sends the
+            // account number) is never sent on to wherever a redirect points
+            conn.instanceFollowRedirects = m == "GET" && body == null
             conn.requestMethod = m
             conn.setRequestProperty("User-Agent", "umbra")
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }

@@ -102,6 +102,62 @@ func TestStartQueryStop(t *testing.T) {
 		t.Fatal("a broken request should be refused")
 	}
 
+	// Redirects: a plain GET follows them; a request with a body is never sent on to where one
+	// points (signing in carries the account number), its 3xx answer comes back as it is
+	var arrivedMu sync.Mutex
+	var arrived []string
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/there" {
+			arrivedMu.Lock()
+			arrived = append(arrived, r.Method)
+			arrivedMu.Unlock()
+			_, _ = io.WriteString(w, "arrived")
+			return
+		}
+		http.Redirect(w, r, "/there", http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	raw, err = HttpGet(redirect.URL+"/from", 5000)
+	if err != nil {
+		t.Fatalf("HttpGet through a redirect: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Status != 200 || res.Body != "arrived" {
+		t.Fatalf("a GET should follow the redirect: %s (%v)", raw, err)
+	}
+	raw, err = HttpRequest(`{"url": "`+redirect.URL+`/from", "method": "POST", "body": "the account number"}`, 5000)
+	if err != nil {
+		t.Fatalf("HttpRequest answered with a redirect: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("a POST should get the redirect itself: %s (%v)", raw, err)
+	}
+	arrivedMu.Lock()
+	if len(arrived) != 1 || arrived[0] != "GET" {
+		t.Fatalf("only the GET should have been sent on, got %v", arrived)
+	}
+	arrivedMu.Unlock()
+	if _, err := HttpGet("file:///etc/hostname", 5000); err == nil {
+		t.Fatal("only http(s) addresses should be requested")
+	}
+
+	// An endless answer is cut off at 1 MiB
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := strings.Repeat("y", 64<<10)
+		for i := 0; i < 48; i++ {
+			if _, err := io.WriteString(w, chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer big.Close()
+	raw, err = HttpGet(big.URL, 5000)
+	if err != nil {
+		t.Fatalf("HttpGet of a big answer: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || len(res.Body) != maxBody {
+		t.Fatalf("expected the body cut at %d bytes, got %d (%v)", maxBody, len(res.Body), err)
+	}
+
 	if d := MeasureDelay(srv.URL, 5000); d < 0 {
 		t.Fatalf("MeasureDelay failed: %d", d)
 	}

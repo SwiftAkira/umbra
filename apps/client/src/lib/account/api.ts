@@ -16,6 +16,8 @@ export interface DeviceInfo {
   platform: string;
   created_day: string;
   this_device?: boolean;
+  /** Added with a code from another device (family, a friend), not with the account number */
+  linked?: boolean;
 }
 
 export interface AccountSummary {
@@ -25,6 +27,12 @@ export interface AccountSummary {
   billing?: Billing | "pass" | null;
   /** True when the subscription can be managed in Paddle's portal */
   manage?: boolean;
+  /**
+   * False on a device that was added with a code: it uses the plan, but the account number,
+   * billing, and adding or signing out other devices stay with the devices that signed in with
+   * the number (the API refuses them here: "owner_only"). Older APIs don't say: then it's true.
+   */
+  owner?: boolean;
   active: boolean;
   access_until: string | null;
   device_limit: number;
@@ -43,7 +51,15 @@ export interface AccountSummary {
    * The promise: how long Umbra didn't work for this account this month (minutes), the full days
    * of it, and what each such day brings: extra data (null: no data limit to raise) and free days
    */
-  outage?: { month_minutes: number; down_days: number; extra_bytes_per_day: number | null; free_days_per_day: number; free_days_given: number };
+  outage?: {
+    month_minutes: number;
+    down_days: number;
+    /** The most down days a month that are made up for automatically (more needs Umbra's OK) */
+    max_down_days?: number;
+    extra_bytes_per_day: number | null;
+    free_days_per_day: number;
+    free_days_given: number;
+  };
 }
 
 export interface CloudServer {
@@ -118,7 +134,8 @@ export function accountApi(baseUrl: string, transport: Transport, token: () => s
         device?: { uuid: string; hy2_password: string };
       }>("GET", "/v1/servers"),
     removeDevice: (id: string) => call<null>("DELETE", `/v1/devices/${encodeURIComponent(id)}`),
-    renameDevice: (id: string, name: string) => call<{ ok: boolean }>("PATCH", `/v1/devices/${encodeURIComponent(id)}`, { name }),
+    // PUT, not PATCH: Android's built-in HTTP client (used while not connected) can't send PATCH
+    renameDevice: (id: string, name: string) => call<{ ok: boolean }>("PUT", `/v1/devices/${encodeURIComponent(id)}`, { name }),
     /** A short code another device can be added with (family, a new phone) */
     linkCode: () => call<{ code: string; expires_at: string; url: string | null }>("POST", "/v1/account/link"),
     /** Adds this device with such a code, instead of the account number */
@@ -179,6 +196,8 @@ export function describeError(e: unknown): string {
         return "Too many tries in a row. Wait a few minutes, then try again.";
       case "signed_out":
         return "This device was signed out. Sign in again with your account number.";
+      case "owner_only":
+        return "Only a device that signed in with the account number can do this. Ask whoever added this device.";
       case "payment_required":
         return "There's no active plan on this account.";
       case "data_limit_reached":

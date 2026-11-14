@@ -121,7 +121,7 @@ function parseExtra(v: string | null): Record<string, unknown> | undefined {
   if (!v) return undefined;
   try {
     const o = JSON.parse(v);
-    return o && typeof o === "object" ? o : undefined;
+    return o && typeof o === "object" && !Array.isArray(o) ? o : undefined;
   } catch {
     return undefined;
   }

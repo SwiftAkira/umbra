@@ -720,11 +720,14 @@ function Family({ onClose }: { onClose: () => void }) {
 
   if (!summary) return null;
   const left = code ? Math.max(0, Math.ceil((code.expiresAt - now) / 60_000)) : 0;
+  // A device that came in with a code sees who's on the plan; adding and signing out is the owner's
+  const owner = summary.owner !== false;
   return (
     <>
       <p className="cloud__lead">
-        Everyone on your plan gets their own connection and servers; you pay for all of them. Your plan has room for {limit} device
-        {limit === 1 ? "" : "s"}.
+        {owner
+          ? `Everyone on your plan gets their own connection and servers; you pay for all of them. Your plan has room for ${limit} device${limit === 1 ? "" : "s"}.`
+          : "This device was added to someone's plan with a code. Whoever signed in with the account number adds devices and signs them out."}
       </p>
       <ul className="cloud__devices">
         {summary.devices.map((d) => (
@@ -761,10 +764,12 @@ function Family({ onClose }: { onClose: () => void }) {
                     {PLATFORM_LABEL[d.platform] ?? d.platform} · since {d.created_day}
                   </small>
                 </span>
-                <button type="button" className="icon-btn" aria-label={`Rename ${d.name}`} onClick={() => setEditing({ id: d.id, name: d.name })}>
-                  <Pencil size={15} />
-                </button>
-                {!d.this_device && (
+                {(owner || d.this_device) && (
+                  <button type="button" className="icon-btn" aria-label={`Rename ${d.name}`} onClick={() => setEditing({ id: d.id, name: d.name })}>
+                    <Pencil size={15} />
+                  </button>
+                )}
+                {owner && !d.this_device && (
                   <button
                     type="button"
                     className="icon-btn"
@@ -781,7 +786,7 @@ function Family({ onClose }: { onClose: () => void }) {
         ))}
       </ul>
 
-      {code && left > 0 ? (
+      {!owner ? null : code && left > 0 ? (
         <div className="linkcode">
           {code.url && (
             <div className="linkcode__qr" aria-hidden dangerouslySetInnerHTML={{ __html: renderSVG(code.url, { pixelSize: 4, whiteColor: "#ffffff", blackColor: "#141312" }) }} />
@@ -994,7 +999,11 @@ export function CloudCard() {
         </Row>
       )}
 
-      <Row icon={<KeyRound size={17} />} title="Account number" hint={a.number ? (reveal ? a.number : maskAccountNumber(a.number)) : "—"}>
+      <Row
+        icon={<KeyRound size={17} />}
+        title="Account number"
+        hint={a.number ? (reveal ? a.number : maskAccountNumber(a.number)) : s?.owner === false ? "With whoever added this device" : "—"}
+      >
         {a.number && (
           <>
             <button type="button" className="icon-btn" aria-label={reveal ? "Hide" : "Show"} onClick={() => setReveal((v) => !v)}>
@@ -1032,7 +1041,7 @@ export function CloudCard() {
                     {PLATFORM_LABEL[d.platform] ?? d.platform} · since {d.created_day}
                   </small>
                 </span>
-                {!d.this_device && (
+                {s.owner !== false && !d.this_device && (
                   <button
                     type="button"
                     className="icon-btn"
@@ -1062,7 +1071,9 @@ export function CloudCard() {
                 </button>
               </>
             ) : (
-              s?.active && (
+              // Changing the plan charges the owner's card: not from a device added with a code
+              s?.active &&
+              s.owner !== false && (
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => openCloud("plans")}>
                   <ArrowLeftRight size={15} /> Change plan
                 </button>
@@ -1073,7 +1084,7 @@ export function CloudCard() {
                 <CreditCard size={15} /> Manage subscription
               </button>
             )}
-            {expert && (
+            {expert && s?.owner !== false && (
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirm("number")}>
                 <KeyRound size={15} /> New number
               </button>

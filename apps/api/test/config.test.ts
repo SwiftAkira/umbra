@@ -46,13 +46,47 @@ describe("config", () => {
     expect(c.listMirrors).toEqual(["https://a.example/l.json", "https://b.example/l.json"]);
   });
 
-  it("allows browser origins only when asked (the local demo)", () => {
-    expect(loadConfig(base).corsOrigins).toEqual([]);
-    expect(loadConfig({ ...base, UMBRA_CORS_ORIGINS: "http://localhost:1420, http://127.0.0.1:1420" }).corsOrigins).toEqual([
+  it("allows browser origins and stand-ins only in the local demo (UMBRA_DEMO=1)", () => {
+    const demo = { ...base, UMBRA_DEMO: "1" };
+    expect(loadConfig(base)).toMatchObject({ corsOrigins: [], demo: false });
+    expect(loadConfig({ ...demo, UMBRA_CORS_ORIGINS: "http://localhost:1420, http://127.0.0.1:1420" }).corsOrigins).toEqual([
       "http://localhost:1420",
       "http://127.0.0.1:1420",
     ]);
-    expect(() => loadConfig({ ...base, UMBRA_CORS_ORIGINS: "*" })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...demo, UMBRA_CORS_ORIGINS: "*" })).toThrow(ConfigError);
+    // Left over in a production environment: the API refuses to start rather than talk to a stand-in
+    expect(() => loadConfig({ ...base, UMBRA_CORS_ORIGINS: "http://localhost:1420" })).toThrow(/UMBRA_DEMO/);
+    expect(() => loadConfig({ ...base, PADDLE_API_BASE_URL: "http://127.0.0.1:8789" })).toThrow(/PADDLE_API_BASE_URL/);
+    expect(() => loadConfig({ ...base, CLOUDFLARE_API_BASE_URL: "http://127.0.0.1:8790" })).toThrow(/CLOUDFLARE_API_BASE_URL/);
+    expect(loadConfig({ ...demo, PADDLE_API_BASE_URL: "http://127.0.0.1:8789" })).toMatchObject({ demo: true, paddleApiBase: "http://127.0.0.1:8789" });
+    // And the demo's shortcuts never behind a reverse proxy (where real customers are)
+    expect(() => loadConfig({ ...demo, TRUST_PROXY: "1" })).toThrow(/TRUST_PROXY/);
+  });
+
+  it("keeps /internal to this machine unless told which addresses may use it", () => {
+    expect(loadConfig(base)).toMatchObject({ adminAllow: ["loopback"], adminReadToken: null });
+    expect(loadConfig({ ...base, UMBRA_ADMIN_ALLOW: "loopback, 203.0.113.7 2001:db8::/32,198.51.100.0/24" }).adminAllow).toEqual([
+      "loopback",
+      "203.0.113.7",
+      "2001:db8::/32",
+      "198.51.100.0/24",
+    ]);
+    expect(loadConfig({ ...base, UMBRA_ADMIN_ALLOW: "any" }).adminAllow).toEqual(["any"]);
+    for (const bad of ["office", "203.0.113.7/33", "any, 203.0.113.7", "203.0.113.0/24/1", "2001:db8::/129"]) {
+      expect(() => loadConfig({ ...base, UMBRA_ADMIN_ALLOW: bad }), bad).toThrow(/UMBRA_ADMIN_ALLOW/);
+    }
+    expect(loadConfig({ ...base, UMBRA_ADMIN_READ_TOKEN: "r".repeat(40) }).adminReadToken).toBe("r".repeat(40));
+    expect(() => loadConfig({ ...base, UMBRA_ADMIN_READ_TOKEN: "short" })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, UMBRA_ADMIN_READ_TOKEN: base.UMBRA_ADMIN_TOKEN })).toThrow(/differ/);
+  });
+
+  it("checks the promise's cap and the installer's checksum", () => {
+    expect(loadConfig(base)).toMatchObject({ promiseMaxDownDays: 5, installerSha256: null });
+    expect(loadConfig({ ...base, UMBRA_PROMISE_MAX_DOWN_DAYS: "0" }).promiseMaxDownDays).toBe(0);
+    expect(() => loadConfig({ ...base, UMBRA_PROMISE_MAX_DOWN_DAYS: "60" })).toThrow(ConfigError);
+    const sum = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";
+    expect(loadConfig({ ...base, UMBRA_INSTALLER_SHA256: sum }).installerSha256).toBe(sum.toLowerCase());
+    expect(() => loadConfig({ ...base, UMBRA_INSTALLER_SHA256: "abc123" })).toThrow(/SHA-256/);
   });
 
   it("only takes a Discord webhook URL for alerts", () => {
