@@ -1,6 +1,6 @@
 {
   "name": "@umbra/xray-config",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "description": "Share-link parsing (vless/vmess/trojan/ss/hysteria2) and Xray-core client config generation.",
