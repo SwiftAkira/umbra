@@ -140,7 +140,7 @@ first number, e.g. `192.168.1.50`).
 Copy this, paste it into the server's terminal and press Enter:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 ```
 
 It asks for your password once, then two questions:
@@ -163,7 +163,7 @@ Write down that local IP (`192.168.1.50` here; yours will differ). You need it i
 <details>
 <summary>What the installer actually does (for the curious)</summary>
 
-- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (checksum-verified) and installs it as a
+- Downloads [Xray-core](https://github.com/XTLS/Xray-core) (only the exact file whose SHA-256 is written in the installer) and installs it as a
   service called `umbra` that starts automatically.
 - Creates fresh encryption keys that never leave your server, except inside your links.
 - Picks a well-known "cover" website. To anyone watching, your connection looks like a visit to it.
@@ -495,6 +495,30 @@ doesn't stop it. It's optional, and takes one more router rule:
 If your router can't forward a range, skip this: everything else works without it. If the rule is
 missing, the app simply doesn't use Turbo Hop. Turn it off again with `sudo umbra hop off`.
 
+### Extra: a relay through Cloudflare, for when your address gets blocked
+
+If the firewall blocks your server's address, every way in that goes straight to it stops. A
+**relay** goes through Cloudflare instead: the app connects to Cloudflare, Cloudflare connects to
+your server. It's slower from China, but it's there when nothing else is. You need a domain on
+Cloudflare (free plan is enough to try it):
+
+1. In Cloudflare, add a DNS record: type **A**, a name such as `relay` (so
+   `relay.example.com`), your server's public IP, **Proxied** (the orange cloud) on. Under
+   SSL/TLS, set the mode to **Full**.
+2. On your router or cloud firewall, forward/allow **TCP 2053** to the server (like step 4).
+3. On the server:
+
+   ```bash
+   sudo umbra cdn on relay.example.com
+   ```
+
+4. It prints your links again with one more, **Relay**. Add it to the app (step 5).
+
+The relay's port only answers Cloudflare's addresses, so nobody can find it by scanning your IP.
+Other ports Cloudflare passes through work too (2083, 2087, 2096, 8443): `sudo umbra cdn on
+relay.example.com 8443`. If your IP changes, update the DNS record (or use a dynamic DNS client
+that updates Cloudflare). Turn it off with `sudo umbra cdn off`.
+
 ---
 
 ## 5. Add it to the app
@@ -606,7 +630,7 @@ The server restarts Umbra automatically after a reboot or power cut.
 | Stealth stopped working in China, Turbo still works | Normal during blocking waves. Automatic mode already switched for you. |
 | Nothing works in China at all | Your IP may be blocked. Ask your provider for a new IP (or restart the router if your IP is dynamic), then `sudo umbra address auto` and re-import. A second server is the best insurance. |
 | Slow in China | Evenings in China are congested on every route; try the *Turbo* server in the app. On cable/DSL, check your home **upload** speed (section 1). |
-| `Port 443 is already used by another program` | Something else (usually a web server like nginx or apache) uses 443. Stop it, or install on another port (a bit easier to spot): `curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh \| sudo UMBRA_PORT=8443 bash`. Then forward 8443 instead of 443 in step 4. |
+| `Port 443 is already used by another program` | Something else (usually a web server like nginx or apache) uses 443. Stop it, or install on another port (a bit easier to spot): `curl -fsSL https://swiftakira.github.io/umbra/install.sh \| sudo UMBRA_PORT=8443 bash`. Then forward 8443 instead of 443 in step 4. |
 | `This installer supports Ubuntu, Debian and Raspberry Pi OS` | Your server runs another Linux. Reinstall it with Ubuntu (step 2). |
 | `sudo: umbra: command not found` | Run the install command again; it's safe to repeat. |
 

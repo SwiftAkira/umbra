@@ -2,10 +2,12 @@ import type {
   ConnectRequest,
   EngineCapabilities,
   EngineStatus,
+  HttpRequest,
   HttpResult,
   VpnEngine,
   XrayMetrics,
 } from "./types";
+import { NETWORK_PROBES } from "../account/outage";
 
 /** Example links used by the preview only (documentation IP ranges, fake keys). */
 export const DEMO_LINKS = [
@@ -16,6 +18,7 @@ export const DEMO_LINKS = [
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const MB = 1024 ** 2;
+const API_BASE = import.meta.env.VITE_UMBRA_API ?? "";
 
 /**
  * Browser-only engine used by `pnpm dev`. It pretends to be Xray so the UI
@@ -31,6 +34,8 @@ export class MockEngine implements VpnEngine {
   private burst = 0;
   private rate = 0;
   private outboundTags: string[] = ["proxy-0"];
+  /** ?blocked: pretend this network blocks Umbra Cloud (only reachable through the tunnel) */
+  private blocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("blocked");
 
   async capabilities(): Promise<EngineCapabilities> {
     const ua = navigator.userAgent.toLowerCase();
@@ -47,9 +52,12 @@ export class MockEngine implements VpnEngine {
   async connect(req: ConnectRequest) {
     this.state = { state: "connecting" };
     try {
-      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string }[] };
-      const tags = (cfg.outbounds ?? []).map((o) => o.tag ?? "").filter((t) => t.startsWith("proxy"));
+      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string; protocol?: string }[] };
+      const proxies = (cfg.outbounds ?? []).filter((o) => (o.tag ?? "").startsWith("proxy"));
+      const tags = proxies.map((o) => o.tag!);
       if (tags.length) this.outboundTags = tags;
+      // For the browser tests (e2e/cloud.mjs): which kinds of connection the tunnel was given
+      document.documentElement.dataset.previewProtocols = proxies.map((o) => o.protocol).join(" ");
     } catch {
       /* not important for the mock */
     }
@@ -147,6 +155,49 @@ export class MockEngine implements VpnEngine {
       };
     }
     return { status: 204, body: "" };
+  }
+
+  /**
+   * The browser preview makes real requests: with `pnpm demo` they reach the account API running
+   * on this computer (which allows the preview's origin), so signing up and paying can be clicked
+   * through for real while the tunnel itself stays simulated.
+   */
+  async httpRequest(req: HttpRequest): Promise<HttpResult> {
+    // The promise's "does the network itself work?" check: yes, unless ?offline
+    if (NETWORK_PROBES.includes(req.url)) {
+      await sleep(rand(80, 200));
+      if (new URLSearchParams(location.search).has("offline")) throw new Error("No internet (the preview pretends)");
+      return { status: 200, body: "" };
+    }
+    // ?blocked: Umbra Cloud's own address can't be reached except through a tunnel; other hosts
+    // (the backup lists' mirrors) can, as big shared hosts usually are
+    const umbraCloud = req.url.includes("/demo/api") || (!!API_BASE && req.url.startsWith(API_BASE));
+    if (this.blocked && umbraCloud && (req.direct || this.state.state !== "connected")) {
+      await sleep(rand(600, 1200));
+      throw new Error("Connection timed out (the preview pretends this network blocks Umbra Cloud)");
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), req.timeoutMs);
+    try {
+      const res = await fetch(req.url, { method: req.method ?? "GET", headers: req.headers, body: req.body, signal: ctrl.signal });
+      return { status: res.status, body: (await res.text()).slice(0, 1 << 20) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async openUrl(url: string) {
+    // `pnpm demo` serves its test checkout through this page's own server: open it from here
+    // (which also works when the preview is reached through a proxy under another address)
+    let target = url;
+    try {
+      const u = new URL(url);
+      if (u.pathname.startsWith("/demo/pay/")) target = new URL(u.pathname + u.search, location.origin).toString();
+    } catch {
+      /* not a URL: let the browser complain */
+    }
+    // Where new tabs can't open (some embedded previews), go there in this one: the paid page links back
+    if (!window.open(target, "_blank")) location.assign(target);
   }
 
   async tcpPing() {

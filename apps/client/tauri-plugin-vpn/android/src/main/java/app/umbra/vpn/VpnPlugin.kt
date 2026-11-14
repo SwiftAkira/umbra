@@ -2,6 +2,7 @@ package app.umbra.vpn
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -47,6 +48,21 @@ class HttpGetArgs {
     var url: String = ""
     var timeoutMs: Int = 8000
     var direct: Boolean = false
+}
+
+@InvokeArg
+class HttpRequestArgs {
+    var url: String = ""
+    var method: String = "GET"
+    var headers: Map<String, String> = emptyMap()
+    var body: String? = null
+    var timeoutMs: Int = 8000
+    var direct: Boolean = false
+}
+
+@InvokeArg
+class OpenUrlArgs {
+    var url: String = ""
 }
 
 @InvokeArg
@@ -234,6 +250,51 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** Any request (the account API), through the tunnel while it's up unless `direct` */
+    @Command
+    fun httpRequest(invoke: Invoke) {
+        val args = invoke.parseArgs(HttpRequestArgs::class.java)
+        io.execute {
+            try {
+                if (!args.direct && Xraybridge.isRunning()) {
+                    val req = JSONObject().apply {
+                        put("url", args.url)
+                        put("method", args.method)
+                        put("headers", JSONObject(args.headers))
+                        if (args.body != null) put("body", args.body)
+                    }
+                    val o = JSONObject(Xraybridge.httpRequest(req.toString(), args.timeoutMs.toLong()))
+                    invoke.resolve(JSObject().apply {
+                        put("status", o.optInt("status"))
+                        put("body", o.optString("body"))
+                    })
+                } else {
+                    invoke.resolve(directRequest(args.url, args.method, args.headers, args.body, args.timeoutMs))
+                }
+            } catch (e: Throwable) {
+                invoke.reject(e.message ?: "Request failed")
+            }
+        }
+    }
+
+    /** Opens a web page (the checkout) in the browser; https only */
+    @Command
+    fun openUrl(invoke: Invoke) {
+        val url = invoke.parseArgs(OpenUrlArgs::class.java).url
+        val allowed = url.none { it.isWhitespace() || it.isISOControl() } &&
+            (url.startsWith("https://") || url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:"))
+        if (!allowed) {
+            invoke.reject("Only https links can be opened")
+            return
+        }
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "Couldn't open the browser")
+        }
+    }
+
     @Command
     fun tcpPing(invoke: Invoke) {
         val args = invoke.parseArgs(TcpPingArgs::class.java)
@@ -374,13 +435,29 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         main.postDelayed(timeout, timeoutMs)
     }
 
-    private fun directGet(url: String, timeoutMs: Int): JSObject {
-        val conn = URL(url).openConnection() as HttpURLConnection
+    private fun directGet(url: String, timeoutMs: Int): JSObject = directRequest(url, "GET", emptyMap(), null, timeoutMs)
+
+    private fun directRequest(url: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Int): JSObject {
+        val m = method.uppercase()
+        // HttpURLConnection has no PATCH, and the app doesn't need it
+        require(m in setOf("GET", "POST", "PUT", "DELETE")) { "Method $m not supported" }
+        // Web addresses only (never file:, jar:, content: …)
+        val target = URL(url)
+        require(target.protocol == "https" || target.protocol == "http") { "Only http and https addresses can be requested" }
+        val conn = target.openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
-            conn.instanceFollowRedirects = true
+            // Only a plain GET follows redirects: a request with a body (signing in sends the
+            // account number) is never sent on to wherever a redirect points
+            conn.instanceFollowRedirects = m == "GET" && body == null
+            conn.requestMethod = m
             conn.setRequestProperty("User-Agent", "umbra")
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            if (body != null) {
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
             val status = conn.responseCode
             val stream = if (status >= 400) conn.errorStream else conn.inputStream
             val out = ByteArrayOutputStream()

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useDragControls, type PanInfo } from "motion/react";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
-import * as Flags from "country-flag-icons/react/3x2";
+// Square flags, drawn for round crops (the 3:2 ones lose their edges in a circle)
+import * as Flags from "country-flag-icons/react/1x1";
 import { useEffect, useId, type ReactNode } from "react";
 import { useToasts } from "../store/toast";
 import "./ui.css";

@@ -4,7 +4,7 @@ One script that installs a private, hard-to-block VPN server and then becomes th
 command for managing it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 ```
 
 **New to this? Follow the [interactive setup guide](https://swiftakira.github.io/umbra/setup/)** or the
@@ -19,6 +19,7 @@ forwarding, CGNAT and dynamic IPs.
 | Stealth+ | VLESS + XHTTP + REALITY (fallback on the same port) | TCP 443 |
 | Turbo | Hysteria2 + Salamander, self-signed cert pinned in the link | UDP 443 |
 | Turbo Hop *(after `umbra hop on`)* | The same, hopping to a new port every 10–30 s | UDP 20000–20255 |
+| Relay *(after `umbra cdn on <name>`)* | VLESS + XHTTP + TLS through Cloudflare: works when the server's IP is blocked | TCP 2053 (only from Cloudflare) |
 
 All three run in a single Xray-core process (`systemctl status umbra`). The server refuses
 connections to private/home-network addresses, to Chinese IPs and BitTorrent.
@@ -34,6 +35,7 @@ sudo umbra status           running? address? version?
 sudo umbra doctor           checks the service, ports, public IP, CGNAT and config, and explains problems
 sudo umbra address <host>   change the address in links (IP, domain or "auto")
 sudo umbra hop on|off       port hopping for Turbo (forward UDP 20000-20255 too)
+sudo umbra cdn on|off       a relay through Cloudflare (docs/server-setup.md, "a relay through Cloudflare")
 sudo umbra logs             live log
 sudo umbra update           update Xray + this tool
 sudo umbra repair           rebuild config, restart
@@ -52,6 +54,7 @@ Set before running the installer, e.g. `curl … | sudo UMBRA_PORT=8443 bash`:
 | `UMBRA_TARGET` | random from a vetted list | REALITY cover site |
 | `UMBRA_HOP_PORTS` | off | UDP range for port hopping, e.g. `20000-20255` (same as `umbra hop on`) |
 | `UMBRA_NONINTERACTIVE` | `0` | `1` = never ask questions |
+| `UMBRA_INSTALLER_SHA256` | not checked | SHA-256 the tool must have when it downloads itself (`curl … \| bash`, `umbra update`); anything else is refused |
 
 Files: `/usr/local/etc/umbra` (config, keys, devices; private) and `/usr/local/lib/umbra` (Xray).
 

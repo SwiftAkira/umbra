@@ -3,7 +3,10 @@ import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
-import { activeServers, newId, useServers } from "./servers";
+import { onboardingServers } from "../lib/account/onboarding";
+import { crackdownOn, noneAlive, stealthiest } from "../lib/account/crackdown";
+import { useCrackdown } from "./crackdown";
+import { activeServers, newId, useServers, type ServerEntry } from "./servers";
 import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
@@ -16,7 +19,7 @@ export interface SpeedSample {
   down: number;
 }
 
-interface SessionServer {
+export interface SessionServer {
   tag: string;
   serverId: string;
   name: string;
@@ -44,6 +47,12 @@ interface ConnectionState {
   /** In automatic mode: which server Xray is currently using */
   activeTag: string | null;
   sessionServers: SessionServer[];
+  /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
+  purpose: "normal" | "onboarding";
+  /** Crackdown mode left the less stealthy ways in out of this connection (see lib/account/crackdown) */
+  narrowed: boolean;
+  /** When the person last tried to connect (ms): the promise counts failed tries for a while */
+  attemptAt: number | null;
 }
 
 export const HISTORY_SECONDS = 90;
@@ -69,11 +78,44 @@ export const useConnection = create<ConnectionState>()(() => ({
   error: null,
   since: null,
   sessionServers: [],
+  purpose: "normal",
+  narrowed: false,
+  attemptAt: null,
   ...initialLive,
 }));
 
 const set = useConnection.setState;
 const get = useConnection.getState;
+
+/* ------------------------------------------------------------------ */
+/* Hooks for other stores (the account store keeps cloud servers fresh) */
+/* ------------------------------------------------------------------ */
+
+type MetricsListener = (m: XrayMetrics | null, session: SessionServer[]) => void;
+const metricsListeners = new Set<MetricsListener>();
+const connectedListeners = new Set<() => void>();
+
+/** Called every few seconds while connected, with Xray's stats and observatory */
+export function onMetrics(fn: MetricsListener): () => void {
+  metricsListeners.add(fn);
+  return () => metricsListeners.delete(fn);
+}
+
+/** Called whenever the tunnel comes up */
+export function onConnected(fn: () => void): () => void {
+  connectedListeners.add(fn);
+  return () => connectedListeners.delete(fn);
+}
+
+function notifyConnected() {
+  for (const fn of connectedListeners) {
+    try {
+      fn();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Loops                                                               */
@@ -85,6 +127,9 @@ let last: { t: number; up: number; down: number; direct: number } | null = null;
 let tickCount = 0;
 let pingFails = 0;
 let pinging = false;
+/** While narrowed by crackdown mode: since when no way in has worked (ms) */
+let noneAliveSince: number | null = null;
+const WIDEN_AFTER_MS = 90_000;
 let pingRetry: ReturnType<typeof setTimeout> | null = null;
 
 function sumProxy(m: XrayMetrics | null) {
@@ -134,6 +179,25 @@ async function statsTick() {
     }
   }
   if (get().state !== "connected") return;
+  if (tickCount % 5 === 0) {
+    for (const fn of metricsListeners) {
+      try {
+        fn(m, get().sessionServers);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    // Crackdown mode kept only the stealthiest ways in, and none of them works: quietly try them all
+    if (get().narrowed && m) {
+      if (!noneAlive(m.observatory, get().sessionServers)) noneAliveSince = null;
+      else if (noneAliveSince === null) noneAliveSince = Date.now();
+      else if (Date.now() - noneAliveSince >= WIDEN_AFTER_MS) {
+        noneAliveSince = null;
+        void widen();
+        return;
+      }
+    }
+  }
 
   const now = performance.now();
   const cur = sumProxy(m);
@@ -173,7 +237,8 @@ async function statsTick() {
  * misses in a row means nothing gets through, so say so instead of "Protected".
  */
 async function pingTick() {
-  if (pinging) return;
+  // A sign-up server only reaches Umbra's own pages: the probe can't get through, and needn't
+  if (pinging || get().purpose === "onboarding") return;
   pinging = true;
   let ms: number;
   try {
@@ -227,6 +292,7 @@ export async function refreshHere(force = false) {
 }
 
 export async function refreshExit() {
+  if (get().purpose === "onboarding") return; // the lookup site isn't reachable through a sign-up server
   set({ exitLoading: true });
   const info = await fetchExitInfo();
   if (get().state !== "connected") return set({ exitLoading: false });
@@ -297,6 +363,7 @@ export async function initEngine() {
         sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
       });
       startLoops();
+      notifyConnected();
       return;
     }
     // Connect at launch if asked to, or if we just restarted into an update while connected
@@ -309,11 +376,18 @@ export async function initEngine() {
   }
 }
 
-export async function connect() {
+/**
+ * Connects with the selected servers, or (`servers`) with given ones, e.g. sign-up servers.
+ * In crackdown mode only the stealthiest of the selected ones, unless `wide`.
+ */
+export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean } = {}) {
   const s = get();
   if (s.state === "connecting" || s.state === "connected") return;
   const { servers, selected } = useServers.getState();
-  const list = activeServers(servers, selected);
+  const chosen = opts.servers ?? activeServers(servers, selected);
+  const narrow = !opts.servers && !opts.wide && crackdownOn(useCrackdown.getState().crackdown);
+  const list = narrow ? stealthiest(chosen) : chosen;
+  const purpose = opts.purpose ?? "normal";
   if (!list.length) {
     toast({ kind: "info", title: "Add a server first", body: "Paste the link your server gave you." });
     return;
@@ -348,7 +422,11 @@ export async function connect() {
     error: null,
     since: null,
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
+    purpose,
+    narrowed: list.length < chosen.length,
+    attemptAt: Date.now(),
   });
+  noneAliveSince = null;
 
   try {
     await engine.connect({
@@ -357,7 +435,7 @@ export async function connect() {
       socksPort: st.ports.socks,
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
-      sessionName: list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
+      sessionName: purpose === "onboarding" ? "Umbra · sign-up" : list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
     });
   } catch (e) {
     set({ state: "error", error: friendlyError(e) });
@@ -367,6 +445,7 @@ export async function connect() {
   set({ state: "connected", since: Date.now() });
   haptic("success");
   startLoops();
+  notifyConnected();
 }
 
 export async function disconnect() {
@@ -380,7 +459,7 @@ export async function disconnect() {
   } catch (e) {
     console.warn("disconnect failed", e);
   }
-  set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null });
+  set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null, purpose: "normal" });
   void refreshHere();
 }
 
@@ -391,8 +470,22 @@ export function toggle() {
 }
 
 /** Reconnect with fresh settings (e.g. after the user changes routing) */
+/** Crackdown mode's stealthy ways in all failed: reconnect with every one, without a word */
+async function widen() {
+  if (get().state !== "connected" || !get().narrowed) return;
+  await disconnect();
+  await connect({ wide: true });
+}
+
 export async function reconnectIfConnected() {
-  if (get().state !== "connected") return;
+  const s = get();
+  if (s.state !== "connected") return;
+  if (s.purpose === "onboarding") {
+    // Settings changed while on a sign-up server: stay on it
+    await disconnect();
+    await connect({ servers: onboardingServers(), purpose: "onboarding" });
+    return;
+  }
   await disconnect();
   await connect();
 }

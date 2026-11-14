@@ -1,0 +1,43 @@
+# Daily database backup into /var/lib/umbra-api-backups (14 days kept). Copy them off the server
+# encrypted (e.g. with age), and keep UMBRA_PEPPER backed up separately: without it the copies
+# can't be used to sign in, and with it they must never sit side by side.
+#
+# Even without the pepper a copy is worth a lot: it holds every server's address, every device's
+# connection credentials and the backup lists' group keys in plain text. Treat each copy like the
+# live database, and never store one unencrypted anywhere else.
+[Unit]
+Description=Back up the Umbra account API database
+
+[Service]
+Type=oneshot
+User=umbra-api
+Group=umbra-api
+StateDirectory=umbra-api umbra-api-backups
+# Without this, systemd resets both folders to its default (0755, readable by every user on the
+# server) each time this job starts, undoing umbra-api.service's 0700
+StateDirectoryMode=0700
+Environment=UMBRA_DB=/var/lib/umbra-api/umbra.db
+WorkingDirectory=/opt/umbra/apps/api
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/backup-cli.ts /var/lib/umbra-api-backups 14
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

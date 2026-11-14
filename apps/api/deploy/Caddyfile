@@ -1,0 +1,41 @@
+# Caddy in front of the account API: TLS certificates by itself, and no access log (the site has
+# no "log" directive, so Caddy writes none). Replace api.example.com with your domain.
+{
+	# Without an access log Caddy still writes one line for every request that ends in a 5xx
+	# (say, while the API restarts) to its own log, with the client's address, the path and the
+	# headers. Leave those out too: nothing here records who called.
+	log {
+		exclude http.log.error
+	}
+}
+
+api.example.com {
+	encode zstd gzip
+
+	# The admin API (/internal/*): the account API itself only answers it from this server
+	# (UMBRA_ADMIN_ALLOW; use an SSH tunnel: ssh -N -L 8080:127.0.0.1:8080 you@this-server, then
+	# curl -H "Authorization: Bearer …" http://127.0.0.1:8080/internal/servers). If you open that
+	# up to other addresses, list the same ones here as a second lock: uncomment, and edit.
+	# The admin token is still needed; both keep a stolen one from being used from elsewhere.
+	#@admin_from_elsewhere {
+	#	path /internal/*
+	#	not remote_ip 127.0.0.1 ::1 203.0.113.7
+	#}
+	#respond @admin_from_elsewhere 404
+
+	# Caddy hands the API one X-Forwarded-For entry: the address it saw (whatever the client
+	# sent in that header is dropped, as long as no trusted_proxies are set). The API's rate
+	# limits rely on that. Don't put a CDN in front of this site without changing both: the API
+	# would then see the CDN's address for everyone.
+	reverse_proxy 127.0.0.1:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		# The API only answers with JSON: nothing may run or be framed if a browser opens it
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		X-Robots-Tag "noindex"
+		-Server
+	}
+}

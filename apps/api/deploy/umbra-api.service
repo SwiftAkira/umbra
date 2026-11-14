@@ -1,0 +1,48 @@
+# The Umbra account API. Install: see ../README.md, "Deploy".
+[Unit]
+Description=Umbra account API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Settings and secrets (UMBRA_PEPPER, UMBRA_ADMIN_TOKEN, PADDLE_*): root-only file, see env.example
+EnvironmentFile=/etc/umbra-api/env
+Environment=UMBRA_DB=/var/lib/umbra-api/umbra.db HOST=127.0.0.1 PORT=8080 TRUST_PROXY=1
+WorkingDirectory=/opt/umbra/apps/api
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/main.ts
+Restart=on-failure
+RestartSec=3
+
+# Its own system user (useradd --system umbra-api); the database lives in /var/lib/umbra-api
+User=umbra-api
+Group=umbra-api
+StateDirectory=umbra-api umbra-api-backups
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+# Other users' processes (and their command lines) stay out of sight
+ProtectProc=invisible
+RemoveIPC=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Not set on purpose: MemoryDenyWriteExecute (Node's JIT needs memory that is writable, then
+# executable) and IPAddressDeny (the API calls Paddle, Cloudflare and the cloud providers)
+
+[Install]
+WantedBy=multi-user.target

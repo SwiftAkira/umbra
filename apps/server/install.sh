@@ -4,7 +4,7 @@
 #
 #   Install on Ubuntu, Debian or Raspberry Pi OS:
 #
-#     curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+#     curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 #
 #   Afterwards, manage it with the `umbra` command (run `sudo umbra help`).
 #
@@ -13,15 +13,28 @@
 #     Stealth+  VLESS + XHTTP + REALITY on the same port: real HTTP/2 traffic, a good backup
 #     Turbo     Hysteria2 + Salamander on UDP 443: fast on slow/lossy networks, and keeps
 #               working if TCP port 443 is ever disturbed
-#   The Umbra app gets all three in one link and fails over between them automatically.
+#     Relay     (optional, `umbra cdn on`) VLESS + XHTTP + TLS through a CDN such as
+#               Cloudflare: keeps working when the server's own address is blocked
+#   The Umbra app gets all of them in one link and fails over between them automatically.
 #
 #   Copyright (c) 2026 SwiftAkira. PolyForm Noncommercial 1.0.0.
 #
 set -Eeuo pipefail
 
-UMBRA_VERSION="0.1.4"
+UMBRA_VERSION="0.1.6"
 XRAY_VERSION="v26.10.31"
-REPO_RAW="${UMBRA_RAW:-https://raw.githubusercontent.com/SwiftAkira/umbra/main}"
+# SHA-256 of each Xray download of that version. The installer checks against these and not
+# against a file from the same release, so a release that was changed afterwards is refused.
+# When XRAY_VERSION changes, copy the new ones from the release's .dgst files
+# (apps/server/test/e2e.sh checks all three against the release).
+XRAY_SHA256_64="e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
+XRAY_SHA256_ARM64="1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
+XRAY_SHA256_ARM32="2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b"
+# Where this tool downloads itself from (first install through a pipe, and "umbra update"): the
+# website's copy. UMBRA_SELF_URL points it elsewhere (UMBRA_RAW, a folder laid out like the
+# repository, still works too).
+SELF_URL="${UMBRA_SELF_URL:-${UMBRA_RAW:+$UMBRA_RAW/apps/server/install.sh}}"
+SELF_URL="${SELF_URL:-https://swiftakira.github.io/umbra/install.sh}"
 
 # Everything below can be overridden from the environment (mostly for testing)
 PREFIX="${UMBRA_PREFIX:-}"
@@ -44,6 +57,27 @@ XHTTP_SOCKET="${UMBRA_XHTTP_SOCKET:-@umbra-xhttp}"
 HOP_PORTS="${UMBRA_HOP_PORTS:-}"
 HOP_DEFAULT="20000-20255"
 HOP_UNIT="$PREFIX/etc/systemd/system/umbra-hop.service"
+# Fleet mode (Umbra Cloud servers): customers come from the account API instead of `umbra add`,
+# and are added to and removed from the running Xray through its API on localhost.
+FLEET_API="" FLEET_SERVER="" FLEET_SID=""
+XRAY_API="${UMBRA_XRAY_API:-127.0.0.1:10085}"
+FLEET_TOKEN="$ETC/fleet.token"
+FLEET_USAGE="$ETC/fleet-usage.json"
+FLEET_UNIT="$PREFIX/etc/systemd/system/umbra-fleet.service"
+FLEET_TIMER="$PREFIX/etc/systemd/system/umbra-fleet.timer"
+# Onboarding mode: the server only reaches these hosts (the account API, the checkout page,
+# Paddle), on these ports. Its links go into the app, for signing up and getting fresh servers
+# when nothing else gets through.
+ONBOARDING_HOSTS="" ONBOARDING_PORTS="${UMBRA_ONBOARDING_PORTS:-443}"
+# CDN relay (`umbra cdn on`): a fourth way in, VLESS + XHTTP + TLS on one of Cloudflare's HTTPS
+# ports, reached through the CDN. CDN_HOST is the name links use (fleet servers leave it empty:
+# the account API names them). The port only takes connections from the CDN's address ranges.
+CDN_PORT="" CDN_PATH="" CDN_HOST=""
+CDN_PORTS="2053 2083 2087 2096 8443"
+CDN_UNIT="$PREFIX/etc/systemd/system/umbra-cdn.service"
+# Cloudflare's ranges (www.cloudflare.com/ips), for when they can't be downloaded fresh
+CF_RANGES_V4="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22"
+CF_RANGES_V6="2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
 # REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
 # The installer tries them in random order so not every Umbra server looks the same.
@@ -139,20 +173,30 @@ install_packages() {
   info "Installing a few helpers (curl, unzip, openssl, qrencode)…"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null
-  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 iputils-tracepath >/dev/null
+  apt-get install -y -qq curl unzip openssl qrencode ca-certificates iproute2 iputils-tracepath jq >/dev/null
   ok "System packages ready"
+}
+
+xray_sha256() {
+  case "$1" in
+    Xray-linux-64.zip) echo "$XRAY_SHA256_64" ;;
+    Xray-linux-arm64-v8a.zip) echo "$XRAY_SHA256_ARM64" ;;
+    Xray-linux-arm32-v7a.zip) echo "$XRAY_SHA256_ARM32" ;;
+  esac
 }
 
 install_xray() {
   local asset tmp sum expected
   asset="$(xray_asset)"
+  expected="$(xray_sha256 "$asset")"
   tmp="$(mktemp -d)"
   info "Downloading Xray $XRAY_VERSION ($asset)…"
   curl -fsSL --retry 3 -o "$tmp/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset"
-  curl -fsSL --retry 3 -o "$tmp/xray.dgst" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset.dgst"
-  expected="$(grep -m1 -iE '^SHA2?-?256' "$tmp/xray.dgst" | sed -E 's/.*= *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')"
   sum="$(sha256sum "$tmp/xray.zip" | cut -d' ' -f1)"
-  [[ -n "$expected" && "$sum" == "$expected" ]] || die "The Xray download failed its checksum. Try again later."
+  if [[ -z "$expected" || "$sum" != "$expected" ]]; then
+    rm -rf "$tmp"
+    die "The Xray download isn't the file this installer expects (SHA-256 differs). Nothing was installed. Try again later."
+  fi
   mkdir -p "$LIB"
   unzip -o -q "$tmp/xray.zip" xray geoip.dat geosite.dat -d "$LIB"
   chmod 755 "$XRAY"
@@ -160,12 +204,31 @@ install_xray() {
   ok "Xray $(xray_version) installed (checksum verified)"
 }
 
+# Downloads this tool to a file and only keeps it if it's whole and, with UMBRA_INSTALLER_SHA256
+# set, exactly the expected file: from then on it runs as root.
+fetch_self() {
+  local to="$1" sum
+  curl -fsSL --retry 3 -o "$to" "$SELF_URL"
+  if [[ -n "${UMBRA_INSTALLER_SHA256:-}" ]]; then
+    sum="$(sha256sum "$to" | cut -d' ' -f1)"
+    if [[ "$sum" != "$UMBRA_INSTALLER_SHA256" ]]; then
+      rm -f "$to"
+      die "The downloaded Umbra tool isn't the expected one (SHA-256 differs). Nothing was changed."
+    fi
+  fi
+  if [[ "$(head -c 2 "$to")" != "#!" ]] || ! bash -n "$to" 2>/dev/null; then
+    rm -f "$to"
+    die "The Umbra tool didn't download completely. Nothing was changed; try again."
+  fi
+}
+
 install_self() {
   mkdir -p "$(dirname "$BIN")"
   if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
     cp "${BASH_SOURCE[0]}" "$BIN"
   elif [[ ! -f "$BIN" ]]; then
-    curl -fsSL --retry 3 -o "$BIN" "$REPO_RAW/apps/server/install.sh"
+    fetch_self "$BIN.new"
+    mv "$BIN.new" "$BIN"
   fi
   chmod 755 "$BIN"
 }
@@ -381,14 +444,22 @@ restart_service() {
     journalctl -u umbra -n 20 --no-pager || true
     die "The Umbra service didn't start. The log above usually says why."
   }
+  # Customers added through the API only live in memory: put them back right away
+  if [[ -n "$FLEET_API" ]]; then fleet_sync >/dev/null || warn "Couldn't sync fleet users yet; the timer will retry"; fi
+  return 0
 }
 
 fix_permissions() {
   [[ "$NO_SYSTEM" == "1" ]] && return 0
+  local f
   chown -R root:umbra "$ETC"
   chmod 750 "$ETC"
   chmod 640 "$CONFIG" "$ETC/hy2.key" "$ETC/hy2.crt"
+  # The relay's certificate too: openssl writes a key for its owner only, and Xray runs as "umbra"
+  for f in "$ETC/cdn.key" "$ETC/cdn.crt"; do [[ -f "$f" ]] && chmod 640 "$f"; done
   chmod 600 "$STATE" "$USERS"
+  for f in "$FLEET_TOKEN" "$FLEET_USAGE"; do [[ -f "$f" ]] && chmod 600 "$f"; done
+  return 0
 }
 
 # ------------------------------------------------------------------ #
@@ -397,12 +468,19 @@ fix_permissions() {
 
 load_state() {
   [[ -f "$STATE" ]] || die "Umbra isn't installed yet. Install it with:
-  curl -fsSL $REPO_RAW/apps/server/install.sh | sudo bash"
+  curl -fsSL $SELF_URL | sudo bash"
   # shellcheck disable=SC1090
   . "$STATE"
 }
 
 save_state() {
+  # The values sit between single quotes and are read back by the shell (as root): none of
+  # them may hold a quote or a line break
+  local v
+  for v in SERVER_NAME ADDRESS PORT TARGET PRIVATE_KEY PUBLIC_KEY XHTTP_PATH HY2_OBFS HY2_PIN HOP_PORTS FLEET_API \
+    FLEET_SERVER FLEET_SID XRAY_API ONBOARDING_HOSTS ONBOARDING_PORTS CDN_PORT CDN_PATH CDN_HOST; do
+    if [[ "${!v}" == *"'"* || "${!v}" == *$'\n'* ]]; then die "$v can't contain a quote or a line break."; fi
+  done
   mkdir -p "$ETC"
   umask 077
   cat > "$STATE" <<EOF
@@ -417,15 +495,41 @@ XHTTP_PATH='$XHTTP_PATH'
 HY2_OBFS='$HY2_OBFS'
 HY2_PIN='$HY2_PIN'
 HOP_PORTS='$HOP_PORTS'
+FLEET_API='$FLEET_API'
+FLEET_SERVER='$FLEET_SERVER'
+FLEET_SID='$FLEET_SID'
+XRAY_API='$XRAY_API'
+ONBOARDING_HOSTS='$ONBOARDING_HOSTS'
+ONBOARDING_PORTS='$ONBOARDING_PORTS'
+CDN_PORT='$CDN_PORT'
+CDN_PATH='$CDN_PATH'
+CDN_HOST='$CDN_HOST'
 EOF
   umask 022
 }
 
+# True for an IPv4 address the internet can reach: not private, shared (CGNAT), loopback,
+# link-local or reserved
+public_ipv4() {
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  local a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]})) c=$((10#${BASH_REMATCH[3]})) d=$((10#${BASH_REMATCH[4]}))
+  ((a <= 255 && b <= 255 && c <= 255 && d <= 255)) || return 1
+  if ((a == 0 || a == 10 || a == 127 || a >= 224)) || ((a == 100 && b >= 64 && b <= 127)) || ((a == 169 && b == 254)) ||
+    ((a == 172 && b >= 16 && b <= 31)) || ((a == 192 && b == 168)) || ((a == 198 && (b == 18 || b == 19))); then
+    return 1
+  fi
+  return 0
+}
+
 public_ip() {
-  local ip=""
+  local ip="" u
+  # A server with its public address on its own network card (most cloud servers) doesn't
+  # have to take anyone's word for it
+  ip="$(lan_ip 2>/dev/null || true)"
+  if public_ipv4 "$ip"; then printf '%s' "$ip"; return 0; fi
   for u in https://api.ipify.org https://ipv4.icanhazip.com https://ifconfig.me/ip; do
     ip="$(curl -4 -fsS -m 6 "$u" 2>/dev/null | tr -d '[:space:]')" || true
-    [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { printf '%s' "$ip"; return 0; }
+    if public_ipv4 "$ip"; then printf '%s' "$ip"; return 0; fi
   done
   return 1
 }
@@ -489,6 +593,27 @@ generate_state() {
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]]; }
 
+# An address apps can connect to: an IPv4 or IPv6 address, or a host name
+valid_address() {
+  [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 0
+  [[ "$1" == *:* && "$1" =~ ^[0-9A-Fa-f:]{2,39}$ ]] && return 0
+  [[ "$1" != \** ]] && valid_host "$1"
+}
+
+# The account API's address: https, or plain http only on this machine itself (tests)
+valid_api_url() {
+  [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] && return 0
+  [[ "$1" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]]
+}
+
+# curl with a bearer token, handed over through a pipe: on the command line, every local user
+# (and anything that broke out of Xray) could read it from the list of running programs
+curl_auth() {
+  local token="$1"
+  shift
+  curl -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"
+}
+
 user_exists() { [[ -f "$USERS" ]] && awk -v n="$1" '$1 == n {f=1} END {exit !f}' "$USERS"; }
 
 add_user_record() {
@@ -515,9 +640,79 @@ render_config() {
     sep=", "
   done < "$USERS"
 
+  # Fleet mode: the API on localhost (to add and remove customers live) and per-user traffic
+  # counters (for the data limits). Customers all use the fleet's own REALITY short id.
+  local fleet_api="" fleet_stats=""
+  if [[ -n "$FLEET_API" ]]; then
+    # Xray's API takes no password: it must only ever listen on this machine itself
+    [[ "$XRAY_API" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{1,5}$ ]] || die "UMBRA_XRAY_API must be an address on this machine, like 127.0.0.1:10085."
+    [[ -n "$FLEET_SID" ]] && sids+="$sep\"$FLEET_SID\""
+    fleet_api="\"api\": { \"tag\": \"api\", \"listen\": \"$XRAY_API\", \"services\": [\"HandlerService\", \"StatsService\"] },
+  \"stats\": {},"
+    fleet_stats=", \"statsUserUplink\": true, \"statsUserDownlink\": true"
+  fi
+
+  # Checked once more where a connection is actually made. The routing rules below look a name
+  # up at one moment and the connection looks it up again a moment later, so a name can show a
+  # public address first and this server's own (or the cloud's metadata service) second; and
+  # one UDP session can send to many addresses, of which routing only sees the first. Xray
+  # refuses private addresses there by itself; said out loud here so it stays that way.
+  local final_rules='{ "action": "block", "ip": ["geoip:private", "geoip:cn"] }'
+
+  # Onboarding mode: route by the name being visited AND connect to that name (routeOnly false),
+  # so a made-up name on a connection to some other address can't get through; allow only the
+  # listed hosts and ports (plus the public DoH resolvers apps use), block everything else.
+  #   - No UDP at all: after one datagram to an allowed address, the same UDP session could
+  #     send to any other address. Sign-up, checkout and DoH all work over TCP.
+  #   - A name that isn't on the list is refused as a name, whatever address it points at (a
+  #     resolver's, say). The apps' own DoH goes to the bare address, with no name. The last
+  #     rule already had that effect; its own rule keeps it so if the rules around it change.
+  local route_only=true onboarding_rules="" h doms="" dsep=""
+  local -a ob_hosts=()
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    route_only=false
+    read -ra ob_hosts <<<"$ONBOARDING_HOSTS" # an array, so "*.paddle.com" is never a file pattern
+    for h in "${ob_hosts[@]}"; do
+      if [[ "$h" == \*.* ]]; then doms+="$dsep\"domain:${h#\*.}\""; else doms+="$dsep\"full:$h\""; fi
+      dsep=", "
+    done
+    onboarding_rules=",
+      { \"network\": \"udp\", \"outboundTag\": \"block\" },
+      { \"domain\": [$doms], \"port\": \"$ONBOARDING_PORTS\", \"network\": \"tcp\", \"outboundTag\": \"direct\" },
+      { \"domain\": [\"regexp:.\"], \"outboundTag\": \"block\" },
+      { \"ip\": [\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\", \"8.8.4.4\"], \"port\": \"443\", \"network\": \"tcp\", \"outboundTag\": \"direct\" },
+      { \"network\": \"tcp,udp\", \"outboundTag\": \"block\" }"
+    final_rules+=', { "action": "block", "network": "udp" }'
+  fi
+
+  # The CDN relay: XHTTP behind the CDN's TLS (the CDN connects with TLS too, to a certificate
+  # of our own; Cloudflare's "Full" mode takes any). The server takes every XHTTP mode.
+  local relay=""
+  if [[ -n "$CDN_PORT" ]]; then
+    relay=",
+    {
+      \"tag\": \"cdn\",
+      \"listen\": \"$LISTEN\",
+      \"port\": $CDN_PORT,
+      \"protocol\": \"vless\",
+      \"settings\": { \"clients\": [$xhttp], \"decryption\": \"none\" },
+      \"streamSettings\": {
+        \"network\": \"xhttp\",
+        \"security\": \"tls\",
+        \"tlsSettings\": {
+          \"alpn\": [\"h2\", \"http/1.1\"],
+          \"certificates\": [{ \"certificateFile\": \"$ETC/cdn.crt\", \"keyFile\": \"$ETC/cdn.key\" }]
+        },
+        \"xhttpSettings\": { \"path\": \"$CDN_PATH\", \"mode\": \"auto\" }
+      },
+      \"sniffing\": { \"enabled\": true, \"destOverride\": [\"http\", \"tls\", \"quic\"], \"routeOnly\": $route_only }
+    }"
+  fi
+
   cat > "$ETC/config.next.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
+  $fleet_api
   "inbounds": [
     {
       "tag": "stealth",
@@ -539,7 +734,7 @@ render_config() {
           "shortIds": [$sids]
         }
       },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
     },
     {
       "tag": "stealth-http",
@@ -547,7 +742,7 @@ render_config() {
       "protocol": "vless",
       "settings": { "clients": [$xhttp], "decryption": "none" },
       "streamSettings": { "network": "xhttp", "xhttpSettings": { "path": "$XHTTP_PATH", "mode": "auto" } },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
     },
     {
       "tag": "turbo",
@@ -565,11 +760,11 @@ render_config() {
         "hysteriaSettings": { "version": 2 },
         "finalmask": { "udp": [{ "type": "salamander", "settings": { "password": "$HY2_OBFS" } }] }
       },
-      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
-    }
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": $route_only }
+    }$relay
   ],
   "outbounds": [
-    { "tag": "direct", "protocol": "freedom", "settings": {}, "streamSettings": { "sockopt": { "domainStrategy": "UseIPv4v6" } } },
+    { "tag": "direct", "protocol": "freedom", "settings": { "finalRules": [$final_rules] }, "streamSettings": { "sockopt": { "domainStrategy": "UseIPv4v6" } } },
     { "tag": "block", "protocol": "blackhole", "settings": {} }
   ],
   "routing": {
@@ -577,11 +772,11 @@ render_config() {
     "rules": [
       { "ip": ["geoip:private"], "outboundTag": "block" },
       { "ip": ["geoip:cn"], "outboundTag": "block" },
-      { "protocol": ["bittorrent"], "outboundTag": "block" }
+      { "protocol": ["bittorrent"], "outboundTag": "block" }$onboarding_rules
     ]
   },
   "policy": {
-    "levels": { "0": { "handshake": 4, "connIdle": 300 } }
+    "levels": { "0": { "handshake": 4, "connIdle": 300$fleet_stats } }
   }
 }
 EOF
@@ -614,6 +809,10 @@ links_for() {
     [[ -n "${HOP_PORTS:-}" ]] &&
       printf 'hysteria2://%s@%s:%s/?sni=%s&obfs=salamander&obfs-password=%s&insecure=1&pinSHA256=%s&mport=%s#%s\n' \
         "$pass" "$host" "$PORT" "$TARGET" "$HY2_OBFS" "$HY2_PIN" "$HOP_PORTS" "$(urlencode "$label · Turbo Hop")"
+    # Through the CDN: its name, its certificate, packet-up (what every CDN passes through)
+    [[ -n "${CDN_HOST:-}" && -n "${CDN_PORT:-}" ]] &&
+      printf 'vless://%s@%s:%s?type=xhttp&security=tls&encryption=none&path=%s&host=%s&mode=packet-up&sni=%s&fp=chrome&alpn=h2%%2Chttp%%2F1.1#%s\n' \
+        "$uuid" "$CDN_HOST" "$CDN_PORT" "$(urlencode "$CDN_PATH")" "$CDN_HOST" "$CDN_HOST" "$(urlencode "$label · Relay")"
     return 0
   done < "$USERS"
   return 1
@@ -689,6 +888,7 @@ cmd_install() {
     say "  Otherwise just press Enter to use the IP address.${R}"
     ADDRESS="$(ask "Address" "$ip")"
     [[ -n "$ADDRESS" ]] || die "Couldn't detect your public IP. Run again with UMBRA_ADDRESS=your.ip.or.domain"
+    valid_address "$ADDRESS" || die "\"$ADDRESS\" isn't an IP address or a domain name (like 203.0.113.7 or home.example.com)."
   fi
   ok "Apps will connect to $ADDRESS:$PORT"
   [[ -n "${UMBRA_HOP_PORTS:-}" ]] && HOP_PORTS="$UMBRA_HOP_PORTS"
@@ -798,7 +998,54 @@ cmd_doctor() {
   if [[ -n "$HOP_PORTS" && "$NO_SYSTEM" != "1" ]]; then
     if hop_rules_present; then ok "Port hopping: UDP $HOP_PORTS goes to $PORT"; else warn "Port hopping is on, but its firewall rule is missing → sudo umbra repair"; problems=1; fi
   fi
+  if [[ -n "$CDN_PORT" ]]; then
+    if ss -H -ltn "sport = :$CDN_PORT" 2>/dev/null | grep -q .; then ok "Relay listening on TCP $CDN_PORT${CDN_HOST:+ (through $CDN_HOST)}"; else warn "The relay isn't listening on TCP $CDN_PORT → sudo umbra repair"; problems=1; fi
+    if [[ "$NO_SYSTEM" != "1" ]]; then
+      if cdn_rules_present; then ok "Relay port only open to the CDN"; else warn "The relay's port is open to everyone (its firewall rule is missing) → sudo umbra repair"; problems=1; fi
+    fi
+  fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  if [[ -n "$FLEET_API" ]]; then
+    local last="" age token=""
+    if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra-fleet.timer; then
+      ok "Fleet: the sync timer is running"
+    else
+      warn "Fleet: the sync timer isn't running → sudo umbra fleet join … again"
+      problems=1
+    fi
+    last="$(cat "$ETC/fleet-last-sync" 2>/dev/null || true)"
+    if [[ -n "$last" ]]; then
+      age=$(($(date -u +%s) - $(date -u -d "$last" +%s 2>/dev/null || printf 0)))
+      if ((age < 300)); then
+        ok "Fleet: last sync ${age}s ago"
+      else
+        warn "Fleet: the last successful sync was $((age / 60)) min ago → sudo umbra fleet sync"
+        problems=1
+      fi
+    else
+      warn "Fleet: never synced → sudo umbra fleet sync"
+      problems=1
+    fi
+    token="$(cat "$FLEET_TOKEN" 2>/dev/null || true)"
+    if [[ -n "$token" ]] && curl_auth "$token" -fsS -m 15 -o /dev/null "$FLEET_API/agent/users"; then
+      ok "Fleet: the account API accepts this server ($FLEET_API)"
+    else
+      warn "Fleet: the account API didn't accept this server's token, or can't be reached"
+      problems=1
+    fi
+    if "$XRAY" api inbounduser --server="$XRAY_API" -tag=stealth >/dev/null 2>&1; then
+      ok "Fleet: Xray's API answers on $XRAY_API"
+    else
+      warn "Fleet: Xray's API doesn't answer on $XRAY_API → sudo umbra restart"
+      problems=1
+    fi
+    if [[ -s "$FLEET_USAGE" ]]; then
+      warn "Fleet: data use for $(jq length "$FLEET_USAGE" 2>/dev/null || printf some) devices is waiting to be reported"
+    fi
+  fi
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    info "Onboarding mode: only $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS) can be reached through this server"
+  fi
   pub="$(public_ip || true)"
   if [[ -z "$pub" ]]; then
     warn "Couldn't reach the internet to check your public IP"
@@ -847,8 +1094,14 @@ cmd_address() {
     new="$(public_ip || true)"
     [[ -n "$new" ]] || die "Couldn't detect your public IP. Give it directly, e.g.:  sudo umbra address 203.0.113.7"
   fi
+  valid_address "$new" || die "\"$new\" isn't an IP address or a domain name (like 203.0.113.7 or home.example.com)."
   ADDRESS="$new"
   save_state
+  if [[ -n "$FLEET_API" ]]; then
+    need_jq
+    fleet_report_address
+    return 0
+  fi
   ok "Links now use $ADDRESS. Re-import them in the app:"
   cmd_share me
   if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
@@ -862,7 +1115,9 @@ cmd_update() {
   step "Updating Umbra"
   install_xray
   if [[ "$NO_SYSTEM" != "1" ]]; then
-    curl -fsSL --retry 3 -o "$BIN.new" "$REPO_RAW/apps/server/install.sh" && chmod 755 "$BIN.new" && mv "$BIN.new" "$BIN"
+    fetch_self "$BIN.new"
+    chmod 755 "$BIN.new"
+    mv "$BIN.new" "$BIN"
   fi
   render_config
   fix_permissions
@@ -879,6 +1134,7 @@ cmd_repair() {
   write_service
   restart_service
   hop_enable
+  cdn_enable
   ok "Config rebuilt and service restarted"
 }
 
@@ -886,9 +1142,11 @@ cmd_uninstall() {
   need_root uninstall
   confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
   hop_disable
+  cdn_disable
   if [[ "$NO_SYSTEM" != "1" ]]; then
+    systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
     systemctl disable --now umbra >/dev/null 2>&1 || true
-    rm -f "$UNIT" "$SYSCTL"
+    rm -f "$UNIT" "$SYSCTL" "$FLEET_UNIT" "$FLEET_TIMER"
     systemctl daemon-reload
     if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
       ufw delete allow "$PORT/tcp" >/dev/null 2>&1 || true
@@ -898,6 +1156,592 @@ cmd_uninstall() {
   fi
   rm -rf "$ETC" "$LIB" "$BIN"
   ok "Umbra removed"
+}
+
+# ------------------------------------------------------------------ #
+# fleet: an Umbra Cloud server, run from the account API             #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra fleet enroll <api> <token>   register and connect it in one go, with a single-use
+#                                        enrollment token (POST /internal/enrollments, admin token;
+#                                        servers that rotation orders run this on first boot).
+#                                        The token can come in UMBRA_ENROLL_TOKEN instead.
+#   sudo umbra fleet info [group]        this server's settings as JSON, to register it with
+#                                        the account API (PUT /internal/servers/<id>, admin token)
+#   sudo umbra fleet join <api> <id> <token>   connect it, with the agent token that returned
+#   sudo umbra fleet sync                apply the customer list now and report data used
+#                                        (a timer does this every 30 seconds)
+#   sudo umbra fleet status | leave
+
+need_jq() {
+  command -v jq >/dev/null && return 0
+  [[ "$NO_SYSTEM" == "1" ]] && die "jq is needed for fleet mode."
+  apt-get install -y -qq jq >/dev/null || die "Couldn't install jq."
+}
+
+# Emails (Xray's word for a user's tag) of the users on one inbound, one per line
+xray_inbound_users() {
+  local out
+  out="$("$XRAY" api inbounduser --server="$XRAY_API" -tag="$1" 2>/dev/null)" || return 1
+  jq -r '[.. | objects | .email? // empty] | unique | .[]' <<<"$out"
+}
+
+lines_json() { jq -R -s 'split("\n") | map(select(length > 0))'; }
+
+fleet_info() {
+  need_root fleet info
+  load_state
+  need_jq
+  if [[ -z "$FLEET_SID" ]]; then
+    FLEET_SID="$(openssl rand -hex 8)"
+    save_state
+  fi
+  jq -n --arg group "${1:-}" --arg name "$SERVER_NAME" --arg host "$ADDRESS" --argjson port "$PORT" \
+    --arg sni "$TARGET" --arg pbk "$PUBLIC_KEY" --arg sid "$FLEET_SID" --arg path "$XHTTP_PATH" \
+    --arg obfs "$HY2_OBFS" --arg pin "$HY2_PIN" --arg hop "$HOP_PORTS" --arg cport "$CDN_PORT" --arg cpath "$CDN_PATH" '
+    {name: $name, host: $host, port: $port, reality_sni: $sni, reality_pbk: $pbk, reality_sid: $sid,
+     xhttp_path: $path, hy2_obfs: $obfs, hy2_pin: $pin, hop_ports: (if $hop == "" then null else $hop end),
+     cdn_port: (if $cport == "" then null else ($cport | tonumber) end), cdn_path: (if $cpath == "" then null else $cpath end)}
+    + (if $group == "" then {} else {group_id: $group} end)'
+  {
+    say ""
+    say "  Register it with the account API (from your own computer, with the admin token):"
+    say "    sudo umbra fleet info <group> | curl -X PUT -H \"Authorization: Bearer \$UMBRA_ADMIN_TOKEN\" \\"
+    say "      -H 'content-type: application/json' -d @- https://<api>/internal/servers/<server-id>"
+    say "  Then, here:  sudo umbra fleet join https://<api> <server-id> <agent_token from the answer>"
+  } >&2
+}
+
+fleet_join() {
+  need_root fleet join
+  load_state
+  need_jq
+  local api="${1:-}" id="${2:-}" token="${3:-}"
+  [[ -n "$api" && "$id" =~ ^[A-Za-z0-9_-]{1,64}$ && "$token" =~ ^umbs_[A-Za-z0-9_-]{16,90}$ ]] ||
+    die "Usage: sudo umbra fleet join <api url> <server id> <agent token>"
+  valid_api_url "$api" || die "The account API must be an https:// address."
+  [[ -n "$FLEET_SID" ]] || die "Run \"sudo umbra fleet info\" first and register this server with what it prints."
+  [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server. Run \"sudo umbra onboarding off\" first."
+  api="${api%/}"
+  curl_auth "$token" -fsS -m 20 --retry 3 --retry-delay 5 --retry-connrefused -o /dev/null "$api/agent/users" ||
+    die "The account API didn't accept that token (or isn't reachable from here)."
+  umask 077
+  printf '%s\n' "$token" > "$FLEET_TOKEN"
+  umask 022
+  FLEET_API="$api"
+  FLEET_SERVER="$id"
+  save_state
+  render_config
+  fix_permissions
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    cat > "$FLEET_UNIT" <<EOF
+[Unit]
+Description=Umbra fleet sync: customers in, data used out
+After=umbra.service
+
+[Service]
+Type=oneshot
+ExecStart=$BIN fleet sync
+EOF
+    cat > "$FLEET_TIMER" <<EOF
+[Unit]
+Description=Sync Umbra fleet customers every 30 seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now umbra-fleet.timer >/dev/null 2>&1
+  fi
+  restart_service
+  ok "Joined the fleet as \"$id\": customers now come from $api"
+}
+
+# Registers this server with a single-use enrollment token (its keys and address go to the API,
+# the API answers with the server's id and agent token), then joins.
+fleet_enroll() {
+  need_root fleet enroll
+  load_state
+  need_jq
+  # The token can also come in UMBRA_ENROLL_TOKEN, which keeps it off the command line
+  local api="${1:-}" token="${2:-${UMBRA_ENROLL_TOKEN:-}}" info out code="" id agent
+  [[ -n "$api" && "$token" =~ ^umbe_[A-Za-z0-9_-]{16,90}$ ]] || die "Usage: sudo umbra fleet enroll <api url> <enrollment token>"
+  valid_api_url "$api" || die "The account API must be an https:// address."
+  [[ -z "$FLEET_API" ]] || die "This server is already in the fleet as \"$FLEET_SERVER\". Run \"sudo umbra fleet leave\" first."
+  [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server. Run \"sudo umbra onboarding off\" first."
+  api="${api%/}"
+  info="$(fleet_info 2>/dev/null)" || die "Couldn't read this server's settings."
+  out="$(mktemp)"
+  # Retry only when the API wasn't reached or had a hiccup: an answer means the token is used up
+  for _ in 1 2 3 4 5 6; do
+    code="$(curl_auth "$token" -sS -m 30 -o "$out" -w '%{http_code}' -X POST \
+      -H 'content-type: application/json' --data-binary @- "$api/agent/enroll" <<<"$info" 2>/dev/null || true)"
+    [[ "$code" == 000 || "$code" == 429 || "$code" == 5* ]] || break
+    sleep 10
+  done
+  case "$code" in
+    201) ;;
+    409) rm -f "$out"; die "The account API refused this server's address ($ADDRESS): one of its servers in the same range was blocked recently. Get a new IP (or another server) and a new enrollment token." ;;
+    403) rm -f "$out"; die "The account API didn't accept that enrollment token (already used, or expired)." ;;
+    *) local why; why="$(head -c 300 "$out" | tr -cd '[:print:]')"; rm -f "$out"; die "Enrolling failed (HTTP ${code:-no answer}) ${why}" ;;
+  esac
+  id="$(jq -r '.server_id // empty' "$out")"
+  agent="$(jq -r '.agent_token // empty' "$out")"
+  rm -f "$out"
+  [[ "$id" =~ ^[A-Za-z0-9_-]{1,64}$ && "$agent" =~ ^umbs_[A-Za-z0-9_-]{16,90}$ ]] || die "Unexpected answer from the account API."
+  ok "Enrolled as \"$id\""
+  fleet_join "$api" "$id" "$agent"
+}
+
+# Tells the account API this server's new address (after `umbra address` on a fleet server)
+fleet_report_address() {
+  local token out
+  token="$(cat "$FLEET_TOKEN" 2>/dev/null || true)"
+  [[ -n "$token" ]] || { warn "No fleet token here: the account API still has the old address."; return 0; }
+  if out="$(curl_auth "$token" -fsS -m 20 --retry 3 --retry-delay 3 -X POST -H 'content-type: application/json' \
+    --data-binary @- "$FLEET_API/agent/address" <<<"$(jq -n --arg host "$ADDRESS" '{host: $host}')")"; then
+    ok "The account API now hands out $ADDRESS: apps switch at their next refresh (within 30 minutes)"
+    if [[ "$(jq -r '.blocked_range' <<<"$out" 2>/dev/null)" == true ]]; then
+      warn "One of the fleet's servers in this address's range was blocked lately; this address may be blocked too."
+    fi
+  else
+    warn "Couldn't tell the account API about the new address. Run this again once it's reachable."
+  fi
+}
+
+# Applies the account API's customer list to the running Xray, then reports data used.
+# Every step checks its own result: this also runs inside other commands (where set -e is off),
+# and a failure must never take customers off a server, only leave it as it was.
+fleet_sync() {
+  need_root fleet sync
+  load_state
+  [[ -n "$FLEET_API" ]] || { warn "This server isn't part of a fleet."; return 1; }
+  need_jq
+  local token resp
+  token="$(cat "$FLEET_TOKEN" 2>/dev/null)" || { warn "No fleet token; join again."; return 1; }
+  if ! resp="$(curl_auth "$token" -fsS -m 20 "$FLEET_API/agent/users")"; then
+    warn "Couldn't reach the account API; keeping the current customers."
+    return 1
+  fi
+  # Only well-formed entries ever reach Xray's command line (\z: the very end, where $ would
+  # also take a line break)
+  if ! jq -e '(.users | type == "array") and all(.users[]; (.email | test("^dev_[0-9a-f]{8,64}\\z"))
+        and (.uuid | test("^[0-9a-f-]{36}\\z")) and (.hy2_password | test("^[0-9a-f]{16,64}\\z")))' >/dev/null <<<"$resp"; then
+    warn "The account API sent something unexpected; keeping the current customers."
+    return 1
+  fi
+
+  local want local_users tag cur added=0 removed=0 recycle=0
+  want="$(jq -r '.users[].email' <<<"$resp" | LC_ALL=C sort -u)"
+  local_users="$(awk 'NF && $1 !~ /^#/ { print $1 }' "$USERS" | LC_ALL=C sort -u)"
+  declare -A add=() drop=()
+  local -a tags=(stealth stealth-http turbo)
+  if [[ -n "$CDN_PORT" ]]; then tags+=(cdn); fi
+  add[cdn]="" drop[cdn]=""
+  for tag in "${tags[@]}"; do
+    cur="$(xray_inbound_users "$tag")" || { warn "Xray isn't answering on $XRAY_API; is it running?"; return 1; }
+    cur="$(LC_ALL=C sort -u <<<"$cur")"
+    # Remove fleet customers no longer on the list; never the server's own devices
+    drop[$tag]="$(LC_ALL=C comm -23 <(printf '%s\n' "$cur" | sed '/^$/d') <(printf '%s\n' "$want" | sed '/^$/d') |
+      LC_ALL=C comm -23 - <(printf '%s\n' "$local_users" | sed '/^$/d'))"
+    add[$tag]="$(LC_ALL=C comm -13 <(printf '%s\n' "$cur" | sed '/^$/d') <(printf '%s\n' "$want" | sed '/^$/d'))"
+  done
+
+  local -a gone
+  for tag in "${tags[@]}"; do
+    [[ -n "${drop[$tag]}" ]] || continue
+    mapfile -t gone <<<"${drop[$tag]}"
+    if ! "$XRAY" api rmu --server="$XRAY_API" -tag="$tag" "${gone[@]}" >/dev/null 2>&1; then
+      warn "Couldn't remove customers from $tag"
+      return 1
+    fi
+    removed=$((removed + ${#gone[@]}))
+    if [[ "$tag" == turbo ]]; then recycle=1; fi
+  done
+  # An open Turbo (Hysteria2) session outlives its user's removal, so restart that inbound:
+  # every Turbo session on this server drops for a moment and reconnects, minus whoever left.
+  if [[ "$recycle" == 1 ]]; then
+    umask 077
+    jq '{inbounds: [.inbounds[] | select(.tag == "turbo")]}' "$CONFIG" > "$ETC/turbo.json"
+    umask 022
+    if ! "$XRAY" api rmi --server="$XRAY_API" turbo >/dev/null 2>&1 ||
+      ! "$XRAY" api adi --server="$XRAY_API" "$ETC/turbo.json" >/dev/null 2>&1; then
+      rm -f "$ETC/turbo.json"
+      warn "Couldn't restart Turbo"
+      return 1
+    fi
+    rm -f "$ETC/turbo.json"
+    add[turbo]="$want" # the restarted inbound only has this server's own devices
+  fi
+
+  if [[ -n "${add[stealth]}${add[stealth-http]}${add[turbo]}${add[cdn]}" ]]; then
+    umask 077 # customers' credentials: never readable by others, not even for a moment
+    jq --argjson s "$(lines_json <<<"${add[stealth]}")" --argjson h "$(lines_json <<<"${add[stealth-http]}")" \
+      --argjson t "$(lines_json <<<"${add[turbo]}")" --argjson c "$(lines_json <<<"${add[cdn]}")" '
+      .users as $u | def pick($l): [$u[] | select(.email as $e | $l | index($e))];
+      {inbounds: [
+        {tag: "stealth", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($s)[] | {id: .uuid, flow: "xtls-rprx-vision", email}]}},
+        {tag: "stealth-http", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($h)[] | {id: .uuid, email}]}},
+        {tag: "turbo", listen: "127.0.0.1", port: 1, protocol: "hysteria",
+         settings: {version: 2, clients: [pick($t)[] | {auth: .hy2_password, email}]}},
+        {tag: "cdn", listen: "127.0.0.1", port: 1, protocol: "vless",
+         settings: {decryption: "none", clients: [pick($c)[] | {id: .uuid, email}]}}
+      ] | map(select(.settings.clients | length > 0))}' <<<"$resp" > "$ETC/fleet-add.json"
+    umask 022
+    "$XRAY" api adu --server="$XRAY_API" "$ETC/fleet-add.json" >/dev/null 2>&1 || { rm -f "$ETC/fleet-add.json"; warn "Couldn't add customers"; return 1; }
+    rm -f "$ETC/fleet-add.json"
+    added=$(( $(lines_json <<<"${add[stealth]}" | jq length) + $(lines_json <<<"${add[stealth-http]}" | jq length) + $(lines_json <<<"${add[turbo]}" | jq length) + $(lines_json <<<"${add[cdn]}" | jq length) ))
+  fi
+
+  fleet_report_usage "$token"
+  local note=""
+  if [[ "$recycle" == 1 ]]; then note="; Turbo restarted"; fi
+  say "fleet: $(wc -w <<<"$want") on the list; +$added −$removed user entries$note"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$ETC/fleet-last-sync"
+}
+
+# Reads and resets the per-customer counters, adds them to what's still waiting to be reported,
+# and sends it all. If the API can't be reached, the counts wait for the next sync.
+fleet_report_usage() {
+  local token="$1" stats now pending
+  stats="$("$XRAY" api statsquery --server="$XRAY_API" -pattern 'user>>>dev_' -reset 2>/dev/null)" || return 0
+  now="$(jq '[.stat[]? | select(.name | test("^user>>>dev_[0-9a-f]+>>>traffic>>>(up|down)link\\z"))
+    | {key: (.name | split(">>>")[1]), value: (.value | tonumber? // 0)}]
+    | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | map(select(.value > 0)) | from_entries' <<<"$stats")" || return 0
+  pending="$(cat "$FLEET_USAGE" 2>/dev/null || printf '{}')"
+  pending="$(jq -n --argjson a "$pending" --argjson b "$now" 'reduce ($b | to_entries[]) as $e ($a; .[$e.key] = ((.[$e.key] // 0) + $e.value))')" || return 0
+  if [[ "$pending" == "{}" ]]; then
+    rm -f "$FLEET_USAGE"
+    return 0
+  fi
+  umask 077
+  printf '%s\n' "$pending" > "$FLEET_USAGE"
+  umask 022
+  if curl_auth "$token" -fsS -m 20 -o /dev/null -X POST -H 'content-type: application/json' \
+    --data-binary @- "$FLEET_API/agent/usage" <<<"{\"devices\": $pending}"; then
+    rm -f "$FLEET_USAGE"
+  fi
+  return 0
+}
+
+fleet_status() {
+  need_root fleet status
+  load_state
+  if [[ -z "$FLEET_API" ]]; then say "  Not part of a fleet. Customers come from \"umbra add\"."; return 0; fi
+  say ""
+  say "  ${B}Fleet server \"$FLEET_SERVER\"${R}"
+  say "    Account API   $FLEET_API"
+  say "    Last sync     $(cat "$ETC/fleet-last-sync" 2>/dev/null || printf 'never')"
+  say "    Customers     $( (xray_inbound_users stealth 2>/dev/null || true) | grep -c '^dev_' || true)"
+  say "    Unreported    $(jq 'length' "$FLEET_USAGE" 2>/dev/null || printf 0) devices' data waiting"
+  say ""
+}
+
+fleet_leave() {
+  need_root fleet leave
+  load_state
+  [[ -n "$FLEET_API" ]] || { info "This server isn't part of a fleet."; return 0; }
+  confirm "Leave the fleet? Customers from the account API can no longer connect here." n || { info "Nothing changed."; return 0; }
+  if [[ "$NO_SYSTEM" != "1" ]]; then
+    systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
+    rm -f "$FLEET_UNIT" "$FLEET_TIMER"
+    systemctl daemon-reload
+  fi
+  rm -f "$FLEET_TOKEN" "$FLEET_USAGE" "$ETC/fleet-last-sync"
+  FLEET_API="" FLEET_SERVER=""
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Left the fleet"
+}
+
+cmd_fleet() {
+  local sub="${1:-status}"
+  shift || true
+  case "$sub" in
+    enroll) fleet_enroll "$@" ;;
+    info) fleet_info "$@" ;;
+    join) fleet_join "$@" ;;
+    sync) fleet_sync ;;
+    status) fleet_status ;;
+    leave) fleet_leave ;;
+    *) die "Unknown fleet command. Try: sudo umbra fleet enroll|info|join|sync|status|leave" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ #
+# onboarding: a server that only reaches the account API             #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra onboarding on <host> [host…]   only these hosts (and ports UMBRA_ONBOARDING_PORTS,
+#                                             default 443) are reachable; "*.example.com" for
+#                                             a domain and everything under it
+#   sudo umbra onboarding info                name, address and links as JSON, to register the
+#                                             server (PUT /internal/onboarding/<id>, admin token)
+#   sudo umbra onboarding off | status
+
+valid_host() { [[ "$1" =~ ^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]; }
+
+onboarding_on() {
+  need_root onboarding on
+  load_state
+  [[ -z "$FLEET_API" ]] || die "This is a fleet server for customers. Run \"sudo umbra fleet leave\" first."
+  [[ $# -gt 0 ]] || die "Which hosts? e.g.:  sudo umbra onboarding on api.example.com swiftakira.github.io '*.paddle.com'"
+  local h
+  for h in "$@"; do valid_host "$h" || die "\"$h\" isn't a host name."; done
+  # Ports given now win over the ones saved before (the state file always holds some)
+  if [[ -n "${UMBRA_ONBOARDING_PORTS:-}" ]]; then ONBOARDING_PORTS="$UMBRA_ONBOARDING_PORTS"; fi
+  [[ "$ONBOARDING_PORTS" =~ ^[0-9]{1,5}(,[0-9]{1,5})*$ ]] || die "UMBRA_ONBOARDING_PORTS should look like 443 or 443,8443."
+  ONBOARDING_HOSTS="$*"
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Onboarding mode: this server only reaches $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS)"
+  info "Register it:  sudo umbra onboarding info | curl -X PUT -H \"Authorization: Bearer \$UMBRA_ADMIN_TOKEN\" -H 'content-type: application/json' -d @- https://<api>/internal/onboarding/<id>"
+}
+
+onboarding_off() {
+  need_root onboarding off
+  load_state
+  [[ -n "$ONBOARDING_HOSTS" ]] || { info "Onboarding mode is already off."; return 0; }
+  ONBOARDING_HOSTS=""
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Onboarding mode is off: this is a normal server again"
+}
+
+onboarding_info() {
+  need_root onboarding info
+  load_state
+  need_jq
+  [[ -n "$ONBOARDING_HOSTS" ]] || die "Turn onboarding mode on first:  sudo umbra onboarding on <api host> …"
+  links_for me | jq -R -s --arg name "$SERVER_NAME" --arg host "$ADDRESS" \
+    '{name: $name, host: $host, links: (split("\n") | map(select(length > 0)))}'
+}
+
+onboarding_status() {
+  need_root onboarding status
+  load_state
+  if [[ -n "$ONBOARDING_HOSTS" ]]; then
+    say "  Onboarding mode: only reaches $ONBOARDING_HOSTS (ports $ONBOARDING_PORTS)"
+  else
+    say "  Onboarding mode is off."
+  fi
+}
+
+cmd_onboarding() {
+  local sub="${1:-status}"
+  shift || true
+  case "$sub" in
+    on) onboarding_on "$@" ;;
+    off) onboarding_off ;;
+    info) onboarding_info ;;
+    status) onboarding_status ;;
+    *) die "Unknown onboarding command. Try: sudo umbra onboarding on|off|info|status" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ #
+# cdn: a relay through a CDN, for when this server's address is blocked #
+# ------------------------------------------------------------------ #
+#
+#   sudo umbra cdn on [name] [port]   add the relay: VLESS + XHTTP + TLS on a Cloudflare HTTPS port
+#                                     (default 2053); `name` is the CDN name pointing here (in
+#                                     Cloudflare: an A record with the orange cloud, SSL mode Full).
+#                                     Fleet servers leave it out: the account API names them.
+#   sudo umbra cdn off | status
+
+make_cdn_cert() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 -nodes \
+    -subj "/CN=${CDN_HOST:-umbra-relay}" -keyout "$ETC/cdn.key" -out "$ETC/cdn.crt" >/dev/null 2>&1
+}
+
+# The CDN's current ranges, or the ones built in. A downloaded list only counts if every entry
+# is a range of a believable size: "everyone" (0.0.0.0/0) would open the port to all.
+cdn_ranges() {
+  local v="$1" got r good=1
+  local -a list=()
+  got="$(curl -fsS -m 10 "https://www.cloudflare.com/ips-$v" 2>/dev/null | tr -s ' \r\n' ' ' || true)"
+  read -ra list <<<"$got"
+  [[ ${#list[@]} -gt 0 && ${#list[@]} -le 200 ]] || good=0
+  for r in "${list[@]}"; do
+    if [[ "$v" == v4 ]]; then
+      [[ "$r" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$ ]] || good=0
+    else
+      [[ "$r" =~ ^[0-9a-f:]{2,39}/(1[6-9]|[2-9][0-9]|1[01][0-9]|12[0-8])$ ]] || good=0
+    fi
+  done
+  if [[ "$good" == 1 ]]; then
+    printf '%s' "${list[*]}"
+  elif [[ "$v" == v4 ]]; then printf '%s' "$CF_RANGES_V4"; else printf '%s' "$CF_RANGES_V6"; fi
+}
+
+# Only the CDN reaches the relay's port: anyone else probing it gets nothing
+cdn_rules_clear() {
+  local ipt rule args
+  for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    while read -r rule; do
+      [[ -n "$rule" ]] || continue
+      read -ra args <<<"${rule/#-A /-D }"
+      "$ipt" "${args[@]}" 2>/dev/null || true
+    done < <("$ipt" -S INPUT 2>/dev/null | grep -- '--comment umbra-cdn' || true)
+    "$ipt" -F UMBRA-CDN 2>/dev/null || true
+    "$ipt" -X UMBRA-CDN 2>/dev/null || true
+  done
+}
+
+# cdn_rules_apply <IPv4 ranges> <IPv6 ranges>. The port is shut for everyone first and then
+# opened range by range, so whatever goes wrong on the way, it's never left open to all.
+cdn_rules_apply() {
+  [[ -n "$CDN_PORT" ]] || return 0
+  local ipt ranges r opened
+  for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    if [[ "$ipt" == iptables ]]; then ranges="$1"; else ranges="$2"; fi
+    if ! { "$ipt" -N UMBRA-CDN 2>/dev/null || "$ipt" -F UMBRA-CDN; } || ! "$ipt" -A UMBRA-CDN -j DROP ||
+      ! "$ipt" -I INPUT -p tcp --dport "$CDN_PORT" -m comment --comment umbra-cdn -j UMBRA-CDN; then
+      # A machine without an IPv6 firewall: fine as long as the relay only listens on IPv4
+      if [[ "$ipt" == ip6tables && "$LISTEN" != *:* ]]; then continue; fi
+      warn "Couldn't set up the relay's firewall rules ($ipt)"
+      return 1
+    fi
+    opened=0
+    for r in $ranges; do
+      if "$ipt" -I UMBRA-CDN -s "$r" -j RETURN; then opened=$((opened + 1)); else warn "Couldn't allow the CDN's range $r"; fi
+    done
+    if [[ "$ipt" == iptables && "$opened" == 0 ]]; then
+      warn "None of the CDN's ranges could be allowed: the relay's port is shut for everyone"
+      return 1
+    fi
+  done
+}
+
+# Puts the rules in place (again). The ranges are fetched first, so the port is only without
+# its rules for the instant between clearing and adding.
+cdn_rules_refresh() {
+  local v4 v6
+  v4="$(cdn_ranges v4)"
+  v6="$(cdn_ranges v6)"
+  cdn_rules_clear
+  cdn_rules_apply "$v4" "$v6"
+}
+
+cdn_rules_present() { iptables -S INPUT 2>/dev/null | grep -q -- "--dport $CDN_PORT .*--comment umbra-cdn"; }
+
+# A small service puts the rules back after every reboot (and refreshes the ranges)
+cdn_enable() {
+  [[ "$NO_SYSTEM" == "1" || -z "$CDN_PORT" ]] && return 0
+  if ! command -v iptables >/dev/null; then
+    info "Installing iptables…"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
+  fi
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "$CDN_PORT/tcp" >/dev/null
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="$CDN_PORT/tcp" >/dev/null && firewall-cmd --reload >/dev/null
+  fi
+  cat > "$CDN_UNIT" <<EOF
+[Unit]
+Description=Umbra CDN relay (TCP $CDN_PORT only from the CDN)
+Documentation=https://github.com/SwiftAkira/umbra
+After=network-online.target
+Wants=network-online.target
+Before=umbra.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$BIN _cdn up
+ExecStop=$BIN _cdn down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable umbra-cdn >/dev/null 2>&1
+  if ! systemctl restart umbra-cdn || ! cdn_rules_present; then
+    journalctl -u umbra-cdn -n 10 --no-pager || true
+    die "Couldn't limit the relay's port to the CDN (see above). Turn it off again with: sudo umbra cdn off"
+  fi
+}
+
+cdn_disable() {
+  [[ "$NO_SYSTEM" == "1" ]] && return 0
+  systemctl disable --now umbra-cdn >/dev/null 2>&1 || true
+  rm -f "$CDN_UNIT"
+  systemctl daemon-reload
+  cdn_rules_clear
+}
+
+cmd_cdn() {
+  case "${1:-status}" in
+    on)
+      need_root cdn on
+      load_state
+      [[ -z "$ONBOARDING_HOSTS" ]] || die "This is an onboarding server: it doesn't need a relay."
+      local name="" port="${UMBRA_CDN_PORT:-${CDN_PORT:-2053}}" a
+      for a in "${@:2}"; do
+        if [[ "$a" =~ ^[0-9]+$ ]]; then port="$a"; else name="$a"; fi
+      done
+      [[ -z "$name" ]] || { valid_host "$name" && [[ "$name" != \** ]]; } || die "\"$name\" isn't a host name."
+      [[ " $CDN_PORTS " == *" $port "* || "${UMBRA_CDN_ANY_PORT:-0}" == 1 ]] || die "Use one of Cloudflare's HTTPS ports: $CDN_PORTS"
+      [[ "$port" != "$PORT" ]] || die "Port $port is already the main port."
+      CDN_PORT="$port"
+      CDN_HOST="${name:-$CDN_HOST}"
+      [[ -n "$CDN_PATH" ]] || CDN_PATH="/$(openssl rand -hex 6)"
+      [[ -s "$ETC/cdn.crt" ]] || make_cdn_cert
+      save_state
+      render_config
+      fix_permissions
+      cdn_enable
+      restart_service
+      ok "Relay on: VLESS + XHTTP + TLS on TCP $CDN_PORT, only for the CDN's addresses"
+      if [[ -n "$FLEET_API" ]]; then
+        info "The account API gives it a CDN name once it knows (sudo umbra fleet info shows the relay)."
+      elif [[ -n "$CDN_HOST" ]]; then
+        info "In Cloudflare: $CDN_HOST → this server's address, proxied (orange cloud), SSL/TLS mode Full."
+        cmd_share me
+      else
+        info "Add the CDN name to get a link:  sudo umbra cdn on <name.example.com>"
+      fi
+      ;;
+    off)
+      need_root cdn off
+      load_state
+      [[ -n "$CDN_PORT" ]] || { info "The relay is already off."; return 0; }
+      cdn_disable
+      CDN_PORT="" CDN_HOST=""
+      save_state
+      render_config
+      fix_permissions
+      restart_service
+      ok "Relay off. In the app, you can remove the Relay server."
+      ;;
+    status)
+      need_root cdn
+      load_state
+      if [[ -n "$CDN_PORT" ]]; then
+        ok "Relay on: TCP $CDN_PORT${CDN_HOST:+, through $CDN_HOST}"
+      else
+        info "The relay is off. Turn it on with: sudo umbra cdn on <name.example.com>"
+      fi
+      ;;
+    _up) load_state; cdn_rules_refresh ;;
+    _down) cdn_rules_clear ;;
+    *) die "Usage: sudo umbra cdn on [name] [port] | off | status" ;;
+  esac
 }
 
 cmd_help() {
@@ -914,6 +1758,9 @@ cmd_help() {
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
     hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
+    cdn on|off         a relay through a CDN (Cloudflare), for when this address gets blocked
+    fleet …            run as an Umbra Cloud server: enroll, info, join, sync, status, leave
+    onboarding …       only reach the account API (for signing up from blocked places): on, off, info
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
     update             update Xray and this tool
@@ -942,6 +1789,10 @@ main() {
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
+    cdn | relay) cmd_cdn "$@" ;;
+    _cdn) cmd_cdn "_${1:-}" ;; # used by the umbra-cdn service
+    fleet) cmd_fleet "$@" ;;
+    onboarding) cmd_onboarding "$@" ;;
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;

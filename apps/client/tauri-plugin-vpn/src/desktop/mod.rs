@@ -6,6 +6,7 @@
 //!   through it. Needs admin: on Windows the app must run elevated, on macOS
 //!   and Linux we start Xray through the OS password prompt (see `elevated`).
 
+mod guard;
 mod sysproxy;
 #[cfg(unix)]
 mod elevated;
@@ -26,6 +27,9 @@ use crate::{Error, Result};
 
 const MAX_LOG_LINES: usize = 400;
 const READY_TIMEOUT: Duration = Duration::from_secs(12);
+/// The most of a response's body the app reads (the rest is never downloaded)
+const MAX_BODY: usize = 1 << 20;
+const MAX_REDIRECTS: usize = 5;
 
 pub fn init<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _api: PluginApi<R, C>) -> crate::Result<Vpn<R>> {
     let vpn = Vpn {
@@ -109,6 +113,12 @@ impl<R: Runtime> Vpn<R> {
             .unwrap_or_else(|_| std::env::temp_dir().join("umbra"))
             .join("core");
         let _ = std::fs::create_dir_all(&dir);
+        // The core's log and (briefly, in whole-device mode) its config sit here: this user only
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
         dir
     }
 
@@ -219,12 +229,14 @@ impl<R: Runtime> Vpn<R> {
     }
 
     async fn start_locked(&self, inner: &mut Inner, opts: &ConnectOptions) -> Result<()> {
+        // Whatever the webview sent: no files, no remote control, nothing listening beyond this computer
+        let config = guard::checked_config(&opts.config, opts.mode).map_err(Error::msg)?;
         let xray = self.xray_path()?;
         let assets = self.asset_dir();
 
         let core = match opts.mode {
-            TunnelMode::Proxy => Core::Child(self.spawn_child(&xray, &assets, &opts.config)?),
-            TunnelMode::Tun => self.spawn_tun(&xray, &assets, &opts.config)?,
+            TunnelMode::Proxy => Core::Child(self.spawn_child(&xray, &assets, &config)?),
+            TunnelMode::Tun => self.spawn_tun(&xray, &assets, &config)?,
         };
         inner.core = Some(core);
 
@@ -430,8 +442,14 @@ impl<R: Runtime> Vpn<R> {
     }
 
     fn client(&self, timeout_ms: u64, direct: bool) -> Result<reqwest::Client> {
+        self.client_with(timeout_ms, direct, true)
+    }
+
+    /// `follow`: whether to follow redirects (a few, and never from https down to http)
+    fn client_with(&self, timeout_ms: u64, direct: bool, follow: bool) -> Result<reqwest::Client> {
         let mut b = reqwest::Client::builder()
             .timeout(Duration::from_millis(timeout_ms.clamp(500, 60_000)))
+            .redirect(if follow { careful_redirects() } else { reqwest::redirect::Policy::none() })
             .user_agent("umbra");
         if direct {
             b = b.no_proxy();
@@ -475,12 +493,52 @@ impl<R: Runtime> Vpn<R> {
     }
 
     pub async fn http_get(&self, o: UrlOptions) -> Result<HttpResult> {
+        let url = web_url(&o.url)?;
         let client = self.client(o.timeout_ms, o.direct)?;
-        let resp = client.get(&o.url).send().await.map_err(|e| Error::msg(e.to_string()))?;
+        let resp = client.get(url).send().await.map_err(|e| Error::msg(e.to_string()))?;
         let status = resp.status().as_u16();
-        let bytes = resp.bytes().await.map_err(|e| Error::msg(e.to_string()))?;
-        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(1 << 20)]).into_owned();
+        let body = read_capped(resp).await?;
         Ok(HttpResult { status, body })
+    }
+
+    pub async fn http_request(&self, o: HttpRequestOptions) -> Result<HttpResult> {
+        let method = o.checked_method().ok_or_else(|| Error::msg("Method not allowed"))?;
+        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| Error::msg(e.to_string()))?;
+        let url = web_url(&o.url)?;
+        // Only a plain GET follows redirects: a request with a body (signing in sends the account
+        // number) is never sent on to wherever a redirect points
+        let follow = method == reqwest::Method::GET && o.body.is_none();
+        let client = self.client_with(o.timeout_ms, o.direct, follow)?;
+        let mut req = client.request(method, url);
+        for (k, v) in &o.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(body) = o.body {
+            req = req.body(body);
+        }
+        let resp = req.send().await.map_err(|e| Error::msg(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = read_capped(resp).await?;
+        Ok(HttpResult { status, body })
+    }
+
+    /// Opens a web page in the default browser (no shell involved: the URL is one argument)
+    pub async fn open_url(&self, o: OpenUrlOptions) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let mut cmd = std::process::Command::new("open");
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("rundll32");
+            c.arg("url.dll,FileProtocolHandler");
+            c
+        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(&o.url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().map(|_| ()).map_err(|e| Error::msg(format!("Couldn't open the browser: {e}")))
     }
 
     pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
@@ -534,6 +592,41 @@ impl<R: Runtime> Vpn<R> {
 /* helpers                                                            */
 /* ------------------------------------------------------------------ */
 
+/// An http(s) address, or an error: nothing else (file:, ftp:, …) is ever requested
+fn web_url(url: &str) -> Result<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| Error::msg("That isn't a web address"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(Error::msg("Only http and https addresses can be requested"));
+    }
+    Ok(parsed)
+}
+
+/// A few redirects at most, and never from https to plain http
+fn careful_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        let was_https = attempt.previous().last().is_some_and(|u| u.scheme() == "https");
+        if was_https && attempt.url().scheme() != "https" {
+            return attempt.error("a redirect from https to http was refused");
+        }
+        attempt.follow()
+    })
+}
+
+/// The response's body up to MAX_BODY, as text. Stops downloading there: a server can't fill
+/// the app's memory with an endless answer.
+async fn read_capped(mut resp: reqwest::Response) -> Result<String> {
+    let mut body: Vec<u8> = Vec::new();
+    while body.len() < MAX_BODY {
+        let Some(chunk) = resp.chunk().await.map_err(|e| Error::msg(e.to_string()))? else { break };
+        let room = MAX_BODY - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Times one GET until its response headers arrive; `None` on failure, a 5xx, or past `deadline`.
 async fn probe_once(client: &reqwest::Client, url: &str, deadline: Instant) -> Option<i64> {
     let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
@@ -542,7 +635,7 @@ async fn probe_once(client: &reqwest::Client, url: &str, deadline: Instant) -> O
     let ms = start.elapsed().as_millis() as i64;
     let ok = resp.status().as_u16() < 500;
     // Drain the (tiny) body so the connection goes back to the pool
-    let _ = resp.bytes().await;
+    let _ = read_capped(resp).await;
     ok.then_some(ms)
 }
 

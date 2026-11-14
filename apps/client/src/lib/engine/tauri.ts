@@ -3,6 +3,7 @@ import type {
   ConnectRequest,
   EngineCapabilities,
   EngineStatus,
+  HttpRequest,
   HttpResult,
   VpnEngine,
   XrayMetrics,
@@ -48,6 +49,14 @@ export class TauriEngine implements VpnEngine {
 
   httpGet(url: string, timeoutMs: number, direct = false) {
     return cmd<HttpResult>("http_get", { options: { url, timeoutMs, direct } });
+  }
+
+  httpRequest(req: HttpRequest) {
+    return cmd<HttpResult>("http_request", { options: { method: "GET", headers: {}, direct: false, ...req } });
+  }
+
+  openUrl(url: string) {
+    return cmd<void>("open_url", { options: { url } });
   }
 
   async tcpPing(host: string, port: number, timeoutMs: number) {

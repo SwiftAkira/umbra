@@ -1,18 +1,43 @@
 name: Build apps
 
-# Builds every app on every push and keeps the installers as downloadable
-# artifacts (Actions → this run → Artifacts).
+# Builds every app on pushes to main and dev, on pull requests into them, on tags, and by hand
+# (Actions → Build apps → Run workflow, on any branch), and keeps the installers as downloadable
+# artifacts (Actions → this run → Artifacts). Not on every push to every branch: the macOS
+# builds count tenfold against a private repository's minutes.
 #
 # Releasing: bump the version (tauri.conf.json and friends), add its section to
 # CHANGELOG.md and push to main. When main's version has no release yet, this
 # workflow tags the commit and publishes the release once every app is built.
 # Pushing a tag like v0.2.0 by hand does the same.
+#
+# Test builds: every push to the dev branch replaces the "dev-build" pre-release
+# with fresh installers, numbered like 0.1.6-42 (next version, run number). Apps
+# installed from it update themselves to newer test builds only. Pre-releases are
+# never "latest", so the public downloads and the public apps' update checks
+# (releases/latest/...) never see them. See docs/updates.md.
+#
+# Signing: only builds of main, dev and v* tags get the update-signing key and the Android
+# keystore. Every other branch builds the same apps without them (no in-app updates, a
+# one-off Android key), so unreviewed code is never signed as Umbra.
+#
+# Where releases go: this repository, unless the repository variable UMBRA_RELEASES_REPO names
+# another one (owner/name). That is how the source can be private while the apps stay
+# downloadable: a public repository that holds nothing but the releases. It needs the secret
+# RELEASES_TOKEN (a fine-grained token with "Contents: read and write" on that repository only).
+# Apps are then built to look for updates there. While this repository is still public, releases
+# go to both, so apps installed earlier find the version that knows the new address
+# (docs/updates.md, "A private source repository").
 on:
   push:
-    branches: ["**"]
+    branches: [main, dev]
     tags: ["v*"]
-    # the website has its own workflow (pages.yml)
-    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml"]
+    # the website has its own workflow (pages.yml); the API, the server tool and docs aren't in the apps
+    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "apps/server/**", "docs/**", "CLAUDE.md"]
+  # A pull request is built once (unsigned, nothing published), so a platform it breaks shows
+  # up before it reaches dev
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "apps/server/**", "docs/**", "CLAUDE.md"]
   workflow_dispatch:
 
 # One build per branch at a time: a newer push cancels the branch's older,
@@ -21,8 +46,14 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
+# Read-only by default: the build jobs run npm, cargo and Go dependencies. Only the release
+# job (below) may publish.
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # Where the apps are published and look for updates (owner/name)
+  RELEASES_REPO: ${{ vars.UMBRA_RELEASES_REPO || github.repository }}
 
 jobs:
   version:
@@ -31,25 +62,59 @@ jobs:
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       release: ${{ steps.v.outputs.release }}
+      # true on main, dev and v* tags: the only builds that get the signing keys
+      sign: ${{ steps.v.outputs.sign }}
+      # dev: a test build for the dev-build pre-release
+      dev: ${{ steps.v.outputs.dev }}
+      # Test builds only: the version stamped into the apps (0.1.6-42), and the
+      # same with dots for the Android feed, which only takes plain numbers (0.1.6.42)
+      version: ${{ steps.v.outputs.version }}
+      feed_version: ${{ steps.v.outputs.feed_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: v
         name: Should this commit be released?
         run: |
+          dev=false; version=""; feed_version=""; sign=false
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            tag="$GITHUB_REF_NAME"; release=true
+            tag="$GITHUB_REF_NAME"; release=true; sign=true
           else
-            tag="v$(jq -r .version apps/client/src-tauri/tauri.conf.json)"; release=false
-            if [[ "$GITHUB_REF" == refs/heads/main ]] && [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            base="$(jq -r .version apps/client/src-tauri/tauri.conf.json)"
+            # Plain x.y.z only: this ends up in tags, file names and this job's outputs, and a
+            # version with a line break in it could set those outputs (release=true) itself
+            if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::tauri.conf.json's version must be x.y.z"; exit 1
+            fi
+            if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/dev ]]; then sign=true; fi
+            tag="v$base"; release=false
+            released="$(git ls-remote --tags origin "refs/tags/$tag")"
+            if [[ "$GITHUB_REF" == refs/heads/main ]] && [ -z "$released" ]; then
               release=true
+            elif [[ "$GITHUB_REF" == refs/heads/dev ]]; then
+              # The version after the last release, plus this run's number, so every
+              # test build is newer than the one before it and older than the real release
+              next="$base"
+              if [ -n "$released" ]; then
+                IFS=. read -r major minor patch <<<"$base"
+                next="$major.$minor.$((patch + 1))"
+              fi
+              version="$next-$GITHUB_RUN_NUMBER"; feed_version="$next.$GITHUB_RUN_NUMBER"
+              tag=dev-build; dev=true
             fi
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "::notice::Version $tag, publish a release: $release"
+          {
+            echo "tag=$tag"; echo "release=$release"; echo "dev=$dev"
+            echo "version=$version"; echo "feed_version=$feed_version"; echo "sign=$sign"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$dev" = true ]; then
+            echo "::notice::Test build $version, published as the $tag pre-release"
+          else
+            echo "::notice::Version $tag, publish a release: $release"
+          fi
 
   desktop:
     name: ${{ matrix.name }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -59,16 +124,28 @@ jobs:
           - { name: Windows, os: windows-2022, target: x86_64-pc-windows-msvc, artifact: umbra-windows-x64 }
           - { name: Linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, artifact: umbra-linux-x64 }
     runs-on: ${{ matrix.os }}
-    # In-app updates (docs/updates.md): with these, every build also makes signed
-    # update packages, and the release publishes latest.json for the apps to find.
+    # In-app updates (docs/updates.md): with the signing key, a build also makes signed
+    # update packages, and the release publishes latest.json for the apps to find. The key is
+    # only handed to the build steps themselves (not to the steps that install dependencies),
+    # and only on main, dev and v* tags.
     env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      # Umbra Cloud's account API (docs/testing.md): staging for test builds, the real one for
+      # releases. Unset: the app has no Umbra Cloud (Settings → Advanced can still point it somewhere).
+      VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
+      # Sign-up server links (docs/fleet.md, "Onboarding servers"), whitespace-separated
+      VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
+      # Signed backup server lists (docs/fleet.md, "Backup lists"): the public key, and the mirrors
+      VITE_UMBRA_LIST_KEY: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_KEY_DEV || vars.UMBRA_LIST_KEY }}
+      VITE_UMBRA_LIST_URLS: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_URLS_DEV || vars.UMBRA_LIST_URLS }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -77,39 +154,63 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/client/src-tauri
           key: ${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --target ${{ matrix.target }}
+      - name: Test build version (dev branch)
+        id: devbuild
+        if: env.DEV_BUILD == 'true'
+        shell: bash
+        working-directory: apps/client
+        run: |
+          # Only in this build: the files in git keep the release version
+          for f in src-tauri/tauri.conf.json package.json; do
+            jq --arg v "$DEV_VERSION" '.version = $v' "$f" > "$RUNNER_TEMP/version.json"
+            mv "$RUNNER_TEMP/version.json" "$f"
+          done
+          # RPM refuses a "-" in the version, and releases don't ship the .rpm anyway
+          if [ "$RUNNER_OS" = Linux ]; then echo "args=--bundles deb,appimage" >> "$GITHUB_OUTPUT"; fi
+          echo "::notice::Test build $DEV_VERSION"
       - name: In-app updates
         id: updater
         shell: bash
         working-directory: apps/client
+        env:
+          HAVE_SIGNING_KEY: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$UPDATER_PUBKEY" ]; then
+          if [ "$HAVE_SIGNING_KEY" = true ] && [ -n "$UPDATER_PUBKEY" ]; then
+            # Test builds look for newer test builds; everything else for the public release
+            feed="https://github.com/$RELEASES_REPO/releases/latest/download/latest.json"
+            if [ "$DEV_BUILD" = true ]; then
+              feed="https://github.com/$RELEASES_REPO/releases/download/dev-build/latest.json"
+            fi
             # The public key and where to look go into the app; the private key signs the packages
-            jq -n --arg key "$UPDATER_PUBKEY" '{
+            jq -n --arg key "$UPDATER_PUBKEY" --arg feed "$feed" '{
               bundle: { createUpdaterArtifacts: true },
               plugins: { updater: {
                 pubkey: $key,
-                endpoints: ["https://github.com/SwiftAkira/umbra/releases/latest/download/latest.json"],
+                endpoints: [$feed],
                 windows: { installMode: "passive" }
               } }
             }' > src-tauri/updater.conf.json
             echo "config=--config src-tauri/updater.conf.json" >> "$GITHUB_OUTPUT"
             echo "::notice::This build can update itself (signed update packages)"
           else
-            echo "::notice::No update signing key yet, so this build won't update itself (see docs/updates.md)"
+            echo "::notice::No update signing key for this build (not set yet, or not main, dev or a v* tag), so it won't update itself (see docs/updates.md)"
           fi
       - name: Build
         if: runner.os != 'macOS'
         working-directory: apps/client
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.updater.outputs.config }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.updater.outputs.config }} ${{ steps.devbuild.outputs.args }}
 
       # macOS 26 icon: Xcode 26's actool compiles the Icon Composer file into a
       # Liquid Glass icon (dark, clear and tinted looks). Older macOS uses icon.icns.
@@ -161,10 +262,15 @@ jobs:
         working-directory: apps/client
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }} ${{ steps.updater.outputs.config }}
       - name: Build (macOS, plain installer fallback)
         if: runner.os == 'macOS' && steps.styled.outcome != 'success'
         working-directory: apps/client
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.version.outputs.sign == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           echo "::warning::Styling the installer window failed; building a plain DMG instead"
           pnpm tauri build --target ${{ matrix.target }} ${{ steps.icon.outputs.config }} ${{ steps.updater.outputs.config }}
@@ -179,14 +285,14 @@ jobs:
           hdiutil detach "$mnt" -quiet || true
           mnt="$(hdiutil attach "$dmg" | tail -1 | awk -F'\t' '{print $NF}')"; open "$mnt"; sleep 6
           mkdir -p "$RUNNER_TEMP/preview"; screencapture -x "$RUNNER_TEMP/preview/installer.png" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.target == 'aarch64-apple-darwin'
         continue-on-error: true
         with:
           name: installer-preview
           path: ${{ runner.temp }}/preview/*.png
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
@@ -204,22 +310,27 @@ jobs:
 
   android:
     name: Android
+    needs: version
     runs-on: ubuntu-24.04
     # Optimised release APK, signed with your permanent key from these repository
     # secrets (so every update installs over the previous version):
     #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-    # Without them it is signed with a throwaway key (works, but can't be updated in place).
+    # Without them, and on every branch other than main and dev, it is signed with a throwaway
+    # key (works, but can't be updated in place). Only the signing step sees the keystore.
     env:
-      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       NDK_VERSION: 28.2.13676358
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
@@ -230,20 +341,36 @@ jobs:
           "$SDKM" --install "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.1.0" "platform-tools" > /dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: apps/client/native/xraybridge/go.mod
           cache-dependency-path: apps/client/native/xraybridge/go.sum
       - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/client/src-tauri
           key: android
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --geo-only
+      - name: Test build version (dev branch)
+        if: env.DEV_BUILD == 'true'
+        working-directory: apps/client
+        run: |
+          # Only in this build: the files in git keep the release version
+          for f in src-tauri/tauri.conf.json package.json; do
+            jq --arg v "$DEV_VERSION" '.version = $v' "$f" > "$RUNNER_TEMP/version.json"
+            mv "$RUNNER_TEMP/version.json" "$f"
+          done
+          echo "::notice::Test build $DEV_VERSION"
+      - name: gomobile (the version go.mod pins, not @latest)
+        working-directory: apps/client/native/xraybridge
+        run: |
+          v="$(awk '$1 == "golang.org/x/mobile" { print $2 }' go.mod)"
+          test -n "$v" || { echo "::error::golang.org/x/mobile isn't in go.mod"; exit 1; }
+          go install "golang.org/x/mobile/cmd/gomobile@$v" "golang.org/x/mobile/cmd/gobind@$v"
       - name: Xray bridge (gomobile → .aar)
         working-directory: apps/client/native/xraybridge
         run: ./build-android.sh
@@ -254,18 +381,27 @@ jobs:
           node scripts/apply-mobile-icons.mjs android
       - name: Build release APK
         working-directory: apps/client
+        env:
+          # Test builds update from the dev-build pre-release, everything else from the latest release
+          VITE_ANDROID_FEED: https://github.com/${{ env.RELEASES_REPO }}/releases/${{ needs.version.outputs.dev == 'true' && 'download/dev-build' || 'latest/download' }}/android-update.json
+          VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
+          VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
+          VITE_UMBRA_LIST_KEY: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_KEY_DEV || vars.UMBRA_LIST_KEY }}
+          VITE_UMBRA_LIST_URLS: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_URLS_DEV || vars.UMBRA_LIST_URLS }}
         run: pnpm tauri android build --apk --target aarch64 armv7
       - name: Sign the APK
         working-directory: apps/client
         env:
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYSTORE: ${{ needs.version.outputs.sign == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KS_PASS: ${{ needs.version.outputs.sign == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          KEY_PASS: ${{ needs.version.outputs.sign == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
+          KEY_ALIAS: ${{ needs.version.outputs.sign == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
           if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+            (umask 077 && echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks")
           else
-            echo "::warning::No signing secrets set, so this APK is signed with a one-off key and future builds won't install over it. See docs/mobile.md#android-signing."
+            echo "::warning::No signing key for this build (the secrets aren't set, or this isn't main, dev or a v* tag), so this APK is signed with a one-off key and future builds won't install over it. See docs/mobile.md#android-signing."
             export KS_PASS=one-off-key KEY_PASS=one-off-key KEY_ALIAS=umbra
             keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/release.jks" -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 4096 -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" -dname "CN=Umbra"
@@ -280,7 +416,7 @@ jobs:
             --out "$RUNNER_TEMP/out/umbra-android.apk" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/out/umbra-android.apk" | head -3
           ls -lh "$RUNNER_TEMP/out/umbra-android.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: umbra-android
           if-no-files-found: error
@@ -292,27 +428,35 @@ jobs:
     # Produces an unsigned .ipa. Re-sign it with your own (paid) Apple developer
     # account to install it. See docs/mobile.md.
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: apps/client/native/xraybridge/go.mod
           cache-dependency-path: apps/client/native/xraybridge/go.sum
       - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/client/src-tauri
           key: ios
       - run: brew install xcodegen
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @umbra/client fetch-core --geo-only
+      - name: gomobile (the version go.mod pins, not @latest)
+        working-directory: apps/client/native/xraybridge
+        run: |
+          v="$(awk '$1 == "golang.org/x/mobile" { print $2 }' go.mod)"
+          test -n "$v" || { echo "::error::golang.org/x/mobile isn't in go.mod"; exit 1; }
+          go install "golang.org/x/mobile/cmd/gomobile@$v" "golang.org/x/mobile/cmd/gobind@$v"
       - name: Xray bridge (gomobile → .xcframework)
         working-directory: apps/client/native/xraybridge
         run: ./build-ios.sh
@@ -337,22 +481,30 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/out"
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/umbra-ios-unsigned.ipa" Payload)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: umbra-ios-unsigned
           if-no-files-found: error
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
-    name: Publish release
-    if: needs.version.outputs.release == 'true'
+    name: Publish
+    if: needs.version.outputs.release == 'true' || needs.version.outputs.dev == 'true'
     needs: [version, desktop, android, ios]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      DEV_BUILD: ${{ needs.version.outputs.dev }}
+      DEV_VERSION: ${{ needs.version.outputs.version }}
+      DEV_FEED_VERSION: ${{ needs.version.outputs.feed_version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # test builds list the commits since the last release
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
       - name: Stable file names + checksums
@@ -378,10 +530,25 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           set -euo pipefail
-          v="${TAG#v}"
-          # The "## [x.y.z]" section of the changelog, without the link definitions at the bottom
-          awk -v v="[$v]" '/^## /{p = index($0, v) > 0; next} p && !/^\[[^]]+\]: /' CHANGELOG.md > notes.md
-          test -s notes.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          if [ "$DEV_BUILD" = true ]; then
+            # Test builds: what changed since the last release, from the commit messages
+            last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+            {
+              echo "**Test build $DEV_VERSION** from the \`dev\` branch (commit ${GITHUB_SHA::7}), for trying out before a release."
+              echo
+              echo "Installed from here, the apps update themselves to newer test builds only. To go back to the public version, install it from the [latest release](https://github.com/${RELEASES_REPO}/releases/latest)."
+              echo
+              echo "## Changes since ${last:-the first release}"
+              echo
+              changes="$(git log -n 50 --no-merges --format='- %s' ${last:+"$last"..}HEAD)"
+              echo "${changes:-- Nothing new yet}"
+            } > notes.md
+          else
+            v="${TAG#v}"
+            # The "## [x.y.z]" section of the changelog, without the link definitions at the bottom
+            awk -v v="[$v]" '/^## /{p = index($0, v) > 0; next} p && !/^\[[^]]+\]: /' CHANGELOG.md > notes.md
+            test -s notes.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          fi
           cat >> notes.md <<'EOF'
 
           ## Install
@@ -399,6 +566,10 @@ jobs:
 
           Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
           EOF
+          # With releases in another repository, the notes' links to the guides lead there too
+          if [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+            sed -i "s#github\.com/${GITHUB_REPOSITORY}\([^A-Za-z0-9_.-]\|\$\)#github.com/${RELEASES_REPO}\1#g" notes.md
+          fi
       - name: Update manifest for the apps (latest.json)
         run: |
           set -euo pipefail
@@ -406,7 +577,7 @@ jobs:
             echo "::notice::No signed update packages, so no latest.json: installed apps won't be offered this release"
             exit 0
           fi
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          base="https://github.com/${RELEASES_REPO}/releases/download/${TAG}"
           platforms='{}'
           # add <platform keys> <artifact> <file pattern> <published name>
           add() {
@@ -424,7 +595,8 @@ jobs:
           add "windows-x86_64 windows-x86_64-nsis" umbra-windows-x64 '*-setup.exe' Umbra-Windows-Setup.exe
           add "windows-x86_64-msi"                umbra-windows-x64 '*.msi'        Umbra-Windows.msi
           add "linux-x86_64 linux-x86_64-appimage" umbra-linux-x64  '*.AppImage'   Umbra-Linux.AppImage
-          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+          # The apps compare this with their own version: the release's, or the test build's (0.1.6-42)
+          jq -n --arg v "${DEV_VERSION:-${TAG#v}}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
             --argjson platforms "$platforms" '{version: $v, notes: $notes, pub_date: $date, platforms: $platforms}' > out/latest.json
           jq '.platforms | keys' out/latest.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
@@ -434,14 +606,18 @@ jobs:
         run: |
           set -euo pipefail
           apk=out/Umbra-Android.apk
-          jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
-            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Umbra-Android.apk" \
+          # Test builds as 0.1.6.42: the feed only takes plain numbers, and compares them the same way
+          jq -n --arg v "${DEV_FEED_VERSION:-${TAG#v}}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
+            --arg url "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/Umbra-Android.apk" \
             --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {android: {url: $url, sha256: $sha, size: $size}}}' \
             > out/android-update.json
           jq '{version, android: .platforms.android | {url, size}}' out/android-update.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
-      - uses: softprops/action-gh-release@v2
+      # Published here unless releases live elsewhere and this repository is private (nobody
+      # could download them); while it is still public, here as well as there
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: env.DEV_BUILD != 'true' && (vars.UMBRA_RELEASES_REPO == '' || !github.event.repository.private)
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
@@ -449,3 +625,39 @@ jobs:
           body_path: notes.md
           files: out/*
           make_latest: true
+      - name: Publish to the releases repository
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: env.DEV_BUILD != 'true' && vars.UMBRA_RELEASES_REPO != ''
+        with:
+          repository: ${{ vars.UMBRA_RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ env.TAG }}
+          name: Umbra ${{ env.TAG }}
+          body_path: notes.md
+          files: out/*
+          make_latest: true
+      - name: Replace the dev-build pre-release
+        if: env.DEV_BUILD == 'true'
+        env:
+          HERE_TOKEN: ${{ github.token }}
+          THERE: ${{ vars.UMBRA_RELEASES_REPO }}
+          THERE_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          # One rolling pre-release, so its download links never change. A pre-release is
+          # never "latest": the public links and the public apps' update checks skip it.
+          publish() { # <repository> <token> [--target <commit>]
+            local repo="$1"
+            export GH_TOKEN="$2"
+            shift 2
+            gh release delete "$TAG" --repo "$repo" --cleanup-tag --yes 2>/dev/null || true
+            gh release create "$TAG" out/* --repo "$repo" "$@" \
+              --title "Umbra test build $DEV_VERSION" --notes-file notes.md --prerelease --latest=false
+            echo "::notice::Published https://github.com/$repo/releases/tag/$TAG"
+          }
+          if [ -z "$THERE" ] || [ "$PRIVATE" != true ]; then publish "$GITHUB_REPOSITORY" "$HERE_TOKEN" --target "$GITHUB_SHA"; fi
+          if [ -n "$THERE" ]; then
+            test -n "$THERE_TOKEN" || { echo "::error::UMBRA_RELEASES_REPO is set but the secret RELEASES_TOKEN isn't"; exit 1; }
+            publish "$THERE" "$THERE_TOKEN"
+          fi

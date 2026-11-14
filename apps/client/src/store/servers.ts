@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { countryFromName, parseShareLinks, type ProxyProfile } from "@umbra/xray-config";
+import { countryFromName, parseShareLinks, stripFlag, type ProxyProfile } from "@umbra/xray-config";
 
 export interface ServerEntry {
   id: string;
@@ -12,7 +12,12 @@ export interface ServerEntry {
   city?: string;
   latency?: { ms: number; at: number };
   subscriptionId?: string;
+  /** Umbra Cloud: the account API's id for the server this link belongs to */
+  cloudServerId?: string;
 }
+
+/** Umbra Cloud servers are kept like a subscription with this id */
+export const CLOUD = "umbra-cloud";
 
 export interface Subscription {
   id: string;
@@ -22,8 +27,57 @@ export interface Subscription {
   error?: string | null;
 }
 
-/** "auto" = let Xray pick the fastest working server and fail over automatically */
+/**
+ * "auto" = let Xray pick the fastest working server and fail over automatically;
+ * "group:<key>" = one location (every way into one server, failing over between them);
+ * anything else = one entry (Expert mode)
+ */
 export type Selection = string | "auto";
+
+/** "Tokyo · Stealth" → "Tokyo": the server's name without the connection type */
+export const baseName = (name: string): string => stripFlag(name).split(" · ")[0]!.trim() || stripFlag(name);
+
+/** Which location an entry belongs to: its cloud server, or (own servers) its address and name */
+export function groupKey(e: Pick<ServerEntry, "cloudServerId" | "subscriptionId" | "profile">): string {
+  return e.cloudServerId ? `cloud:${e.cloudServerId}` : `${e.subscriptionId ?? "own"}:${e.profile.address}:${baseName(e.profile.name)}`;
+}
+
+export interface ServerGroup {
+  key: string;
+  name: string;
+  countryCode?: string;
+  city?: string;
+  cloud: boolean;
+  entries: ServerEntry[];
+  /** The best measured latency of its entries; -1 if none answered; undefined if not measured */
+  latency?: number;
+}
+
+/** Entries grouped by location, in the order they first appear */
+export function groupServers(servers: ServerEntry[]): ServerGroup[] {
+  const groups = new Map<string, ServerGroup>();
+  for (const s of servers) {
+    const key = groupKey(s);
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, name: baseName(s.profile.name), countryCode: s.countryCode, city: s.city, cloud: !!s.cloudServerId, entries: [] };
+      groups.set(key, g);
+    }
+    g.entries.push(s);
+    g.countryCode ??= s.countryCode;
+    g.city ??= s.city;
+    const ms = s.latency?.ms;
+    if (ms !== undefined) g.latency = g.latency === undefined || g.latency < 0 ? ms : ms >= 0 ? Math.min(g.latency, ms) : g.latency;
+  }
+  return [...groups.values()];
+}
+
+/** Whether a selection still points at something in the list */
+export function selectionExists(servers: ServerEntry[], selected: Selection): boolean {
+  if (selected === "auto") return true;
+  if (selected.startsWith("group:")) return servers.some((s) => `group:${groupKey(s)}` === selected);
+  return servers.some((s) => s.id === selected);
+}
 
 interface ServersState {
   servers: ServerEntry[];
@@ -31,7 +85,11 @@ interface ServersState {
   selected: Selection;
   addFromText: (text: string, subscriptionId?: string) => { added: ServerEntry[]; errors: string[] };
   replaceSubscriptionServers: (subscriptionId: string, text: string) => { count: number; errors: string[] };
+  /** Replaces the Umbra Cloud servers with the account API's current list */
+  replaceCloudServers: (servers: { id: string; links: string[] }[]) => { count: number; errors: string[] };
   remove: (id: string) => void;
+  /** Removes every entry of a location */
+  removeGroup: (key: string) => void;
   rename: (id: string, name: string) => void;
   select: (sel: Selection) => void;
   setLatency: (id: string, ms: number) => void;
@@ -97,17 +155,44 @@ export const useServers = create<ServersState>()(
         });
         set((s) => {
           const servers = [...keep, ...entries];
-          const selected = s.selected === "auto" || servers.some((x) => x.id === s.selected) ? s.selected : "auto";
+          const selected = selectionExists(servers, s.selected) ? s.selected : "auto";
+          return { servers, selected };
+        });
+        return { count: entries.length, errors };
+      },
+
+      replaceCloudServers: (cloud) => {
+        const errors: string[] = [];
+        const old = get().servers.filter((s) => s.subscriptionId === CLOUD);
+        const entries = cloud.flatMap((c) => {
+          const parsed = parseShareLinks(c.links.join("\n"));
+          errors.push(...parsed.errors);
+          return toEntries(parsed.profiles, CLOUD).map((e) => {
+            const prev = old.find((o) => o.cloudServerId === c.id && sameServer(o.profile, e.profile));
+            return prev
+              ? { ...e, id: prev.id, cloudServerId: c.id, countryCode: prev.countryCode ?? e.countryCode, city: prev.city, latency: prev.latency }
+              : { ...e, cloudServerId: c.id };
+          });
+        });
+        set((s) => {
+          const servers = [...s.servers.filter((x) => x.subscriptionId !== CLOUD), ...entries];
+          const selected = selectionExists(servers, s.selected) ? s.selected : "auto";
           return { servers, selected };
         });
         return { count: entries.length, errors };
       },
 
       remove: (id) =>
-        set((s) => ({
-          servers: s.servers.filter((x) => x.id !== id),
-          selected: s.selected === id ? "auto" : s.selected,
-        })),
+        set((s) => {
+          const servers = s.servers.filter((x) => x.id !== id);
+          return { servers, selected: selectionExists(servers, s.selected) ? s.selected : "auto" };
+        }),
+
+      removeGroup: (key) =>
+        set((s) => {
+          const servers = s.servers.filter((x) => groupKey(x) !== key);
+          return { servers, selected: selectionExists(servers, s.selected) ? s.selected : "auto" };
+        }),
 
       rename: (id, name) =>
         set((s) => ({
@@ -159,6 +244,10 @@ function hostOf(url: string) {
 /** The servers that will be used for a connection given the current selection */
 export function activeServers(servers: ServerEntry[], selected: Selection): ServerEntry[] {
   if (selected === "auto") return servers;
+  if (selected.startsWith("group:")) {
+    const group = servers.filter((s) => `group:${groupKey(s)}` === selected);
+    return group.length ? group : servers;
+  }
   const one = servers.find((s) => s.id === selected);
   return one ? [one] : servers;
 }

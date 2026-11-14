@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, Sparkles, Timer } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, ShieldHalf, Sparkles, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { describeProfile, stripFlag } from "@umbra/xray-config";
 import { AnimatedValue } from "../components/AnimatedValue";
@@ -11,8 +11,11 @@ import { readClipboard } from "../lib/clipboard";
 import { formatBytes, formatDuration, gradeLatency, LATENCY_LABEL, maskIp, splitBytes, splitSpeed } from "../lib/format";
 import { haptic } from "../lib/haptics";
 import type { ExitInfo } from "../lib/exitInfo";
+import { crackdownOn, crackdownSentence } from "../lib/account/crackdown";
+import { useCrackdown } from "../store/crackdown";
 import { connect, disconnect, HISTORY_SECONDS, useConnection } from "../store/connection";
-import { activeServers, useServers } from "../store/servers";
+import { activeServers, baseName, groupServers, useServers } from "../store/servers";
+import { useAccount } from "../store/account";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toast";
 import { useUi } from "../store/ui";
@@ -55,20 +58,23 @@ function useView(): EclipseView {
 
 function Hero() {
   const view = useView();
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signup = useConnection((s) => s.purpose === "onboarding");
+  const title = view === "empty" && cloud ? "Get started" : view === "connected" && signup ? "Sign-up connection" : TITLE[view];
   return (
     <div className={`hero hero--${view}`}>
       <Eclipse view={view} onConnect={() => void connect()} onDisconnect={() => void disconnect()} />
       <div className="hero__status">
         <AnimatePresence mode="wait" initial={false}>
           <motion.h1
-            key={TITLE[view]}
+            key={title}
             className={`hero__title hero__title--${view}`}
             initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -10, filter: "blur(6px)" }}
             transition={{ duration: 0.32, ease: EASE_OUT }}
           >
-            {TITLE[view]}
+            {title}
           </motion.h1>
         </AnimatePresence>
         <Whereabouts view={view} />
@@ -79,9 +85,23 @@ function Hero() {
         <>
           <Vitals view={view} />
           <Route view={view} />
+          <CrackdownNote />
         </>
       )}
     </div>
+  );
+}
+
+/** Crackdown mode: one calm sentence on what's going on and that Umbra handles it */
+function CrackdownNote() {
+  const crackdown = useCrackdown((s) => s.crackdown);
+  const now = useNow(crackdown !== null); // so it goes away when the time is up
+  if (!crackdownOn(crackdown, now)) return null;
+  return (
+    <p className="crackdown" role="status">
+      <ShieldHalf size={15} aria-hidden />
+      <span>{crackdownSentence(crackdown)}</span>
+    </p>
   );
 }
 
@@ -93,12 +113,28 @@ function Whereabouts({ view }: { view: EclipseView }) {
   const here = useConnection((s) => s.here);
   const loading = useConnection((s) => s.exitLoading);
   const error = useConnection((s) => s.error);
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signup = useConnection((s) => s.purpose === "onboarding");
 
   let content: React.ReactNode;
   let key: string;
   if (view === "empty") {
     key = "empty";
-    content = <span className="where__note">Paste the links your server printed, and you're ready to go.</span>;
+    content = (
+      <span className="where__note">
+        {cloud
+          ? "Umbra Cloud's servers keep working where VPNs are blocked. Or use your own server."
+          : "Paste the links your server printed, and you're ready to go."}
+      </span>
+    );
+  } else if (signup && (view === "connected" || view === "connecting")) {
+    key = "signup";
+    content = (
+      <span className="where__note">
+        Through a sign-up server: only Umbra's own pages work, just enough to sign up and pay. Your own servers take over
+        once they're ready.
+      </span>
+    );
   } else if (view === "unreachable") {
     key = "unreachable";
     content = <span className="where__note where__note--bad">Nothing gets through. Is the server on, and can this network reach it?</span>;
@@ -148,9 +184,32 @@ function Vitals({ view }: { view: EclipseView }) {
   const down = useConnection((s) => s.speed.down);
   const up = useConnection((s) => s.speed.up);
   const since = useConnection((s) => s.since);
+  const expert = useSettings((s) => s.expert);
   // Unreachable: nothing really moves, so no speeds; it switches back by itself
   const on = view === "connected";
-  const now = useNow(on);
+  const now = useNow(on && expert);
+  // Simple: no numbers at all, just a word on what to do (nothing, once connected)
+  if (!expert) {
+    const hint =
+      view === "connecting"
+        ? "Connecting…"
+        : view === "unreachable"
+          ? "Trying again by itself"
+          : view === "disconnected" || view === "error"
+            ? "Tap to connect"
+            : null;
+    return (
+      <div className="vitals-wrap vitals-wrap--simple">
+        <AnimatePresence mode="wait" initial={false}>
+          {hint && (
+            <motion.p key={hint} className="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
+              {hint}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
 
   return (
     <div className="vitals-wrap">
@@ -219,6 +278,7 @@ function Route({ view }: { view: EclipseView }) {
   const sessionServers = useConnection((s) => s.sessionServers);
   const latency = useConnection((s) => s.latency);
   const go = useUi((s) => s.go);
+  const expert = useSettings((s) => s.expert);
 
   const list = activeServers(servers, selected);
   const auto = selected === "auto" && list.length > 1;
@@ -230,6 +290,8 @@ function Route({ view }: { view: EclipseView }) {
   if (!current) return null;
   const disguise = describeProfile(current.profile).label;
   const showCurrent = !auto || (on && activeTag);
+  const locations = groupServers(servers).length;
+  const quality = on && latency != null ? LATENCY_LABEL[gradeLatency(latency)] : null;
 
   return (
     <motion.button
@@ -251,16 +313,25 @@ function Route({ view }: { view: EclipseView }) {
         </span>
       )}
       <span className="route__text">
-        <span className="route__name">{showCurrent ? stripFlag(current.profile.name) : "Automatic"}</span>
+        <span className="route__name">{showCurrent ? (expert ? stripFlag(current.profile.name) : baseName(current.profile.name)) : "Automatic"}</span>
         <span className="route__meta">
-          {showCurrent ? (
-            <>
-              {auto ? "Automatic · " : ""}
-              <span className="route__disguise">{disguise}</span>
-              {on && latency != null && latency >= 0 ? ` · ${Math.round(latency)} ms` : current.city ? ` · ${current.city}` : ""}
-            </>
+          {expert ? (
+            showCurrent ? (
+              <>
+                {auto ? "Automatic · " : ""}
+                <span className="route__disguise">{disguise}</span>
+                {on && latency != null && latency >= 0 ? ` · ${Math.round(latency)} ms` : current.city ? ` · ${current.city}` : ""}
+              </>
+            ) : (
+              `Picks the fastest of your ${list.length} servers`
+            )
+          ) : // Simple: where, in plain words; speed only when it's a problem
+          quality === "Slow" || quality === "Unreachable" ? (
+            "Slow right now: tap to choose another"
+          ) : auto ? (
+            locations > 1 ? "Fastest location" : "Your location"
           ) : (
-            `Picks the fastest of your ${list.length} servers`
+            "Your location"
           )}
         </span>
       </span>
@@ -269,9 +340,12 @@ function Route({ view }: { view: EclipseView }) {
   );
 }
 
-/** No servers yet: one tap pastes the installer's links */
+/** No servers yet: Umbra Cloud (when this build has it), or one tap pastes the installer's links */
 function FirstRun() {
   const openAdd = useUi((s) => s.openAdd);
+  const openCloud = useUi((s) => s.openCloud);
+  const cloud = useAccount((s) => s.apiUrl.trim() !== "");
+  const signedIn = useAccount((s) => s.token !== null);
   const [busy, setBusy] = useState(false);
 
   const paste = async () => {
@@ -301,6 +375,31 @@ function FirstRun() {
       body: added.length > 1 ? "Automatic mode will use the fastest one." : stripFlag(added[0]!.profile.name),
     });
   };
+
+  if (cloud) {
+    return (
+      <div className="firstrun">
+        <motion.button
+          type="button"
+          className="btn btn--primary firstrun__paste"
+          onClick={() => openCloud(signedIn ? "plans" : "welcome")}
+          whileTap={{ scale: 0.97 }}
+        >
+          <Sparkles size={18} />
+          {signedIn ? "Choose a plan" : "Get Umbra Cloud"}
+        </motion.button>
+        <button type="button" className="btn btn--ghost firstrun__paste" onClick={() => void paste()} disabled={busy}>
+          <ClipboardPaste size={18} />
+          Paste your own server's links
+        </button>
+        {!signedIn && (
+          <button type="button" className="firstrun__alt" onClick={() => openCloud("signin")}>
+            Sign in with an account number
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="firstrun">
@@ -361,6 +460,7 @@ function LatencyBars({ values }: { values: number[] }) {
 }
 
 function Details() {
+  const expert = useSettings((s) => s.expert);
   const samples = useConnection((s) => s.samples);
   const live = useConnection((s) => s.state === "connected");
   const session = useConnection((s) => s.session);
@@ -411,16 +511,20 @@ function Details() {
         </Tile>
         <Tile
           icon={<Gauge size={15} />}
-          label="Latency"
+          label={expert ? "Latency" : "Connection"}
           foot={
-            live && latency != null ? (
+            !expert && live && latency != null ? (
+              <span className="faint">{latency < 0 ? "Not answering" : "Response time"}</span>
+            ) : live && latency != null ? (
               <Pill tone={grade === "excellent" || grade === "good" ? "accent" : grade === "fair" ? "warn" : "danger"}>{LATENCY_LABEL[grade]}</Pill>
             ) : (
               <span className="faint">{live ? "Measuring…" : "Not connected"}</span>
             )
           }
         >
-          {live && latency != null ? (
+          {live && latency != null && !expert ? (
+            <span className={`num tile__word tile__word--${grade}`}>{LATENCY_LABEL[grade]}</span>
+          ) : live && latency != null ? (
             <>
               <AnimatedValue className="num" value={latency} format={(v) => Math.round(v).toString()} />
               <span className="tile__unit">ms</span>
@@ -463,12 +567,13 @@ function Details() {
 
 export function Home() {
   const hasServers = useServers((s) => s.servers.length > 0);
+  const expert = useSettings((s) => s.expert);
   return (
-    <div className={`home ${hasServers ? "" : "home--empty"}`}>
+    <div className={`home ${hasServers ? "" : "home--empty"} ${expert ? "" : "home--simple"}`}>
       <section className="home__hero">
         <Hero />
       </section>
-      {hasServers && (
+      {hasServers && expert && (
         <section className="home__details" aria-label="Details">
           <Details />
         </section>

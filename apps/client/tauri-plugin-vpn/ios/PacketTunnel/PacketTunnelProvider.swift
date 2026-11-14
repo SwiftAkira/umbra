@@ -107,6 +107,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 } else {
                     res["error"] = "Invalid response"
                 }
+            case "httpRequest":
+                var request: [String: Any] = ["url": req["url"] as? String ?? "", "method": req["method"] as? String ?? "GET",
+                                              "headers": req["headers"] as? [String: String] ?? [:]]
+                if let body = req["body"] as? String { request["body"] = body }
+                var err: NSError?
+                let json = (try? JSONSerialization.data(withJSONObject: request)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                let raw = XraybridgeHttpRequest(json, timeout, &err)
+                if let err {
+                    res["error"] = err.localizedDescription
+                } else if let data = raw.data(using: .utf8),
+                          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                    res = obj
+                } else {
+                    res["error"] = "Invalid response"
+                }
             case "logs":
                 res["lines"] = XraybridgeRecentLogs().split(separator: "\n").map(String.init)
             case "version":

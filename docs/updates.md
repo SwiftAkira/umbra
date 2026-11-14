@@ -69,6 +69,16 @@ don't contain the updater yet. Every release after that arrives by itself.
 **Don't lose the private key.** Apps only accept updates signed with it, so a new key means
 everyone has to download the next version by hand once.
 
+**Who gets to use the keys.** Only builds of `main`, `dev` and `v*` tags are signed (with the
+update key, and on Android with the keystore from [mobile.md](mobile.md#android-signing)). Every
+other branch builds the same apps without them: no in-app updates, and an Android app signed with
+a one-off key that won't install over the real one. So whoever can push to `main` or `dev`, or
+push a `v*` tag, can publish something every installed app accepts. Protect those in **Settings →
+Rules → Rulesets**: pull requests with a review for `main` and `dev`, and only the owners may
+create `v*` tags. For more, move the signing secrets into an
+[environment](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment)
+with required reviewers, so each signed build waits for a click.
+
 ## How it works
 
 - The app uses Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/). CI writes the
@@ -79,3 +89,77 @@ everyone has to download the next version by hand once.
 - The release job collects them into `latest.json` (version, release notes, and a download address
   plus signature per platform) and publishes it with the release. Apps look for it at
   `releases/latest/download/latest.json`.
+- What the signature covers: the update package, not `latest.json` or the version in it. Someone
+  who could change the release's files (but doesn't have the key) could therefore offer an older
+  signed build as if it were new; they couldn't offer anything the key never signed. Test builds
+  are signed with the same key, so the same goes for those. Both need write access to the
+  repository's releases, which is why the rules above matter. On Android the system also refuses
+  an older build over a newer one.
+
+## Test builds (the dev branch)
+
+Every push to `dev` builds every app and replaces the
+[`dev-build` pre-release](https://github.com/SwiftAkira/umbra/releases/tag/dev-build) with the new
+installers, so you can try a version before it goes out to everyone.
+
+- **Numbered after the last release:** with 0.1.5 released, test builds are `0.1.6-<run>`, e.g.
+  `0.1.6-42`. Each one is newer than the test build before it.
+- **They update to newer test builds only.** Their updater looks at the `dev-build` pre-release's
+  `latest.json` and `android-update.json` (Android's feed writes it as `0.1.6.42`, the same number
+  with a dot). They're signed with the same keys as releases, so a test build installs straight
+  over the public app.
+- **The public never gets them.** A pre-release is never "latest", so the README's download links
+  and the public apps' update checks (`releases/latest/...`) skip it.
+- **Back to the public version:** install it from the
+  [latest release](https://github.com/SwiftAkira/umbra/releases/latest); a test build never switches
+  back by itself. Once that release is newer than your test build (0.1.6 after 0.1.6-42), it installs
+  over it. To go back to an *older* release, Android needs the app uninstalled first, which removes
+  your servers from it, so keep your links.
+
+Releasing works as before: merge `dev` into `main` with the version bumped and the changelog
+section added, and `main` publishes the release.
+
+## A private source repository
+
+The source can be private while the apps, the website and the installer stay public. Three
+things used to depend on the repository being public; each now has a public home of its own:
+
+| What | Its public home | How |
+| --- | --- | --- |
+| The website, checkout and "add this device" pages | GitHub Pages | Works from a private repository on a paid GitHub plan (Pro or above) |
+| The server installer | `https://swiftakira.github.io/umbra/install.sh` | The website carries a copy of `apps/server/install.sh` from `main` (pages.yml). The install command, `umbra update` and the servers that rotation creates all use that address |
+| Installers, `latest.json`, `android-update.json` | A public repository that holds only releases | Repository variable `UMBRA_RELEASES_REPO` (owner/name) and secret `RELEASES_TOKEN`; apps are built to look for updates there (build.yml) |
+
+Going private, in this order:
+
+1. Make an empty public repository for the releases (for example `umbra-releases`), with a
+   README so it has a first commit, and Issues switched on if you want public bug reports.
+2. Make a fine-grained token (GitHub → Settings → Developer settings) that can only reach that
+   repository, with **Contents: read and write**. Add it here as the secret `RELEASES_TOKEN`, and
+   the repository's name as the variable `UMBRA_RELEASES_REPO`.
+3. Run **Actions → Public guides → Run workflow** once: it copies the licence, the changelog and
+   the three guides the website links to into the public repository (and again whenever they
+   change on `main`).
+4. Publish one release from `main` **while this repository is still public**. It goes to both
+   repositories: apps installed earlier find it at the old address, and from that version on they
+   look at the new one. Push to `dev` too, for the test builds. Give people a few days to update.
+5. Merge to `main` so the website is rebuilt: its download links then lead to the public
+   repository and it serves the installer.
+6. Settings → General → Change visibility → Private. Check Settings → Pages afterwards: the site
+   should still be published.
+
+After that:
+
+- Apps that never updated past step 4 stop being offered updates; they need the next version
+  installed by hand once.
+- A server whose `umbra` tool is older than this change downloads updates from the old address:
+  run the install command from the website on it once (it keeps the server's settings).
+- Builds count against the account's Actions minutes, and macOS minutes count tenfold. A push to
+  `dev` or `main` builds every app (two Macs and the iPhone build among them); pull requests are
+  built once. If the minutes run short, the first things to drop from `dev` are the Intel Mac and
+  iPhone builds.
+- Private vulnerability reports (SECURITY.md) go through GitHub's advisories, which need a
+  public repository: switch them to the public one, or to an email address.
+- What was public stays out there: the repository was public before, and the apps and the
+  installer are public by nature. Private keeps what comes next to yourself, above all the
+  account API and the notes on how the service is run.

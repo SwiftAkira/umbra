@@ -27,6 +27,19 @@ struct HttpGetArgs: Decodable {
     let direct: Bool?
 }
 
+struct HttpRequestArgs: Decodable {
+    let url: String
+    let method: String?
+    let headers: [String: String]?
+    let body: String?
+    let timeoutMs: Int?
+    let direct: Bool?
+}
+
+struct OpenUrlArgs: Decodable {
+    let url: String
+}
+
 struct HapticArgs: Decodable {
     let kind: String
 }
@@ -219,6 +232,53 @@ class VpnPlugin: Plugin {
                 }
             } catch {
                 invoke.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Any request (the account API), through the tunnel while it's up unless `direct`
+    @objc public func httpRequest(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(HttpRequestArgs.self)
+        let timeout = args.timeoutMs ?? 8000
+        let method = (args.method ?? "GET").uppercased()
+        guard ["GET", "POST", "PUT", "PATCH", "DELETE"].contains(method) else {
+            invoke.reject("Method not allowed")
+            return
+        }
+        Task {
+            do {
+                if args.direct != true, await self.isConnected() {
+                    var msg: [String: Any] = ["cmd": "httpRequest", "url": args.url, "method": method,
+                                              "headers": args.headers ?? [:], "timeoutMs": timeout]
+                    if let body = args.body { msg["body"] = body }
+                    let res = try await self.providerRequest(msg, timeout: Double(timeout) / 1000 + 3)
+                    if let err = res["error"] as? String { throw VpnError.failed(err) }
+                    invoke.resolve(HttpResponse(
+                        status: (res["status"] as? NSNumber)?.intValue ?? 0,
+                        body: res["body"] as? String ?? ""))
+                } else {
+                    invoke.resolve(try await self.directRequest(args.url, method: method, headers: args.headers ?? [:],
+                                                                body: args.body, timeoutMs: timeout))
+                }
+            } catch {
+                invoke.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Opens a web page (the checkout) in Safari; https only
+    @objc public func openUrl(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(OpenUrlArgs.self)
+        let s = args.url
+        let allowed = !s.contains(where: { $0.isWhitespace || $0.isNewline })
+            && (s.hasPrefix("https://") || s.hasPrefix("http://127.0.0.1:") || s.hasPrefix("http://localhost:"))
+        guard allowed, let url = URL(string: s) else {
+            invoke.reject("Only https links can be opened")
+            return
+        }
+        DispatchQueue.main.async {
+            UIApplication.shared.open(url, options: [:]) { ok in
+                if ok { invoke.resolve() } else { invoke.reject("Couldn't open the browser") }
             }
         }
     }
@@ -420,9 +480,22 @@ class VpnPlugin: Plugin {
     }
 
     private func directGet(_ urlString: String, timeoutMs: Int) async throws -> HttpResponse {
+        try await directRequest(urlString, method: "GET", headers: [:], body: nil, timeoutMs: timeoutMs)
+    }
+
+    private func directRequest(_ urlString: String, method: String, headers: [String: String], body: String?,
+                               timeoutMs: Int) async throws -> HttpResponse {
         guard let url = URL(string: urlString) else { throw VpnError.failed("Invalid URL") }
+        // Web addresses only (URLSession would also read file: and data: addresses)
+        let scheme = (url.scheme ?? "").lowercased()
+        guard scheme == "https" || scheme == "http" else {
+            throw VpnError.failed("Only http and https addresses can be requested")
+        }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Double(timeoutMs) / 1000)
+        req.httpMethod = method
         req.setValue("umbra", forHTTPHeaderField: "User-Agent")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let body { req.httpBody = Data(body.utf8) }
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(decoding: data.prefix(maxBody), as: UTF8.self)
