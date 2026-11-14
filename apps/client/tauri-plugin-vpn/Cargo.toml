@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-vpn"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "umbra VPN engine: runs Xray-core on desktop, bridges to VpnService / Packet Tunnel on mobile"
 license-file = "../../../LICENSE.md"

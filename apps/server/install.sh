@@ -21,7 +21,7 @@
 #
 set -Eeuo pipefail
 
-UMBRA_VERSION="0.1.4"
+UMBRA_VERSION="0.1.6"
 XRAY_VERSION="v26.10.31"
 # SHA-256 of each Xray download of that version. The installer checks against these and not
 # against a file from the same release, so a release that was changed afterwards is refused.
