@@ -6,13 +6,13 @@ import {
   Cpu,
   Download,
   EyeOff,
-  Code2,
   Laptop,
   Network,
   Power,
   RefreshCw,
   RotateCcw,
   Route,
+  Scale,
   ScrollText,
   Vibrate,
   Wifi,
@@ -25,6 +25,7 @@ import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../stor
 import { CloudCard } from "./Cloud";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
+import { PUBLIC_REPO } from "../lib/publicRepo";
 import { useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
 import "./Settings.css";
@@ -259,10 +260,10 @@ export function Settings() {
         <UpdateRows />
         {s.expert && (
           <Row
-            icon={<Code2 size={17} />}
-            title="Source code"
+            icon={<Scale size={17} />}
+            title="License"
             hint="Free for personal use · PolyForm Noncommercial 1.0.0"
-            onClick={() => void engine.openUrl("https://github.com/SwiftAkira/umbra").catch(() => undefined)}
+            onClick={() => void engine.openUrl(`https://github.com/${PUBLIC_REPO}/blob/main/LICENSE.md`).catch(() => undefined)}
           />
         )}
       </Card>
