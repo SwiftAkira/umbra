@@ -4,7 +4,7 @@
 #
 #   Install on Ubuntu, Debian or Raspberry Pi OS:
 #
-#     curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+#     curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 #
 #   Afterwards, manage it with the `umbra` command (run `sudo umbra help`).
 #
@@ -30,7 +30,11 @@ XRAY_VERSION="v26.10.31"
 XRAY_SHA256_64="e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
 XRAY_SHA256_ARM64="1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
 XRAY_SHA256_ARM32="2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b"
-REPO_RAW="${UMBRA_RAW:-https://raw.githubusercontent.com/SwiftAkira/umbra/main}"
+# Where this tool downloads itself from (first install through a pipe, and "umbra update"): the
+# website's copy. UMBRA_SELF_URL points it elsewhere (UMBRA_RAW, a folder laid out like the
+# repository, still works too).
+SELF_URL="${UMBRA_SELF_URL:-${UMBRA_RAW:+$UMBRA_RAW/apps/server/install.sh}}"
+SELF_URL="${SELF_URL:-https://swiftakira.github.io/umbra/install.sh}"
 
 # Everything below can be overridden from the environment (mostly for testing)
 PREFIX="${UMBRA_PREFIX:-}"
@@ -204,7 +208,7 @@ install_xray() {
 # set, exactly the expected file: from then on it runs as root.
 fetch_self() {
   local to="$1" sum
-  curl -fsSL --retry 3 -o "$to" "$REPO_RAW/apps/server/install.sh"
+  curl -fsSL --retry 3 -o "$to" "$SELF_URL"
   if [[ -n "${UMBRA_INSTALLER_SHA256:-}" ]]; then
     sum="$(sha256sum "$to" | cut -d' ' -f1)"
     if [[ "$sum" != "$UMBRA_INSTALLER_SHA256" ]]; then
@@ -464,7 +468,7 @@ fix_permissions() {
 
 load_state() {
   [[ -f "$STATE" ]] || die "Umbra isn't installed yet. Install it with:
-  curl -fsSL $REPO_RAW/apps/server/install.sh | sudo bash"
+  curl -fsSL $SELF_URL | sudo bash"
   # shellcheck disable=SC1090
   . "$STATE"
 }

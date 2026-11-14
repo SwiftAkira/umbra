@@ -1,8 +1,10 @@
 name: CI
 
+# On main and dev, and on every pull request. Other branches are checked through their pull
+# request (once, not twice), or by hand: Actions → CI → Run workflow.
 on:
   push:
-    branches: ["**"]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 

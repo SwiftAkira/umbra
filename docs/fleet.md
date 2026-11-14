@@ -61,7 +61,7 @@ The long way, step by step:
    your other servers):
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+   curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
    ```
 
 2. Print its settings for the account API, naming the group it goes into:

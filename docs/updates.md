@@ -118,3 +118,48 @@ installers, so you can try a version before it goes out to everyone.
 
 Releasing works as before: merge `dev` into `main` with the version bumped and the changelog
 section added, and `main` publishes the release.
+
+## A private source repository
+
+The source can be private while the apps, the website and the installer stay public. Three
+things used to depend on the repository being public; each now has a public home of its own:
+
+| What | Its public home | How |
+| --- | --- | --- |
+| The website, checkout and "add this device" pages | GitHub Pages | Works from a private repository on a paid GitHub plan (Pro or above) |
+| The server installer | `https://swiftakira.github.io/umbra/install.sh` | The website carries a copy of `apps/server/install.sh` from `main` (pages.yml). The install command, `umbra update` and the servers that rotation creates all use that address |
+| Installers, `latest.json`, `android-update.json` | A public repository that holds only releases | Repository variable `UMBRA_RELEASES_REPO` (owner/name) and secret `RELEASES_TOKEN`; apps are built to look for updates there (build.yml) |
+
+Going private, in this order:
+
+1. Make an empty public repository for the releases (for example `umbra-releases`), with a
+   README so it has a first commit, and Issues switched on if you want public bug reports.
+2. Make a fine-grained token (GitHub → Settings → Developer settings) that can only reach that
+   repository, with **Contents: read and write**. Add it here as the secret `RELEASES_TOKEN`, and
+   the repository's name as the variable `UMBRA_RELEASES_REPO`.
+3. Run **Actions → Public guides → Run workflow** once: it copies the licence, the changelog and
+   the three guides the website links to into the public repository (and again whenever they
+   change on `main`).
+4. Publish one release from `main` **while this repository is still public**. It goes to both
+   repositories: apps installed earlier find it at the old address, and from that version on they
+   look at the new one. Push to `dev` too, for the test builds. Give people a few days to update.
+5. Merge to `main` so the website is rebuilt: its download links then lead to the public
+   repository and it serves the installer.
+6. Settings → General → Change visibility → Private. Check Settings → Pages afterwards: the site
+   should still be published.
+
+After that:
+
+- Apps that never updated past step 4 stop being offered updates; they need the next version
+  installed by hand once.
+- A server whose `umbra` tool is older than this change downloads updates from the old address:
+  run the install command from the website on it once (it keeps the server's settings).
+- Builds count against the account's Actions minutes, and macOS minutes count tenfold. A push to
+  `dev` or `main` builds every app (two Macs and the iPhone build among them); pull requests are
+  built once. If the minutes run short, the first things to drop from `dev` are the Intel Mac and
+  iPhone builds.
+- Private vulnerability reports (SECURITY.md) go through GitHub's advisories, which need a
+  public repository: switch them to the public one, or to an email address.
+- What was public stays out there: the repository was public before, and the apps and the
+  installer are public by nature. Private keeps what comes next to yourself, above all the
+  account API and the notes on how the service is run.

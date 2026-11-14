@@ -338,7 +338,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     linkUrl: env.UMBRA_LINK_URL || (env.UMBRA_CHECKOUT_URL || "https://swiftakira.github.io/umbra/checkout/").replace(/checkout\/?(\?.*)?$/, "link/") || null,
     discordWebhookUrl: discordWebhook(env.DISCORD_WEBHOOK_URL),
     publicUrl: publicUrl(env),
-    installerUrl: env.UMBRA_INSTALLER_URL || "https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh",
+    installerUrl: env.UMBRA_INSTALLER_URL || "https://swiftakira.github.io/umbra/install.sh",
     sshPublicKey: sshKey(env.UMBRA_SSH_PUBLIC_KEY),
     rotateHours: wholeNumber(env, "UMBRA_ROTATE_HOURS", 0, 0, 24 * 30),
     rotateOnBlock: env.UMBRA_ROTATE_ON_BLOCK !== "0",

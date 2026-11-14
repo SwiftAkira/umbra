@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import { publicLinks } from "./src/public-links";
 
 /**
  * A Content-Security-Policy for pages that hold something worth stealing, as a <meta> tag
@@ -17,6 +18,11 @@ const CSP: Record<string, string> = {
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'",
 };
 
+// See src/public-links.ts: with the source private, the pages' GitHub links lead to the public repository
+function publicRepository(): Plugin {
+  return { name: "umbra-public-repo", transformIndexHtml: (html) => publicLinks(html, process.env.UMBRA_PUBLIC_REPO) };
+}
+
 function contentSecurityPolicy(): Plugin {
   return {
     name: "umbra-csp",
@@ -31,7 +37,7 @@ function contentSecurityPolicy(): Plugin {
 // GitHub Pages serves the site from /umbra/; locally it lives at /
 export default defineConfig({
   base: process.env.BASE ?? "/",
-  plugins: [contentSecurityPolicy()],
+  plugins: [publicRepository(), contentSecurityPolicy()],
   build: {
     target: "es2022",
     assetsInlineLimit: 0,
