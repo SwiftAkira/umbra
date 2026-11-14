@@ -41,6 +41,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Refunds and chargebacks | A refunded or charged-back trip pass loses its days; a charged-back subscription ends at once; a refunded subscription is the owners' call (cancel it in Paddle) | Money-back guarantee, and "charge back after the trip" |
 | Signed builds | Only `main`, `dev` and `v*` tags are built with the update key and the Android keystore | Any branch push used to produce builds that installed apps accept as updates |
 | Backup-list keys | The apps can be built with a root key that stays off every server; it vouches for the API's signing key with a certificate that runs out (90 days). One key still works. | Whoever gets into the API server shouldn't be able to sign lists that apps trust for good. **Owners: decide before the first public build**, since the key is in the app |
+| Open or closed source | The source repository goes **private**. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
@@ -301,6 +302,12 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
+0. **Going private** ([updates.md](updates.md), "A private source repository"): the code is
+   ready (the installer on the website, releases to a public repository through
+   `UMBRA_RELEASES_REPO`, builds only where they're needed). The owners' six steps are listed
+   there; the release and guide-copying workflows haven't run for real yet, so watch their first
+   run. Still to do afterwards: a public README for the releases repository, and SECURITY.md's
+   reporting address.
 0. **After the review** ([review-handoff.md](review-handoff.md), "After the review"). For the
    owners to decide:
    - The promise's cap (5 down days a month now), and whether to keep "every day" in its wording.

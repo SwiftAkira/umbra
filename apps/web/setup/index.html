@@ -307,7 +307,7 @@ sudo systemctl restart systemd-logind</code></pre>
               <div class="gstep__body">
                 <p>Copy this one line, paste it into the terminal and press <kbd>Enter</kbd>:</p>
                 <div class="code code--big">
-                  <pre><code>curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash</code></pre>
+                  <pre><code>curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash</code></pre>
                   <button class="code__copy" type="button">Copy</button>
                 </div>
                 <p>It asks for your password once. Here's what you'll see, and what to do at each mark:</p>
@@ -657,7 +657,7 @@ sudo systemctl restart systemd-logind</code></pre>
                 Something else on the server, usually a web server like nginx or apache, uses port 443. Stop it, or
                 install Umbra on port 8443 instead:
               </p>
-              <div class="code code--sm"><pre><code>curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo UMBRA_PORT=8443 bash</code></pre><button class="code__copy" type="button">Copy</button></div>
+              <div class="code code--sm"><pre><code>curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo UMBRA_PORT=8443 bash</code></pre><button class="code__copy" type="button">Copy</button></div>
               <p><span data-only="pc pi">Then forward 8443 instead of 443 in step 4.</span><span data-only="vps">Then allow 8443 instead of 443 in the provider's firewall.</span></p>
             </details>
             <details>

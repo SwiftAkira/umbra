@@ -1,0 +1,57 @@
+name: Public guides
+
+# Only does anything when the source repository is private and releases live in a public one
+# (repository variable UMBRA_RELEASES_REPO, see build.yml). The website and the release notes
+# link to a few guides, the licence and the changelog: those links then lead to the public
+# repository, so the files are copied there whenever they change on main. Nothing else is
+# copied: no code, no notes on how the service is run.
+on:
+  push:
+    branches: [main]
+    paths:
+      - LICENSE.md
+      - NOTICE
+      - CHANGELOG.md
+      - docs/server-setup.md
+      - docs/mobile.md
+      - docs/anti-censorship.md
+      - .github/workflows/public-docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-docs
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    if: vars.UMBRA_RELEASES_REPO != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Copy the guides to the public repository
+        env:
+          THERE: ${{ vars.UMBRA_RELEASES_REPO }}
+          TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN" || { echo "::error::UMBRA_RELEASES_REPO is set but the secret RELEASES_TOKEN isn't"; exit 1; }
+          # The token goes in a header for these two commands only, never into a URL or a config file
+          auth="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "$auth" clone --quiet --depth 1 "https://github.com/${THERE}.git" there
+          mkdir -p there/docs
+          cp LICENSE.md NOTICE CHANGELOG.md there/
+          cp docs/server-setup.md docs/mobile.md docs/anti-censorship.md there/docs/
+          cd there
+          # Links into the private repository lead to the public one instead
+          grep -rlF "github.com/${GITHUB_REPOSITORY}" LICENSE.md NOTICE CHANGELOG.md docs |
+            xargs -r sed -i "s#github\.com/${GITHUB_REPOSITORY}\([^A-Za-z0-9_.-]\|\$\)#github.com/${THERE}\1#g"
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
+          git -c user.name="Umbra" -c user.email="umbra@users.noreply.github.com" commit --quiet -m "Guides from ${GITHUB_SHA::7}"
+          git -c "$auth" push --quiet origin HEAD
+          echo "::notice::Copied the public guides to https://github.com/${THERE}"

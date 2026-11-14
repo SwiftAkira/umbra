@@ -48,7 +48,7 @@ pnpm --filter @umbra/api start                    # http://127.0.0.1:8080
 | `UMBRA_ROTATE_ON_BLOCK` | `0` to stop replacing servers that apps report as blocked (default on) |
 | `UMBRA_DRAIN_MINUTES` | How long a replaced server keeps its customers after leaving the lists (default `45`) |
 | `UMBRA_SSH_PUBLIC_KEY` | Optional. An SSH key put on servers that rotation creates, to log in to them |
-| `UMBRA_INSTALLER_URL` | Where new servers get the installer (default: `apps/server/install.sh` on `main`). It needs `umbra fleet enroll`: until that reaches `main` in a release, use the `dev` branch's copy. Better: a fixed commit, with the next setting. |
+| `UMBRA_INSTALLER_URL` | Where new servers get the installer (default: the website's copy, `https://swiftakira.github.io/umbra/install.sh`, which is `apps/server/install.sh` from `main`). It needs `umbra fleet enroll`: until that reaches `main`, host the `dev` branch's copy somewhere and point this at it. |
 | `UMBRA_INSTALLER_SHA256` | The installer's SHA-256 (`sha256sum install.sh`). With it, a new server runs that exact file as root or nothing; without it, whatever the address serves that day (the API warns at start). See [Rotation](#the-installer-new-servers-run). |
 | `UMBRA_PROMISE_MAX_DOWN_DAYS` | Down days per account and month the promise makes up for without anyone looking (default `5`; `0`: nothing without the owners' OK). See [The promise](#the-promise). |
 | `UMBRA_GROUP_FILL` | How new accounts are put into server groups. `0` (default): the group with the fewest accounts, which shows each new account a different group. `N`: fill one group to N paying accounts before the next, so a run of new sign-ups (a censor harvesting addresses) lands together and sees few groups. See [Built against censors](#built-against-censors). |
@@ -86,16 +86,19 @@ crackdown mode and list accounts that reported outages. Three things have to hol
 ### The installer new servers run
 
 Rotation gives each new server a first-boot script that downloads the installer and runs it as
-root. Left alone, that's "whatever `main` holds at that moment": anyone who can change that file
-(or the branch) runs code on every new server. Pin it:
+root. Left alone, that's "whatever the website serves at that moment": anyone who can change that
+file (or `main`) runs code on every new server. Pin it to the file you've reviewed:
 
 ```bash
-c=$(git rev-parse HEAD)   # a commit you've reviewed
-UMBRA_INSTALLER_URL=https://raw.githubusercontent.com/SwiftAkira/umbra/$c/apps/server/install.sh
-UMBRA_INSTALLER_SHA256=$(curl -fsSL "$UMBRA_INSTALLER_URL" | sha256sum | cut -d ' ' -f 1)
+# In a checkout of the commit you reviewed (what main's website copy is built from):
+UMBRA_INSTALLER_SHA256=$(sha256sum apps/server/install.sh | cut -d ' ' -f 1)
+# Check it's what the website serves right now:
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sha256sum
 ```
 
-The first-boot script then refuses any other file. Update both when the installer changes.
+The first-boot script then refuses any other file. The website's copy changes whenever the
+installer changes on `main`: set the new checksum then, or new servers refuse it and rotation
+reports that they didn't join.
 
 ## Deploy
 

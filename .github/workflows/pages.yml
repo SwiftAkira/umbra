@@ -2,10 +2,13 @@ name: Website
 
 # Builds apps/web and publishes it to GitHub Pages (https://swiftakira.github.io/umbra/).
 # One-time setup: Settings → Pages → Build and deployment → Source: GitHub Actions.
+#
+# The site also carries the server installer (…/install.sh): that address is what people and
+# new fleet servers download it from, and it keeps working when this repository is private.
 on:
   push:
     branches: [main]
-    paths: ["apps/web/**", ".github/workflows/pages.yml"]
+    paths: ["apps/web/**", "apps/server/install.sh", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 # Read-only by default; only the deploy job may publish the site
@@ -37,6 +40,16 @@ jobs:
           # Secrets and variables → Actions → Variables → PADDLE_CLIENT_TOKEN. Without it the
           # page says payments aren't switched on yet.
           VITE_PADDLE_CLIENT_TOKEN: ${{ vars.PADDLE_CLIENT_TOKEN }}
+          # The public repository the pages link to for downloads, docs and issues: this one,
+          # unless releases live elsewhere (see build.yml)
+          UMBRA_PUBLIC_REPO: ${{ vars.UMBRA_RELEASES_REPO }}
+      - name: The server installer, at …/install.sh
+        run: |
+          set -euo pipefail
+          head -n 1 apps/server/install.sh | grep -q '^#!/usr/bin/env bash$\|^#!/bin/bash$'
+          bash -n apps/server/install.sh
+          cp apps/server/install.sh apps/web/dist/install.sh
+          sha256sum apps/web/dist/install.sh
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: apps/web/dist

@@ -1,7 +1,9 @@
 name: Build apps
 
-# Builds every app on every push and keeps the installers as downloadable
-# artifacts (Actions → this run → Artifacts).
+# Builds every app on pushes to main and dev, on pull requests into them, on tags, and by hand
+# (Actions → Build apps → Run workflow, on any branch), and keeps the installers as downloadable
+# artifacts (Actions → this run → Artifacts). Not on every push to every branch: the macOS
+# builds count tenfold against a private repository's minutes.
 #
 # Releasing: bump the version (tauri.conf.json and friends), add its section to
 # CHANGELOG.md and push to main. When main's version has no release yet, this
@@ -17,11 +19,24 @@ name: Build apps
 # Signing: only builds of main, dev and v* tags get the update-signing key and the Android
 # keystore. Every other branch builds the same apps without them (no in-app updates, a
 # one-off Android key), so unreviewed code is never signed as Umbra.
+#
+# Where releases go: this repository, unless the repository variable UMBRA_RELEASES_REPO names
+# another one (owner/name). That is how the source can be private while the apps stay
+# downloadable: a public repository that holds nothing but the releases. It needs the secret
+# RELEASES_TOKEN (a fine-grained token with "Contents: read and write" on that repository only).
+# Apps are then built to look for updates there. While this repository is still public, releases
+# go to both, so apps installed earlier find the version that knows the new address
+# (docs/updates.md, "A private source repository").
 on:
   push:
-    branches: ["**"]
+    branches: [main, dev]
     tags: ["v*"]
     # the website has its own workflow (pages.yml); the API, the server tool and docs aren't in the apps
+    paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "apps/server/**", "docs/**", "CLAUDE.md"]
+  # A pull request is built once (unsigned, nothing published), so a platform it breaks shows
+  # up before it reaches dev
+  pull_request:
+    branches: [main, dev]
     paths-ignore: ["apps/web/**", ".github/workflows/pages.yml", "apps/api/**", "apps/server/**", "docs/**", "CLAUDE.md"]
   workflow_dispatch:
 
@@ -35,6 +50,10 @@ concurrency:
 # job (below) may publish.
 permissions:
   contents: read
+
+env:
+  # Where the apps are published and look for updates (owner/name)
+  RELEASES_REPO: ${{ vars.UMBRA_RELEASES_REPO || github.repository }}
 
 jobs:
   version:
@@ -167,9 +186,9 @@ jobs:
         run: |
           if [ "$HAVE_SIGNING_KEY" = true ] && [ -n "$UPDATER_PUBKEY" ]; then
             # Test builds look for newer test builds; everything else for the public release
-            feed="https://github.com/SwiftAkira/umbra/releases/latest/download/latest.json"
+            feed="https://github.com/$RELEASES_REPO/releases/latest/download/latest.json"
             if [ "$DEV_BUILD" = true ]; then
-              feed="https://github.com/SwiftAkira/umbra/releases/download/dev-build/latest.json"
+              feed="https://github.com/$RELEASES_REPO/releases/download/dev-build/latest.json"
             fi
             # The public key and where to look go into the app; the private key signs the packages
             jq -n --arg key "$UPDATER_PUBKEY" --arg feed "$feed" '{
@@ -363,8 +382,8 @@ jobs:
       - name: Build release APK
         working-directory: apps/client
         env:
-          # Test builds update from the dev-build pre-release; empty means the public feed
-          VITE_ANDROID_FEED: ${{ needs.version.outputs.dev == 'true' && 'https://github.com/SwiftAkira/umbra/releases/download/dev-build/android-update.json' || '' }}
+          # Test builds update from the dev-build pre-release, everything else from the latest release
+          VITE_ANDROID_FEED: https://github.com/${{ env.RELEASES_REPO }}/releases/${{ needs.version.outputs.dev == 'true' && 'download/dev-build' || 'latest/download' }}/android-update.json
           VITE_UMBRA_API: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_API_URL_DEV || vars.UMBRA_API_URL }}
           VITE_UMBRA_ONBOARDING: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_ONBOARDING_LINKS_DEV || vars.UMBRA_ONBOARDING_LINKS }}
           VITE_UMBRA_LIST_KEY: ${{ needs.version.outputs.dev == 'true' && vars.UMBRA_LIST_KEY_DEV || vars.UMBRA_LIST_KEY }}
@@ -517,7 +536,7 @@ jobs:
             {
               echo "**Test build $DEV_VERSION** from the \`dev\` branch (commit ${GITHUB_SHA::7}), for trying out before a release."
               echo
-              echo "Installed from here, the apps update themselves to newer test builds only. To go back to the public version, install it from the [latest release](https://github.com/${GITHUB_REPOSITORY}/releases/latest)."
+              echo "Installed from here, the apps update themselves to newer test builds only. To go back to the public version, install it from the [latest release](https://github.com/${RELEASES_REPO}/releases/latest)."
               echo
               echo "## Changes since ${last:-the first release}"
               echo
@@ -547,6 +566,10 @@ jobs:
 
           Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
           EOF
+          # With releases in another repository, the notes' links to the guides lead there too
+          if [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+            sed -i "s#github\.com/${GITHUB_REPOSITORY}\([^A-Za-z0-9_.-]\|\$\)#github.com/${RELEASES_REPO}\1#g" notes.md
+          fi
       - name: Update manifest for the apps (latest.json)
         run: |
           set -euo pipefail
@@ -554,7 +577,7 @@ jobs:
             echo "::notice::No signed update packages, so no latest.json: installed apps won't be offered this release"
             exit 0
           fi
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          base="https://github.com/${RELEASES_REPO}/releases/download/${TAG}"
           platforms='{}'
           # add <platform keys> <artifact> <file pattern> <published name>
           add() {
@@ -585,14 +608,16 @@ jobs:
           apk=out/Umbra-Android.apk
           # Test builds as 0.1.6.42: the feed only takes plain numbers, and compares them the same way
           jq -n --arg v "${DEV_FEED_VERSION:-${TAG#v}}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes notes.md \
-            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Umbra-Android.apk" \
+            --arg url "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/Umbra-Android.apk" \
             --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {android: {url: $url, sha256: $sha, size: $size}}}' \
             > out/android-update.json
           jq '{version, android: .platforms.android | {url, size}}' out/android-update.json
           (cd out && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
+      # Published here unless releases live elsewhere and this repository is private (nobody
+      # could download them); while it is still public, here as well as there
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        if: env.DEV_BUILD != 'true'
+        if: env.DEV_BUILD != 'true' && (vars.UMBRA_RELEASES_REPO == '' || !github.event.repository.private)
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
@@ -600,15 +625,39 @@ jobs:
           body_path: notes.md
           files: out/*
           make_latest: true
+      - name: Publish to the releases repository
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: env.DEV_BUILD != 'true' && vars.UMBRA_RELEASES_REPO != ''
+        with:
+          repository: ${{ vars.UMBRA_RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ env.TAG }}
+          name: Umbra ${{ env.TAG }}
+          body_path: notes.md
+          files: out/*
+          make_latest: true
       - name: Replace the dev-build pre-release
         if: env.DEV_BUILD == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          HERE_TOKEN: ${{ github.token }}
+          THERE: ${{ vars.UMBRA_RELEASES_REPO }}
+          THERE_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           # One rolling pre-release, so its download links never change. A pre-release is
           # never "latest": the public links and the public apps' update checks skip it.
-          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Umbra test build $DEV_VERSION" --notes-file notes.md --prerelease --latest=false
-          echo "::notice::Published https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG"
+          publish() { # <repository> <token> [--target <commit>]
+            local repo="$1"
+            export GH_TOKEN="$2"
+            shift 2
+            gh release delete "$TAG" --repo "$repo" --cleanup-tag --yes 2>/dev/null || true
+            gh release create "$TAG" out/* --repo "$repo" "$@" \
+              --title "Umbra test build $DEV_VERSION" --notes-file notes.md --prerelease --latest=false
+            echo "::notice::Published https://github.com/$repo/releases/tag/$TAG"
+          }
+          if [ -z "$THERE" ] || [ "$PRIVATE" != true ]; then publish "$GITHUB_REPOSITORY" "$HERE_TOKEN" --target "$GITHUB_SHA"; fi
+          if [ -n "$THERE" ]; then
+            test -n "$THERE_TOKEN" || { echo "::error::UMBRA_RELEASES_REPO is set but the secret RELEASES_TOKEN isn't"; exit 1; }
+            publish "$THERE" "$THERE_TOKEN"
+          fi

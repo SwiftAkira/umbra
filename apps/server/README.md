@@ -4,7 +4,7 @@ One script that installs a private, hard-to-block VPN server and then becomes th
 command for managing it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SwiftAkira/umbra/main/apps/server/install.sh | sudo bash
+curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash
 ```
 
 **New to this? Follow the [interactive setup guide](https://swiftakira.github.io/umbra/setup/)** or the
