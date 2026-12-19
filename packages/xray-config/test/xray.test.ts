@@ -51,6 +51,16 @@ describe.skipIf(!bin)("generated configs pass `xray run -test`", () => {
   }
 
   for (const [target, platform] of targets) {
+    it(`the user's own sites: ${target} (${platform})`, () => {
+      const profiles = [LINKS.reality, LINKS.hy2].map((l) => parseShareLink(l));
+      const cfg = buildClientConfig(
+        opts({ profiles, target, platform, proxySites: ["bilibili.com", "youtube.com"], directSites: ["example.org", "中国.中国"] }),
+      );
+      expect(xrayTest(`sites-${target}-${platform}`, cfg)).toMatch(/Configuration OK/);
+    });
+  }
+
+  for (const [target, platform] of targets) {
     it(`automatic failover: ${target} (${platform})`, () => {
       const profiles = [LINKS.reality, LINKS.xhttpReality, LINKS.hy2, LINKS.cdnWs].map((l) => parseShareLink(l));
       const out = xrayTest(`auto-${target}-${platform}`, buildClientConfig(opts({ profiles, target, platform })));

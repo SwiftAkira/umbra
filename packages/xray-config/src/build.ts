@@ -1,4 +1,5 @@
 import { TAGS, type BuildOptions, type ProxyProfile } from "./types";
+import { siteMatchers } from "./sites";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -322,6 +323,12 @@ function buildDns(o: BuildOptions): Json {
   // Server hostnames are resolved directly (they must be reachable before the tunnel exists)
   if (serverDomains.length)
     servers.push({ address: domestic, domains: serverDomains.map((d) => `full:${d}`), skipFallback: true });
+  // The user's own sites: through-the-VPN ones are looked up through the tunnel even when they're
+  // Chinese, direct ones at home, so they get the servers nearest to where they connect from
+  const proxySites = siteMatchers(o.proxySites);
+  const directSites = siteMatchers(o.directSites);
+  if (proxySites.length) servers.push({ address: remote, domains: proxySites, skipFallback: true });
+  if (directSites.length) servers.push({ address: domestic, domains: directSites, skipFallback: true });
   if (o.routing === "smart")
     servers.push({ address: domestic, domains: ["geosite:cn"], expectedIPs: ["geoip:cn"], skipFallback: true });
   servers.push(remote);
@@ -339,6 +346,11 @@ function buildRouting(o: BuildOptions, toProxy: Json): Json {
   rules.push({ inboundTag: [TAGS.dnsInternal], ...toProxy });
   rules.push({ ip: ["geoip:private"], outboundTag: TAGS.direct });
   if (o.blockAds) rules.push({ domain: ["geosite:category-ads-all"], outboundTag: TAGS.block });
+  // The user's own sites come before Smart routing; through-the-VPN first, so it wins a tie
+  const proxySites = siteMatchers(o.proxySites);
+  const directSites = siteMatchers(o.directSites);
+  if (proxySites.length) rules.push({ domain: proxySites, ...toProxy });
+  if (directSites.length) rules.push({ domain: directSites, outboundTag: TAGS.direct });
   if (o.routing === "smart") {
     rules.push({ domain: ["geosite:cn"], outboundTag: TAGS.direct });
     rules.push({ ip: ["geoip:cn"], outboundTag: TAGS.direct });

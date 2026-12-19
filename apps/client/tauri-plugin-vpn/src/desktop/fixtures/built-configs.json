@@ -2669,5 +2669,1029 @@
     "enableConcurrency": true
    }
   }
+ },
+ {
+  "mode": "proxy",
+  "config": {
+   "log": {
+    "loglevel": "warning",
+    "access": "none"
+   },
+   "dns": {
+    "tag": "dns-internal",
+    "queryStrategy": "UseIPv4",
+    "servers": [
+     {
+      "address": "223.5.5.5",
+      "domains": [
+       "full:home.example.net",
+       "full:cdn.example.com",
+       "full:trojan.example.com",
+       "full:vm.example.com"
+      ],
+      "skipFallback": true
+     },
+     {
+      "address": "https://1.1.1.1/dns-query",
+      "domains": [
+       "domain:bilibili.com"
+      ],
+      "skipFallback": true
+     },
+     {
+      "address": "223.5.5.5",
+      "domains": [
+       "domain:example.org"
+      ],
+      "skipFallback": true
+     },
+     {
+      "address": "223.5.5.5",
+      "domains": [
+       "geosite:cn"
+      ],
+      "expectedIPs": [
+       "geoip:cn"
+      ],
+      "skipFallback": true
+     },
+     "https://1.1.1.1/dns-query"
+    ]
+   },
+   "inbounds": [
+    {
+     "tag": "socks-in",
+     "protocol": "socks",
+     "listen": "127.0.0.1",
+     "port": 10808,
+     "settings": {
+      "udp": true,
+      "auth": "noauth"
+     },
+     "sniffing": {
+      "enabled": true,
+      "destOverride": [
+       "http",
+       "tls",
+       "quic"
+      ],
+      "routeOnly": false
+     }
+    },
+    {
+     "tag": "http-in",
+     "protocol": "http",
+     "listen": "127.0.0.1",
+     "port": 10809,
+     "settings": {},
+     "sniffing": {
+      "enabled": true,
+      "destOverride": [
+       "http",
+       "tls",
+       "quic"
+      ],
+      "routeOnly": false
+     }
+    }
+   ],
+   "outbounds": [
+    {
+     "tag": "proxy-0",
+     "protocol": "vless",
+     "settings": {
+      "address": "198.51.100.7",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none",
+      "flow": "xtls-rprx-vision"
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "reality",
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179",
+       "spiderX": "/"
+      }
+     }
+    },
+    {
+     "tag": "proxy-1",
+     "protocol": "vless",
+     "settings": {
+      "address": "home.example.net",
+      "port": 8443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "reality",
+      "xhttpSettings": {
+       "path": "/api",
+       "mode": "auto",
+       "xmux": {
+        "maxConcurrency": "16-32",
+        "cMaxReuseTimes": "64-128",
+        "hMaxRequestTimes": "600-900",
+        "hMaxReusableSecs": "300-2700"
+       }
+      },
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-2",
+     "protocol": "vless",
+     "settings": {
+      "address": "cdn.example.com",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "ws",
+      "security": "tls",
+      "wsSettings": {
+       "path": "/ws?ed=2048",
+       "host": "cdn.example.com"
+      },
+      "tlsSettings": {
+       "serverName": "cdn.example.com",
+       "fingerprint": "chrome",
+       "alpn": [
+        "h2",
+        "http/1.1"
+       ]
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-3",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "198.51.100.7",
+      "port": 443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "www.bing.com",
+       "alpn": [
+        "h3"
+       ]
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "correct-horse-battery"
+      },
+      "finalmask": {
+       "udp": [
+        {
+         "type": "salamander",
+         "settings": {
+          "password": "staple"
+         }
+        },
+        {
+         "type": "udphop",
+         "settings": {
+          "mode": "intervalLocal,intervalRemote",
+          "interval": "10-30",
+          "remotePorts": "20000-50000"
+         }
+        }
+       ],
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-4",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "198.51.100.7",
+      "port": 443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "www.bing.com",
+       "alpn": [
+        "h3"
+       ],
+       "pinnedPeerCertSha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "pw"
+      },
+      "finalmask": {
+       "udp": [
+        {
+         "type": "salamander",
+         "settings": {
+          "password": "x"
+         }
+        }
+       ],
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-5",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "2001:db8::1",
+      "port": 8443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "example.com",
+       "alpn": [
+        "h3"
+       ]
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "pass"
+      },
+      "finalmask": {
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-6",
+     "protocol": "trojan",
+     "settings": {
+      "address": "trojan.example.com",
+      "port": 443,
+      "password": "s3cret"
+     },
+     "streamSettings": {
+      "network": "grpc",
+      "security": "tls",
+      "grpcSettings": {
+       "serviceName": "tun",
+       "multiMode": true
+      },
+      "tlsSettings": {
+       "serverName": "trojan.example.com",
+       "fingerprint": "chrome"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-7",
+     "protocol": "shadowsocks",
+     "settings": {
+      "address": "198.51.100.9",
+      "port": 8388,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "ZHVtbXlrZXlkdW1teWtleQ==",
+      "uot": true
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "none"
+     }
+    },
+    {
+     "tag": "proxy-8",
+     "protocol": "shadowsocks",
+     "settings": {
+      "address": "198.51.100.9",
+      "port": 8389,
+      "method": "aes-256-gcm",
+      "password": "password",
+      "uot": true
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "none"
+     }
+    },
+    {
+     "tag": "proxy-9",
+     "protocol": "vmess",
+     "settings": {
+      "address": "vm.example.com",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "security": "auto"
+     },
+     "streamSettings": {
+      "network": "ws",
+      "security": "tls",
+      "wsSettings": {
+       "path": "/vm",
+       "host": "vm.example.com"
+      },
+      "tlsSettings": {
+       "serverName": "vm.example.com",
+       "fingerprint": "chrome"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-10",
+     "protocol": "vless",
+     "settings": {
+      "address": "home.example.net",
+      "port": 8443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "reality",
+      "xhttpSettings": {
+       "path": "/api",
+       "mode": "auto",
+       "extra": {
+        "xPaddingBytes": "100-200",
+        "downloadSettings": {
+         "address": "203.0.113.9",
+         "port": 443,
+         "network": "xhttp",
+         "security": "tls"
+        },
+        "xmux": {
+         "maxConcurrency": "16-32",
+         "cMaxReuseTimes": "64-128",
+         "hMaxRequestTimes": "600-900",
+         "hMaxReusableSecs": "300-2700"
+        }
+       }
+      },
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "direct",
+     "protocol": "freedom",
+     "settings": {},
+     "streamSettings": {
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "block",
+     "protocol": "blackhole",
+     "settings": {}
+    }
+   ],
+   "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+     {
+      "inboundTag": [
+       "dns-internal"
+      ],
+      "ip": [
+       "223.5.5.5"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "inboundTag": [
+       "dns-internal"
+      ],
+      "balancerTag": "auto"
+     },
+     {
+      "ip": [
+       "geoip:private"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "domain": [
+       "geosite:category-ads-all"
+      ],
+      "outboundTag": "block"
+     },
+     {
+      "domain": [
+       "domain:bilibili.com"
+      ],
+      "balancerTag": "auto"
+     },
+     {
+      "domain": [
+       "domain:example.org"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "domain": [
+       "geosite:cn"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "ip": [
+       "geoip:cn"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "network": "tcp,udp",
+      "balancerTag": "auto"
+     }
+    ],
+    "balancers": [
+     {
+      "tag": "auto",
+      "selector": [
+       "proxy-"
+      ],
+      "strategy": {
+       "type": "leastPing"
+      },
+      "fallbackTag": "proxy-0"
+     }
+    ]
+   },
+   "stats": {},
+   "policy": {
+    "levels": {
+     "0": {
+      "handshake": 6,
+      "connIdle": 300,
+      "uplinkOnly": 1,
+      "downlinkOnly": 1
+     }
+    },
+    "system": {
+     "statsOutboundUplink": true,
+     "statsOutboundDownlink": true
+    }
+   },
+   "metrics": {
+    "tag": "metrics",
+    "listen": "127.0.0.1:10813"
+   },
+   "observatory": {
+    "subjectSelector": [
+     "proxy-"
+    ],
+    "probeURL": "https://www.gstatic.com/generate_204",
+    "probeInterval": "30s",
+    "enableConcurrency": true
+   }
+  }
+ },
+ {
+  "mode": "tun",
+  "config": {
+   "log": {
+    "loglevel": "warning",
+    "access": "none"
+   },
+   "dns": {
+    "tag": "dns-internal",
+    "queryStrategy": "UseIPv4",
+    "servers": [
+     {
+      "address": "223.5.5.5",
+      "domains": [
+       "full:home.example.net",
+       "full:cdn.example.com",
+       "full:trojan.example.com",
+       "full:vm.example.com"
+      ],
+      "skipFallback": true
+     },
+     {
+      "address": "223.5.5.5",
+      "domains": [
+       "domain:example.org",
+       "domain:example.net"
+      ],
+      "skipFallback": true
+     },
+     "https://1.1.1.1/dns-query"
+    ]
+   },
+   "inbounds": [
+    {
+     "tag": "tun-in",
+     "protocol": "tun",
+     "settings": {
+      "mtu": 1500,
+      "gateway": [
+       "172.19.0.1/30"
+      ],
+      "dns": [
+       "172.19.0.2"
+      ],
+      "autoSystemRoutingTable": [
+       "0.0.0.0/0",
+       "::/0"
+      ],
+      "autoOutboundsInterface": "auto"
+     },
+     "sniffing": {
+      "enabled": true,
+      "destOverride": [
+       "http",
+       "tls",
+       "quic"
+      ],
+      "routeOnly": false
+     }
+    },
+    {
+     "tag": "socks-in",
+     "protocol": "socks",
+     "listen": "127.0.0.1",
+     "port": 10808,
+     "settings": {
+      "udp": true,
+      "auth": "noauth"
+     },
+     "sniffing": {
+      "enabled": true,
+      "destOverride": [
+       "http",
+       "tls",
+       "quic"
+      ],
+      "routeOnly": false
+     }
+    }
+   ],
+   "outbounds": [
+    {
+     "tag": "proxy-0",
+     "protocol": "vless",
+     "settings": {
+      "address": "198.51.100.7",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none",
+      "flow": "xtls-rprx-vision"
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "reality",
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179",
+       "spiderX": "/"
+      }
+     }
+    },
+    {
+     "tag": "proxy-1",
+     "protocol": "vless",
+     "settings": {
+      "address": "home.example.net",
+      "port": 8443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "reality",
+      "xhttpSettings": {
+       "path": "/api",
+       "mode": "auto",
+       "xmux": {
+        "maxConcurrency": "16-32",
+        "cMaxReuseTimes": "64-128",
+        "hMaxRequestTimes": "600-900",
+        "hMaxReusableSecs": "300-2700"
+       }
+      },
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-2",
+     "protocol": "vless",
+     "settings": {
+      "address": "cdn.example.com",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "ws",
+      "security": "tls",
+      "wsSettings": {
+       "path": "/ws?ed=2048",
+       "host": "cdn.example.com"
+      },
+      "tlsSettings": {
+       "serverName": "cdn.example.com",
+       "fingerprint": "chrome",
+       "alpn": [
+        "h2",
+        "http/1.1"
+       ]
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-3",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "198.51.100.7",
+      "port": 443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "www.bing.com",
+       "alpn": [
+        "h3"
+       ]
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "correct-horse-battery"
+      },
+      "finalmask": {
+       "udp": [
+        {
+         "type": "salamander",
+         "settings": {
+          "password": "staple"
+         }
+        },
+        {
+         "type": "udphop",
+         "settings": {
+          "mode": "intervalLocal,intervalRemote",
+          "interval": "10-30",
+          "remotePorts": "20000-50000"
+         }
+        }
+       ],
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-4",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "198.51.100.7",
+      "port": 443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "www.bing.com",
+       "alpn": [
+        "h3"
+       ],
+       "pinnedPeerCertSha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "pw"
+      },
+      "finalmask": {
+       "udp": [
+        {
+         "type": "salamander",
+         "settings": {
+          "password": "x"
+         }
+        }
+       ],
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-5",
+     "protocol": "hysteria",
+     "settings": {
+      "version": 2,
+      "address": "2001:db8::1",
+      "port": 8443
+     },
+     "streamSettings": {
+      "network": "hysteria",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "example.com",
+       "alpn": [
+        "h3"
+       ]
+      },
+      "hysteriaSettings": {
+       "version": 2,
+       "auth": "pass"
+      },
+      "finalmask": {
+       "quicParams": {
+        "congestion": "bbr"
+       }
+      }
+     }
+    },
+    {
+     "tag": "proxy-6",
+     "protocol": "trojan",
+     "settings": {
+      "address": "trojan.example.com",
+      "port": 443,
+      "password": "s3cret"
+     },
+     "streamSettings": {
+      "network": "grpc",
+      "security": "tls",
+      "grpcSettings": {
+       "serviceName": "tun",
+       "multiMode": true
+      },
+      "tlsSettings": {
+       "serverName": "trojan.example.com",
+       "fingerprint": "chrome"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-7",
+     "protocol": "shadowsocks",
+     "settings": {
+      "address": "198.51.100.9",
+      "port": 8388,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "ZHVtbXlrZXlkdW1teWtleQ==",
+      "uot": true
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "none"
+     }
+    },
+    {
+     "tag": "proxy-8",
+     "protocol": "shadowsocks",
+     "settings": {
+      "address": "198.51.100.9",
+      "port": 8389,
+      "method": "aes-256-gcm",
+      "password": "password",
+      "uot": true
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "none"
+     }
+    },
+    {
+     "tag": "proxy-9",
+     "protocol": "vmess",
+     "settings": {
+      "address": "vm.example.com",
+      "port": 443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "security": "auto"
+     },
+     "streamSettings": {
+      "network": "ws",
+      "security": "tls",
+      "wsSettings": {
+       "path": "/vm",
+       "host": "vm.example.com"
+      },
+      "tlsSettings": {
+       "serverName": "vm.example.com",
+       "fingerprint": "chrome"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "proxy-10",
+     "protocol": "vless",
+     "settings": {
+      "address": "home.example.net",
+      "port": 8443,
+      "id": "2b7e1516-28ae-4d2a-a6ab-f7158809cf4f",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "reality",
+      "xhttpSettings": {
+       "path": "/api",
+       "mode": "auto",
+       "extra": {
+        "xPaddingBytes": "100-200",
+        "downloadSettings": {
+         "address": "203.0.113.9",
+         "port": 443,
+         "network": "xhttp",
+         "security": "tls"
+        },
+        "xmux": {
+         "maxConcurrency": "16-32",
+         "cMaxReuseTimes": "64-128",
+         "hMaxRequestTimes": "600-900",
+         "hMaxReusableSecs": "300-2700"
+        }
+       }
+      },
+      "realitySettings": {
+       "serverName": "www.microsoft.com",
+       "fingerprint": "chrome",
+       "password": "Gx2uCxs8bLnS3T2y0nQ1u2Pq9Gm3L9B4PZ1t3O5hVkM",
+       "shortId": "6ba85179"
+      },
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "direct",
+     "protocol": "freedom",
+     "settings": {},
+     "streamSettings": {
+      "sockopt": {
+       "domainStrategy": "UseIPv4v6"
+      }
+     }
+    },
+    {
+     "tag": "block",
+     "protocol": "blackhole",
+     "settings": {}
+    },
+    {
+     "tag": "dns-out",
+     "protocol": "dns",
+     "settings": {}
+    }
+   ],
+   "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+     {
+      "inboundTag": [
+       "tun-in"
+      ],
+      "port": "53",
+      "outboundTag": "dns-out"
+     },
+     {
+      "inboundTag": [
+       "dns-internal"
+      ],
+      "ip": [
+       "223.5.5.5"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "inboundTag": [
+       "dns-internal"
+      ],
+      "balancerTag": "auto"
+     },
+     {
+      "ip": [
+       "geoip:private"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "domain": [
+       "geosite:category-ads-all"
+      ],
+      "outboundTag": "block"
+     },
+     {
+      "domain": [
+       "domain:example.org",
+       "domain:example.net"
+      ],
+      "outboundTag": "direct"
+     },
+     {
+      "network": "tcp,udp",
+      "balancerTag": "auto"
+     }
+    ],
+    "balancers": [
+     {
+      "tag": "auto",
+      "selector": [
+       "proxy-"
+      ],
+      "strategy": {
+       "type": "leastPing"
+      },
+      "fallbackTag": "proxy-0"
+     }
+    ]
+   },
+   "stats": {},
+   "policy": {
+    "levels": {
+     "0": {
+      "handshake": 6,
+      "connIdle": 300,
+      "uplinkOnly": 1,
+      "downlinkOnly": 1
+     }
+    },
+    "system": {
+     "statsOutboundUplink": true,
+     "statsOutboundDownlink": true
+    }
+   },
+   "metrics": {
+    "tag": "metrics",
+    "listen": "127.0.0.1:10813"
+   },
+   "observatory": {
+    "subjectSelector": [
+     "proxy-"
+    ],
+    "probeURL": "https://www.gstatic.com/generate_204",
+    "probeInterval": "30s",
+    "enableConcurrency": true
+   }
+  }
  }
 ]

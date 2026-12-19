@@ -119,6 +119,13 @@ export interface BuildOptions {
   logLevel?: "debug" | "info" | "warning" | "error" | "none";
   /** URL used for latency probes in automatic mode */
   probeUrl?: string;
+  /**
+   * The user's own rules, whatever the routing mode: websites that always connect directly, and
+   * websites that always go through the VPN (names as normalizeSite() gives them; each covers its
+   * subdomains). Through-the-VPN wins when both match.
+   */
+  directSites?: string[];
+  proxySites?: string[];
 }
 
 /** Tags used inside generated configs. Native code relies on these. */
