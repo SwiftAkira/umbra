@@ -13,8 +13,8 @@ pnpm fetch-core              # Xray binary + geo rules + (Windows) Wintun for th
 pnpm tauri dev               # the real desktop app
 ```
 
-`fetch-core` downloads the pinned Xray release (`v26.10.31`), [Loyalsoldier's](https://github.com/Loyalsoldier/v2ray-rules-dat)
-China-tuned `geoip.dat`/`geosite.dat` and, on Windows, [Wintun](https://www.wintun.net). Every file is
+`fetch-core` downloads the pinned Xray release (`v26.11.9`), [Loyalsoldier's](https://github.com/Loyalsoldier/v2ray-rules-dat)
+China-tuned `geoip.dat`/`geosite.dat` (a pinned release too, `GEO_RELEASE` in the script) and, on Windows, [Wintun](https://www.wintun.net). Every file is
 checked against its SHA-256. Use `--target <rust-triple>` to fetch for another platform (e.g. when
 building a universal macOS app).
 

@@ -21,7 +21,7 @@ React UI ──invoke──▶ tauri-plugin-vpn (Rust)
 - **iOS**: Apple only allows VPNs inside a **Network Extension** (`PacketTunnel`). It is a
   separate process that iOS limits to about **50 MB of memory**. The app controls it through
   `NETunnelProviderManager` and asks it for stats with `sendProviderMessage`.
-- Both embed Xray-core **v26.10.31** through the Go wrapper in
+- Both embed Xray-core **v26.11.9** through the Go wrapper in
   [`apps/client/native/xraybridge`](../apps/client/native/xraybridge).
 
 ---

@@ -22,19 +22,23 @@
 set -Eeuo pipefail
 
 UMBRA_VERSION="0.1.7"
-XRAY_VERSION="v26.10.31"
+XRAY_VERSION="v26.11.9"
 # SHA-256 of each Xray download of that version. The installer checks against these and not
 # against a file from the same release, so a release that was changed afterwards is refused.
 # When XRAY_VERSION changes, copy the new ones from the release's .dgst files
 # (apps/server/test/e2e.sh checks all three against the release).
-XRAY_SHA256_64="e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
-XRAY_SHA256_ARM64="1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
-XRAY_SHA256_ARM32="2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b"
+XRAY_SHA256_64="b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+XRAY_SHA256_ARM64="64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be"
+XRAY_SHA256_ARM32="19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3"
 # Where this tool downloads itself from (first install through a pipe, and "umbra update"): the
 # website's copy. UMBRA_SELF_URL points it elsewhere (UMBRA_RAW, a folder laid out like the
 # repository, still works too).
 SELF_URL="${UMBRA_SELF_URL:-${UMBRA_RAW:+$UMBRA_RAW/apps/server/install.sh}}"
 SELF_URL="${SELF_URL:-https://swiftakira.github.io/umbra/install.sh}"
+# The file this tool runs from, if it runs from one. Decided here: inside functions bash names a
+# script read from a pipe "main" (and "environment" under bash -c), which is no file of ours.
+SELF_FILE=""
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" == "$0" && -f "$0" ]]; then SELF_FILE="$(readlink -f "$0")"; fi
 
 # Everything below can be overridden from the environment (mostly for testing)
 PREFIX="${UMBRA_PREFIX:-}"
@@ -79,11 +83,12 @@ CDN_UNIT="$PREFIX/etc/systemd/system/umbra-cdn.service"
 CF_RANGES_V4="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22"
 CF_RANGES_V6="2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
-# REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
-# The installer tries them in random order so not every Umbra server looks the same.
+# REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, and none that
+# Xray warns about (risky_target: Apple, iCloud, Microsoft, .cn/.ru/.ir). The installer tries
+# them in random order so not every Umbra server looks the same.
 TARGETS=(
-  www.microsoft.com learn.microsoft.com www.samsung.com www.nvidia.com
-  www.amd.com www.cisco.com www.oracle.com www.ibm.com
+  www.samsung.com www.nvidia.com www.amd.com
+  www.cisco.com www.oracle.com www.ibm.com
 )
 
 # ------------------------------------------------------------------ #
@@ -105,7 +110,7 @@ die()   { printf '\n%s✗ %s%s\n\n' "$ERR" "$*" "$R" >&2; exit 1; }
 
 trap 'die "Something went wrong on line $LINENO. Run it again; it is safe to repeat. If it keeps failing, open an issue with the output above."' ERR
 
-# First line of `xray version` ("Xray 26.10.31 (…)") → "26.10.31". awk reads all the output,
+# First line of `xray version` ("Xray 26.11.9 (…)") → "26.11.9". awk reads all the output,
 # so xray never gets SIGPIPE (with `head -1` it sometimes did, which tripped the ERR trap).
 xray_version() { "$XRAY" version 2>/dev/null | awk 'NR == 1 { print $2 }'; }
 
@@ -204,6 +209,11 @@ install_xray() {
   ok "Xray $(xray_version) installed (checksum verified)"
 }
 
+# The version a copy of this tool says it is (empty if it doesn't say)
+tool_version() { sed -n "s/^UMBRA_VERSION=[\"']\{0,1\}\([0-9][0-9A-Za-z.-]*\)[\"']\{0,1\}\$/\1/p" "$1" | head -1; }
+# Is version $1 older than version $2?
+version_older() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
 # Downloads this tool to a file and only keeps it if it's whole and, with UMBRA_INSTALLER_SHA256
 # set, exactly the expected file: from then on it runs as root.
 fetch_self() {
@@ -224,11 +234,16 @@ fetch_self() {
 
 install_self() {
   mkdir -p "$(dirname "$BIN")"
-  if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
-    cp "${BASH_SOURCE[0]}" "$BIN"
-  elif [[ ! -f "$BIN" ]]; then
+  if [[ -n "$SELF_FILE" && "$SELF_FILE" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+    cp "$SELF_FILE" "$BIN"
+  elif [[ -z "$SELF_FILE" ]]; then
+    # Through a pipe (the website's install command): the website's copy, also over an older tool
+    # left by an earlier install, so the tool goes with the Xray and config this run puts in place.
+    # Never over a newer one.
+    local v
     fetch_self "$BIN.new"
-    mv "$BIN.new" "$BIN"
+    v="$(tool_version "$BIN.new")"
+    if [[ -f "$BIN" && -n "$v" ]] && version_older "$v" "$(tool_version "$BIN")"; then rm -f "$BIN.new"; else mv "$BIN.new" "$BIN"; fi
   fi
   chmod 755 "$BIN"
 }
@@ -412,6 +427,9 @@ cmd_hop() {
       ok "Port hopping is on: Turbo now also answers on UDP $HOP_PORTS"
       hop_hint
       cmd_share me
+      # The app takes a link it already has (same server, protocol and password) for a copy, and
+      # Turbo Hop only differs from Turbo by its port range
+      info "Already have this server in the app? Remove it there first, then paste all its links: otherwise the app skips Turbo Hop as a copy of Turbo."
       if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
         info "Other devices get the new Turbo Hop link with: sudo umbra share <device>"
       fi
@@ -554,27 +572,49 @@ lan_ip() {
   ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") { print $(i+1); exit }}'
 }
 
-pick_target() {
-  if [[ -n "${UMBRA_TARGET:-}" ]]; then printf '%s' "$UMBRA_TARGET"; return; fi
-  local d out
+# Cover websites that Xray itself warns make a block more likely (since Xray 26.7: Apple, iCloud
+# and Microsoft names, and .cn/.ru/.ir ones; infra/conf/transport_security.go)
+risky_target() {
+  local t="${1,,}"
+  [[ "$t" == *.cn || "$t" == *.ru || "$t" == *.ir || "$t" == *apple* || "$t" == *icloud* || "$t" == *microsoft* ]]
+}
+
+# Can this site cover for REALITY from here? Handshake with SNI succeeds, TLS 1.3, and HTTP/2
+target_ok() {
+  local out
+  out="$(timeout 10 "$XRAY" tls ping "$1" 2>/dev/null || true)"
+  sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "Handshake succeeded" &&
+    sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "TLS 1.3" &&
+    [[ "$(curl -sI --http2 -m 8 -o /dev/null -w '%{http_version}' "https://$1" 2>/dev/null || true)" == "2" ]]
+}
+
+# A working cover website from the list, in random order; $1 = one to leave out. Prints nothing
+# when none works.
+first_working_target() {
+  local d
   while read -r d; do
-    out="$(timeout 10 "$XRAY" tls ping "$d" 2>/dev/null || true)"
-    # Needs: handshake with SNI succeeds, TLS 1.3, and the site speaks HTTP/2
-    if sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "Handshake succeeded" &&
-      sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "TLS 1.3" &&
-      [[ "$(curl -sI --http2 -m 8 -o /dev/null -w '%{http_version}' "https://$d" 2>/dev/null || true)" == "2" ]]; then
+    [[ "$d" == "${1:-}" ]] && continue
+    if target_ok "$d"; then
       printf '%s' "$d"
       return
     fi
   done < <(printf '%s\n' "${TARGETS[@]}" | shuf)
-  printf '%s' "www.microsoft.com"
 }
 
+pick_target() {
+  if [[ -n "${UMBRA_TARGET:-}" ]]; then printf '%s' "$UMBRA_TARGET"; return; fi
+  local d
+  d="$(first_working_target)"
+  printf '%s' "${d:-${TARGETS[0]}}"
+}
+
+# Turbo's certificate, named after the cover website; $1 = where (default $ETC/hy2: .key and .crt)
 make_hy2_cert() {
+  local out="${1:-$ETC/hy2}"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 -nodes \
     -subj "/CN=$TARGET" -addext "subjectAltName=DNS:$TARGET" \
-    -keyout "$ETC/hy2.key" -out "$ETC/hy2.crt" >/dev/null 2>&1
-  HY2_PIN="$(openssl x509 -in "$ETC/hy2.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
+    -keyout "$out.key" -out "$out.crt" >/dev/null 2>&1
+  HY2_PIN="$(openssl x509 -in "$out.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
 }
 
 generate_state() {
@@ -1005,6 +1045,27 @@ cmd_doctor() {
     fi
   fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  local core
+  core="$(xray_version || true)"
+  if [[ "$core" == "${XRAY_VERSION#v}" ]]; then
+    ok "Xray $core"
+  elif [[ -z "$core" ]]; then
+    warn "Xray isn't installed → sudo umbra update"
+    problems=1
+  else
+    warn "Xray $core, but this tool comes with ${XRAY_VERSION#v} → sudo umbra update"
+    problems=1
+  fi
+  if risky_target "$TARGET"; then
+    if [[ -n "$FLEET_API$ONBOARDING_HOSTS" ]]; then
+      warn "Cover website $TARGET: Xray warns it makes a block more likely → replace this server"
+    else
+      warn "Cover website $TARGET: Xray warns it makes a block more likely → sudo umbra cover (then re-import the links)"
+    fi
+    problems=1
+  else
+    ok "Cover website $TARGET"
+  fi
   if [[ -n "$FLEET_API" ]]; then
     local last="" age token=""
     if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra-fleet.timer; then
@@ -1102,7 +1163,50 @@ cmd_address() {
     fleet_report_address
     return 0
   fi
-  ok "Links now use $ADDRESS. Re-import them in the app:"
+  ok "Links now use $ADDRESS. In the app, remove this server, then paste the new links:"
+  cmd_share me
+  if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
+    info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
+  fi
+}
+
+cmd_cover() {
+  need_root cover
+  load_state
+  [[ -z "$FLEET_API$ONBOARDING_HOSTS" ]] || die "This server's links are handed out by the account API or built into the apps, so its cover website stays. Replace the server instead."
+  local new="${1:-${UMBRA_TARGET:-}}"
+  if [[ -n "$new" ]]; then
+    new="${new,,}"
+    # (at most 64 characters: the most a certificate's name can hold)
+    [[ ${#new} -le 64 && "$new" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "\"$new\" isn't a website name (like www.example.com). Nothing changed."
+    risky_target "$new" && die "Xray warns that $new makes a block more likely. Pick another, or run sudo umbra cover to have one chosen. Nothing changed."
+    if [[ "$new" == "$TARGET" ]] && grep -qF "\"serverNames\": [\"$TARGET\"]" "$CONFIG" 2>/dev/null; then
+      ok "The cover website is already $TARGET"
+      return 0
+    fi
+    if [[ -z "${UMBRA_TARGET:-}" ]]; then # as at install, UMBRA_TARGET is taken as it is
+      info "Checking $new…"
+      target_ok "$new" || die "$new doesn't work as a cover website from here (it needs TLS 1.3 and HTTP/2). Nothing changed."
+    fi
+  else
+    info "Choosing another cover website (this takes a few seconds)…"
+    new="$(first_working_target "$TARGET")"
+    [[ -n "$new" ]] || die "None of the cover websites answered as expected. Check this computer's internet connection and try again. Nothing changed."
+  fi
+  TARGET="$new"
+  # Turbo's certificate carries the cover website's name, so it's new too. It's made aside and put
+  # in place (and the state saved) only once Xray has accepted the new config: if anything fails
+  # before that, the server stays as it was.
+  make_hy2_cert "$ETC/hy2.next"
+  render_config
+  mv "$ETC/hy2.next.key" "$ETC/hy2.key"
+  mv "$ETC/hy2.next.crt" "$ETC/hy2.crt"
+  save_state
+  fix_permissions
+  restart_service
+  ok "Your traffic now looks like a visit to ${B}$TARGET${R}. The links changed."
+  # The app would take the new links for copies of the old ones (same server and password)
+  info "In the app on every device: remove this server first, then paste the new links."
   cmd_share me
   if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
     info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
@@ -1112,18 +1216,36 @@ cmd_address() {
 cmd_update() {
   need_root update
   load_state
-  step "Updating Umbra"
-  install_xray
-  if [[ "$NO_SYSTEM" != "1" ]]; then
-    fetch_self "$BIN.new"
+  # The new tool comes first and does the rest: it knows which Xray to install and how the config
+  # looks. (Before 0.1.7 this copy installed its own Xray first, so a new Xray took two updates.)
+  # A downloaded installer run with "update" is itself the new tool, as with a first install.
+  if [[ "$NO_SYSTEM" != "1" && -z "${UMBRA_UPDATE_SELF_DONE:-}" ]]; then
+    step "Updating Umbra"
+    local new_version
+    if [[ -n "$SELF_FILE" && "$SELF_FILE" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+      cp "$SELF_FILE" "$BIN.new"
+    else
+      fetch_self "$BIN.new"
+    fi
+    # Never back to an older tool (and its older Xray) without being asked, e.g. when this one came
+    # from a downloaded copy and the website hasn't caught up yet
+    new_version="$(tool_version "$BIN.new")"
+    if [[ -n "$new_version" ]] && version_older "$new_version" "$UMBRA_VERSION" && [[ "${UMBRA_ALLOW_DOWNGRADE:-0}" != "1" ]]; then
+      rm -f "$BIN.new"
+      die "The Umbra tool at $SELF_URL is $new_version, older than this one ($UMBRA_VERSION). Nothing changed.
+  To go back to it anyway: sudo UMBRA_ALLOW_DOWNGRADE=1 umbra update"
+    fi
     chmod 755 "$BIN.new"
     mv "$BIN.new" "$BIN"
+    UMBRA_UPDATE_SELF_DONE=1 exec "$BIN" update
   fi
+  [[ -n "${UMBRA_UPDATE_SELF_DONE:-}" ]] || step "Updating Umbra"
+  install_xray
   render_config
   fix_permissions
   restart_service
   hop_enable
-  ok "Up to date"
+  ok "Up to date: umbra $UMBRA_VERSION, Xray $(xray_version || true)"
 }
 
 cmd_repair() {
@@ -1757,7 +1879,8 @@ cmd_help() {
     status             is it running? which address?
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
-    hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
+    cover [website]    choose another cover website (changes the links)
+    hop on|off        port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
     cdn on|off         a relay through a CDN (Cloudflare), for when this address gets blocked
     fleet …            run as an Umbra Cloud server: enroll, info, join, sync, status, leave
     onboarding …       only reach the account API (for signing up from blocked places): on, off, info
@@ -1788,6 +1911,7 @@ main() {
     status) cmd_status ;;
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
+    cover) cmd_cover "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
     cdn | relay) cmd_cdn "$@" ;;
     _cdn) cmd_cdn "_${1:-}" ;; # used by the umbra-cdn service
@@ -1799,7 +1923,7 @@ main() {
     update | upgrade) cmd_update ;;
     repair) cmd_repair ;;
     uninstall) cmd_uninstall ;;
-    version | --version | -v) say "umbra $UMBRA_VERSION (Xray $XRAY_VERSION)" ;;
+    version | --version | -v) say "umbra $UMBRA_VERSION (comes with Xray ${XRAY_VERSION#v}, installed: $(xray_version || true))" ;;
     help | --help | -h) cmd_help ;;
     *) die "Unknown command \"$cmd\". Try: sudo umbra help" ;;
   esac

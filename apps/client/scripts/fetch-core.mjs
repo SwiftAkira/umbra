@@ -19,12 +19,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
-export const XRAY_VERSION = "v26.10.31";
+export const XRAY_VERSION = "v26.11.9";
 const WINTUN = {
   url: "https://www.wintun.net/builds/wintun-0.14.1.zip",
   sha256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
 };
-const GEO_BASE = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download";
+// A release that was checked, not "latest": from 202612172205 on, geosite:cn lost the China
+// copies of global services (about 690 entries: Apple's App Store CDN, Steam and Epic downloads,
+// Trip.com's CDN…), which would send them through the tunnel (Loyalsoldier/v2ray-rules-dat#538).
+// To move on: compare geosite:cn of the new release with this one, then change the tag.
+const GEO_RELEASE = "202612162203";
+const GEO_BASE = `https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEO_RELEASE}`;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tauri = join(root, "src-tauri");

@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/SwiftAkira/umbra-releases?color=de8a6a&label=release)](https://github.com/SwiftAkira/umbra-releases/releases/latest)
 [![License](https://img.shields.io/badge/license-free%20for%20personal%20use-de8a6a)](LICENSE.md)
-[![Core](https://img.shields.io/badge/core-Xray%2026.10.31-3b3935)](https://github.com/XTLS/Xray-core)
+[![Core](https://img.shields.io/badge/core-Xray%2026.11.9-3b3935)](https://github.com/XTLS/Xray-core)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20iOS-3b3935)](#get-the-app)
 
 **Your own private VPN, built to get through.**<br/>
