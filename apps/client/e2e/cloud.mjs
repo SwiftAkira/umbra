@@ -19,6 +19,7 @@
  *  10. family on one plan: a code (and QR code) from a signed-in device adds a phone without the
  *      account number; it gets its own servers; the payer renames it and can sign it out
  *  11. a trip pass: one payment, no subscription; buying another adds the days on
+ *  (5b and 5c: Simple and Expert mode; your own websites and, on Android, apps that skip the VPN)
  *
  * Fails on any error in the page. Starts its own demo on other ports (18787–18789, app 18420).
  */
@@ -221,6 +222,53 @@ try {
   noErrors(modes.page, "modes");
   await modes.ctx.close();
   ok("Simple: three tabs, locations, no advanced settings; Expert brings back everything");
+
+  /* 5c ----------------------------------------------------------------- */
+  step("your own websites, and apps that skip the VPN (Android)");
+  const routes = await newPage();
+  await routes.page.goto(`${APP}/?demo&android`);
+  await routes.page.getByRole("button", { name: "Settings" }).first().click();
+  await routes.page.getByRole("switch", { name: "Expert mode" }).click();
+  await routes.page.getByRole("button", { name: /Your own websites/ }).click();
+  const viaVpn = routes.page.getByRole("textbox", { name: "Add a website: Always through the VPN" });
+  const direct = routes.page.getByRole("textbox", { name: "Add a website: Always direct" });
+  await viaVpn.fill("https://www.bilibili.com/video/BV1");
+  await viaVpn.press("Enter");
+  await routes.page.locator('[data-list="proxySites"] .routing__item', { hasText: "bilibili.com" }).waitFor();
+  await direct.fill("not!a-website");
+  await direct.press("Enter");
+  await routes.page.getByRole("alert").getByText(/isn't a website name/).waitFor();
+  // Umbra's own connection check has to stay with the VPN
+  await direct.fill("gstatic.com");
+  await direct.press("Enter");
+  await routes.page.getByRole("alert").getByText(/has to stay with the VPN/).waitFor();
+  await direct.fill("example.org");
+  await routes.page.getByRole("button", { name: "Add to Always direct" }).click();
+  await routes.page.locator('[data-list="directSites"] .routing__item', { hasText: "example.org" }).waitFor();
+  await routes.page.keyboard.press("Escape");
+  await routes.page.getByText("1 always direct · 1 always through the VPN").waitFor();
+  await routes.page.getByRole("button", { name: /Apps that skip the VPN/ }).click();
+  await routes.page.getByText(/Chinese apps on this phone/).waitFor();
+  await routes.page.getByRole("button", { name: "Let them skip it" }).click();
+  await routes.page.getByRole("switch", { name: "WeChat skips the VPN" }).click();
+  expect((await routes.page.getByRole("switch", { name: "WeChat skips the VPN" }).getAttribute("aria-checked")) === "false", "WeChat still skips the VPN");
+  expect((await routes.page.getByRole("switch", { name: "Alipay skips the VPN" }).getAttribute("aria-checked")) === "true", "Alipay doesn't skip the VPN");
+  expect((await routes.page.getByRole("switch", { name: "YouTube skips the VPN" }).getAttribute("aria-checked")) === "false", "YouTube was let skip the VPN");
+  await routes.page.keyboard.press("Escape");
+  await routes.page.getByText(/Alipay, DiDi and 2 more/).waitFor();
+  await routes.page.getByRole("button", { name: "Home" }).first().click();
+  await routes.page.getByRole("button", { name: "Connect", exact: true }).click();
+  await routes.page.locator(".nav__foot").getByText("Protected").waitFor({ timeout: 15_000 });
+  const skipped = (await routes.page.evaluate(() => document.documentElement.dataset.previewExcludedApps ?? "")).split(" ").sort();
+  expect(
+    skipped.join(" ") === "com.eg.android.AlipayGphone com.sankuai.meituan com.sdu.didi.psnger com.taobao.taobao",
+    `the VPN was told to let these skip it: ${skipped.join(", ")}`,
+  );
+  const siteRules = await routes.page.evaluate(() => document.documentElement.dataset.previewSiteRules ?? "");
+  expect(siteRules === "proxy:domain:bilibili.com direct:domain:example.org", `the config's own site rules: ${siteRules}`);
+  noErrors(routes.page, "routing");
+  await routes.ctx.close();
+  ok("sites cleaned up and checked, one list each; the suggested Chinese apps skip the VPN, one taken back; the tunnel gets both");
 
   /* 6 ------------------------------------------------------------------ */
   step("a network that blocks Umbra Cloud");

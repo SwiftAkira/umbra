@@ -134,7 +134,7 @@ export function Usage() {
             <motion.span className="share__fill" initial={{ width: 0 }} animate={{ width: `${vpnShare * 100}%` }} />
           </span>
           <span className="faint" style={{ fontSize: 11.5 }}>
-            {formatBytes(sum.direct)} went direct (China sites)
+            {formatBytes(sum.direct)} went direct (China and your own sites)
           </span>
         </Card>
       </div>

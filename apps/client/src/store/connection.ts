@@ -403,6 +403,8 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
         target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
         platform: s.caps?.platform,
         routing: st.routing,
+        directSites: Array.isArray(st.directSites) ? st.directSites : [],
+        proxySites: Array.isArray(st.proxySites) ? st.proxySites : [],
         blockAds: st.blockAds,
         ports: st.ports,
         allowLan: st.allowLan,
@@ -436,6 +438,8 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
       sessionName: purpose === "onboarding" ? "Umbra · sign-up" : list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
+      // Android only; a list that came back from storage oddly shaped mustn't reach the service
+      excludedApps: s.caps?.platform === "android" ? (Array.isArray(st.excludedApps) ? st.excludedApps.filter((x) => typeof x === "string" && x) : []) : undefined,
     });
   } catch (e) {
     set({ state: "error", error: friendlyError(e) });

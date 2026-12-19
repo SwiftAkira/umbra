@@ -23,6 +23,7 @@ import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
 import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../store/account";
 import { CloudCard } from "./Cloud";
+import { AppsRow, SitesRow } from "./Routing";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
 import { PUBLIC_REPO } from "../lib/publicRepo";
@@ -119,6 +120,8 @@ export function Settings() {
             />
           </div>
         )}
+        {s.expert && <SitesRow apply={apply} />}
+        {s.expert && caps?.platform === "android" && <AppsRow apply={apply} />}
 
         {desktop && s.expert && (
           <div className="setting">
