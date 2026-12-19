@@ -489,8 +489,9 @@ doesn't stop it. It's optional, and takes one more router rule:
    sudo umbra hop on
    ```
 
-3. It prints your links again, now with a fourth one, **Turbo Hop**. Add it to the app the same
-   way (step 5). Plain Turbo on port 443 stays as a backup.
+3. It prints your links again, now with a fourth one, **Turbo Hop**. If the server is already in
+   the app, remove it there first, then paste all the links again (step 5): the app takes Turbo
+   Hop for a copy of Turbo and skips it otherwise. Plain Turbo on port 443 stays as a backup.
 
 If your router can't forward a range, skip this: everything else works without it. If the rule is
 missing, the app simply doesn't use Turbo Hop. Turn it off again with `sudo umbra hop off`.
@@ -613,7 +614,8 @@ sudo umbra doctor    # check everything, with the fix for anything it finds
 
 If `umbra doctor` says your **cover website** is one Xray warns about (servers set up before
 0.1.7 could get a Microsoft one), run `sudo umbra cover`: it picks another and shows your new
-links. Re-import them on every device (`sudo umbra share <device>` for the others).
+links. On every device, remove the server in the app first, then paste the new links (the app
+skips links it takes for copies of ones it has); `sudo umbra share <device>` shows the others'.
 
 Also keep Ubuntu itself updated: `sudo apt update && sudo apt upgrade`. Ubuntu installs security
 updates automatically by default; on Debian or Raspberry Pi OS, turn that on with
