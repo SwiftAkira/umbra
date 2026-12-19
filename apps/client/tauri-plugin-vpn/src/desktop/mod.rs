@@ -541,6 +541,12 @@ impl<R: Runtime> Vpn<R> {
         cmd.spawn().map(|_| ()).map_err(|e| Error::msg(format!("Couldn't open the browser: {e}")))
     }
 
+    /// Desktop apps that skip the VPN are named by the user (routing rules on the process), not
+    /// picked from a list
+    pub async fn installed_apps(&self) -> Result<Vec<InstalledApp>> {
+        Ok(Vec::new())
+    }
+
     pub async fn tcp_ping(&self, o: TcpPingOptions) -> Result<DelayResult> {
         let timeout = Duration::from_millis(o.timeout_ms.clamp(200, 20_000));
         let host = o.host.trim_start_matches('[').trim_end_matches(']').to_string();

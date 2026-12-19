@@ -34,6 +34,16 @@ export interface ConnectRequest {
   metricsPort: number;
   /** Shown in the OS VPN notification / settings */
   sessionName: string;
+  /** Android: apps (package names) that don't use the VPN at all. Ignored elsewhere. */
+  excludedApps?: string[];
+}
+
+/** An app on the phone that may skip the VPN (Android) */
+export interface InstalledApp {
+  /** Package name, e.g. com.tencent.mm */
+  id: string;
+  /** The name under its icon, e.g. WeChat */
+  name: string;
 }
 
 export interface EngineStatus {
@@ -100,4 +110,6 @@ export interface VpnEngine {
   tcpPing(host: string, port: number, timeoutMs: number): Promise<number>;
   /** Recent core log lines (newest last) */
   logs(): Promise<string[]>;
+  /** Android: the phone's launchable apps, to choose ones that skip the VPN. Empty elsewhere. */
+  installedApps(): Promise<InstalledApp[]>;
 }

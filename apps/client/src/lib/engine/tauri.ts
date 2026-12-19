@@ -5,6 +5,7 @@ import type {
   EngineStatus,
   HttpRequest,
   HttpResult,
+  InstalledApp,
   VpnEngine,
   XrayMetrics,
 } from "./types";
@@ -67,6 +68,10 @@ export class TauriEngine implements VpnEngine {
   async logs() {
     const r = await cmd<{ lines: string[] }>("logs");
     return r.lines;
+  }
+
+  installedApps() {
+    return cmd<InstalledApp[]>("installed_apps");
   }
 }
 

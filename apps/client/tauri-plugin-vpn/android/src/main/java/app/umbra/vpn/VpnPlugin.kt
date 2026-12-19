@@ -2,6 +2,7 @@ package app.umbra.vpn
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -35,6 +36,8 @@ class ConnectArgs {
     var httpPort: Int = 10809
     var metricsPort: Int = 10813
     var sessionName: String = "umbra"
+    /** Apps (package names) that don't use the VPN at all */
+    var excludedApps: List<String> = emptyList()
 }
 
 @InvokeArg
@@ -167,12 +170,43 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             .setAction(UmbraVpnService.ACTION_START)
             .putExtra(UmbraVpnService.EXTRA_CONFIG, args.config)
             .putExtra(UmbraVpnService.EXTRA_SESSION, args.sessionName)
+            .putStringArrayListExtra(UmbraVpnService.EXTRA_EXCLUDED, ArrayList(args.excludedApps))
         try {
             // The app is in the foreground here, so a plain startService is allowed;
             // the service promotes itself to foreground right away.
             activity.startService(intent)
         } catch (e: Exception) {
             VpnState.set(VpnState.Phase.ERROR, e.message ?: "Could not start the VPN service")
+        }
+    }
+
+    /** The phone's launchable apps (not Umbra itself), by name, to choose ones that skip the VPN */
+    @Command
+    fun installedApps(invoke: Invoke) {
+        io.execute {
+            try {
+                val pm = activity.packageManager
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION") pm.queryIntentActivities(launcher, 0)
+                }
+                val apps = activities
+                    .mapNotNull {
+                        // One app with a broken label mustn't cost the whole list
+                        val pkg = it.activityInfo?.packageName ?: return@mapNotNull null
+                        pkg to (try { it.loadLabel(pm).toString() } catch (_: Exception) { pkg })
+                    }
+                    .filter { (pkg, _) -> pkg != activity.packageName }
+                    .distinctBy { it.first }
+                    .sortedBy { it.second.lowercase() }
+                val list = JSArray()
+                for ((pkg, name) in apps) list.put(JSObject().apply { put("id", pkg); put("name", name) })
+                invoke.resolve(JSObject().apply { put("apps", list) })
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Couldn't list the apps on this phone")
+            }
         }
     }
 

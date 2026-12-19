@@ -1,6 +1,6 @@
 ## Default Permission
 
-Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback and self-updates on phones.
+Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback, self-updates and the list of apps that may skip the VPN on phones.
 
 #### This default permission set includes the following:
 
@@ -19,6 +19,7 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-update-status`
 - `allow-update-download`
 - `allow-update-install`
+- `allow-installed-apps`
 
 ## Permission Table
 
@@ -181,6 +182,32 @@ Enables the http_request command without any pre-configured scope.
 <td>
 
 Denies the http_request command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-installed-apps`
+
+</td>
+<td>
+
+Enables the installed_apps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-installed-apps`
+
+</td>
+<td>
+
+Denies the installed_apps command without any pre-configured scope.
 
 </td>
 </tr>

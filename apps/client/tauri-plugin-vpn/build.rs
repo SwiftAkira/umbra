@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "update_status",
     "update_download",
     "update_install",
+    "installed_apps",
 ];
 
 fn main() {

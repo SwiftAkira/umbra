@@ -367,6 +367,18 @@
           "markdownDescription": "Denies the http_request command without any pre-configured scope."
         },
         {
+          "description": "Enables the installed_apps command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-installed-apps",
+          "markdownDescription": "Enables the installed_apps command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the installed_apps command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-installed-apps",
+          "markdownDescription": "Denies the installed_apps command without any pre-configured scope."
+        },
+        {
           "description": "Enables the logs command without any pre-configured scope.",
           "type": "string",
           "const": "allow-logs",
@@ -475,10 +487,10 @@
           "markdownDescription": "Denies the update_status command without any pre-configured scope."
         },
         {
-          "description": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback and self-updates on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-http-request`\n- `allow-open-url`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`",
+          "description": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback, self-updates and the list of apps that may skip the VPN on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-http-request`\n- `allow-open-url`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`\n- `allow-installed-apps`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback and self-updates on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-http-request`\n- `allow-open-url`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`"
+          "markdownDescription": "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback, self-updates and the list of apps that may skip the VPN on phones.\n#### This default permission set includes:\n\n- `allow-capabilities`\n- `allow-connect`\n- `allow-disconnect`\n- `allow-status`\n- `allow-metrics`\n- `allow-measure-delay`\n- `allow-http-get`\n- `allow-http-request`\n- `allow-open-url`\n- `allow-tcp-ping`\n- `allow-logs`\n- `allow-haptic`\n- `allow-update-status`\n- `allow-update-download`\n- `allow-update-install`\n- `allow-installed-apps`"
         }
       ]
     }
