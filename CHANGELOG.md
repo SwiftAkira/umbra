@@ -19,17 +19,16 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Server
 
-- **`sudo umbra update` brings a new Xray in one go.** Before, the first run only updated the `umbra` tool and a second run installed the new Xray
+- **`sudo umbra update` brings a new Xray in one go.** Before, the first run only updated the `umbra` tool and a second run installed the new Xray. It also refuses to go back to an older version of the tool (and its older Xray) unless you ask for it, and says what it installed
 - **`sudo umbra cover`** picks another cover website (or `sudo umbra cover www.example.com` for one of your choice, if it passes the same checks as at install). The links change: on every device, remove the server in the app, then paste the new links (pasted over the old ones, the app skips them as copies)
-- `sudo umbra doctor` tells you when your cover website is one Xray warns about
+- `sudo umbra doctor` tells you when your cover website is one Xray warns about, and when the installed Xray isn't the one the tool comes with
 - After `sudo umbra hop on`, the `umbra` tool says to remove the server in the app before pasting its links again: the app took Turbo Hop for a copy of Turbo and skipped it
 - The guide links in the `umbra` tool, and the one it shows when your server sits behind a router, open the setup guide on the website
 
 ### If you're on an older version
 
-- **Servers on 0.1.6:** run `sudo umbra update` twice: the first run brings the new tool, the second the new Xray. Or once, straight from the website: `curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash -s -- update`. Then run `sudo umbra doctor`, and `sudo umbra cover` if it says so
+- **Servers on 0.1.6 or older:** update once with `curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash -s -- update`. It keeps your server's settings and your links, and from then on `sudo umbra update` works by itself (servers set up before 0.1.6 looked for updates at an address that no longer exists). On 0.1.6, `sudo umbra update` run twice does the same. Then run `sudo umbra doctor`, and `sudo umbra cover` if it says so
 - **Apps on 0.1.5 or older** look for updates at an address that no longer exists, so they won't offer this one. Install the current version once from the website; from then on Umbra updates itself again
-- **Servers set up before 0.1.6:** `sudo umbra update` looks in the same old place. Run the install command from the website once; it keeps your server's settings and your links, and `umbra update` works again afterwards
 
 ## [0.1.6] - 2026-11-14
 

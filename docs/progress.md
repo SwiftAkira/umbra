@@ -80,6 +80,26 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
     only passed where that site was reachable (CI), and failed in a sandbox without internet.
   - **Artifacts:** still 475 (about 20 GB) on 19 December, so the clean-up hadn't run yet; this
     session's token may not delete them (HTTP 403). Merging the 0.1.7 pull request runs it.
+  - **Reviewed** by three independent reviewers and a verifier, which found and got fixed:
+    - **Root code from a file called `main`:** through a pipe (`curl … | sudo bash`), bash names
+      the script "main" inside functions, and the installer took `${BASH_SOURCE[0]}` for its own
+      file: run from a directory holding a file called `main`, it copied that file over
+      `/usr/local/bin/umbra` (first install too, since long before this change) and, in the new
+      update, ran it as root. The tool now decides once, at the top, whether it runs from a file
+      (`SELF_FILE`).
+    - **Silent downgrades:** `umbra update` now refuses a tool older than the running one
+      (`UMBRA_ALLOW_DOWNGRADE=1` to go back), e.g. a server updated from a downloaded 0.1.7 while
+      the website still serves 0.1.6. It ends with "Up to date: umbra X, Xray Y".
+    - **A half-done update shows:** `umbra doctor` warns when the installed Xray isn't the one the
+      tool comes with (0.1.6 servers updated once), and `umbra version` shows both.
+    - **`umbra cover` is all or nothing:** the new certificate is made aside and put in place, and
+      the state saved, only after Xray accepted the new config; names over 64 characters (a
+      certificate's limit) are refused.
+    - **The website's install command on an existing server** now replaces an older `umbra` tool
+      too (it kept the old one, so servers set up before 0.1.6 stayed on a tool that updates from
+      a dead address); never a newer one.
+    All tested with stand-ins for systemd from a server set up by the 0.1.6 installer (scripts not
+    in the repository: a CI test for the update path is still to do).
 - **Release 0.1.6, and releases in a public repository** (14 November 2026). `SwiftAkira/umbra-releases`
   holds the releases, the guides, the licence and the changelog. 0.1.6 went to both repositories,
   so apps on 0.1.5 find it at the old address and from 0.1.6 on they look at the new one. Checked
