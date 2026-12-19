@@ -41,7 +41,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Refunds and chargebacks | A refunded or charged-back trip pass loses its days; a charged-back subscription ends at once; a refunded subscription is the owners' call (cancel it in Paddle) | Money-back guarantee, and "charge back after the trip" |
 | Signed builds | Only `main`, `dev` and `v*` tags are built with the update key and the Android keystore | Any branch push used to produce builds that installed apps accept as updates |
 | Backup-list keys | The apps can be built with a root key that stays off every server; it vouches for the API's signing key with a certificate that runs out (90 days). One key still works. | Whoever gets into the API server shouldn't be able to sign lists that apps trust for good. **Owners: decide before the first public build**, since the key is in the app |
-| Open or closed source | The source repository goes **private**. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
+| Open or closed source | The source repository is **private** (since 14 November 2026), and Umbra is described as free for personal use, never as open source. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 
 ## Done
@@ -65,6 +65,27 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
     Settings row is "License" and opens the public copy (in the next version). The installer's
     guide links lead to the website. The public repository gets a front page
     (`.github/public/README.md`) and the security policy, copied with the guides.
+- **Closed source, said accurately everywhere** (14 November 2026, version 0.1.7). The source
+  went private a few hours after 0.1.6. Since then:
+  - Nothing public says "open source": the website's banner, the banner picture, the app's
+    Settings row (now "License", in 0.1.7), the Discord server's welcome. The website's build
+    refuses to deploy a page that says it or that links into this repository.
+  - The public repository's front page is the old README, corrected: free for personal use,
+    the code isn't published. This repository's README is a short one for the owners.
+  - `docs/mobile.md` is now the public guide to installing on phones; building the phone apps
+    moved to `docs/building-mobile.md`, which isn't copied anywhere.
+  - Discord: the welcome's dead "GitHub" button is "Get the app", and the security link in the
+    ideas forum leads to the public repository.
+  - Not possible any more, and the notes say so: fetching the installer at a commit (pin the
+    website's copy with `UMBRA_INSTALLER_SHA256`), cloning without a key (deploy key).
+  - The build workflow, for a private source: a release is published only in the public
+    repository, so the job now tags the released commit here and a version counts as released
+    when either repository has its tag (before, the next push to `main` would have published
+    the same version again); and a test build's public notes no longer list this repository's
+    commit messages.
+  - Artifacts, which a private repository pays for in storage: the first build after the
+    switch was refused for a full quota. Pull request builds upload none now, published builds
+    delete theirs, the rest live a day, and "Clean up artifacts" removes what is left.
 - **Expert review and hardening** ([review-handoff.md](review-handoff.md) says what was found and
   what's still open, item by item). In short:
   - **The promise** can no longer be gamed into never paying: only time that has passed and was
@@ -321,19 +342,26 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-0. **Going private** ([updates.md](updates.md), "A private source repository"): steps 1 to 5 are
-   done (see Done). What's left, for the owners:
-   - Merge the follow-up (public wording, the front page, the workflow fix) through `dev` to
-     `main`, so the website and the public repository carry it.
+0. **After going private** ([updates.md](updates.md), "A private source repository"). The
+   source is private since 14 November 2026. What's left, for the owners:
+   - Merge `dev` to `main`: that releases 0.1.7, and puts the corrected website, installer and
+     public front page in place (until then the live site still says "Open source" and the
+     installer's guide links lead into this repository).
    - Switch on private vulnerability reporting in the public repository: the security policy
      copied there sends reports to it.
-   - Give people a few days to update to 0.1.6, then Settings → General → Change visibility →
-     Private, and check Settings → Pages afterwards.
-   - Known leftovers, none of them blocking: `docs/images/banner.webp` still says "Open source"
-     (it is only used by this repository's README; redo it before using it anywhere public); the
-     changelog's links to releases before 0.1.6 lead nowhere in the public repository; the public
-     copy of docs/mobile.md links into the source tree in two places; commits made by hand in the
-     public repository carry their author's git name and email (the workflow's own don't).
+   - Apps on 0.1.5 or older, and servers set up before 0.1.6, can't update by themselves any
+     more (the switch came hours, not days, after 0.1.6). Only the owners had Umbra installed
+     then: install once from the website, and run the install command once on the server.
+   - **Storage:** uploads are refused until the old artifacts are gone and GitHub has counted
+     the space (6 to 12 hours), or the account's Actions budget allows going over. Until then
+     nothing can be built, released or deployed. The clean-up runs by itself when the workflow
+     reaches `dev`.
+   - Decide whether PolyForm Noncommercial stays the licence now that the code isn't published.
+     It still fits (free for personal use, no commercial use), but it speaks of changing and
+     sharing the software, which only applies to what is released.
+   - Leftovers, none of them blocking: commits made by hand in the public repository carry
+     their author's git name and email (the workflow's own don't); the issue forms
+     (`.github/ISSUE_TEMPLATE`) only exist here, so public issues are free-form.
 0. **After the review** ([review-handoff.md](review-handoff.md), "After the review"). For the
    owners to decide:
    - The promise's cap (5 down days a month now), and whether to keep "every day" in its wording.

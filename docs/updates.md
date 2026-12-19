@@ -70,7 +70,7 @@ don't contain the updater yet. Every release after that arrives by itself.
 everyone has to download the next version by hand once.
 
 **Who gets to use the keys.** Only builds of `main`, `dev` and `v*` tags are signed (with the
-update key, and on Android with the keystore from [mobile.md](mobile.md#android-signing)). Every
+update key, and on Android with the keystore from [building-mobile.md](building-mobile.md#android-signing)). Every
 other branch builds the same apps without them: no in-app updates, and an Android app signed with
 a one-off key that won't install over the real one. So whoever can push to `main` or `dev`, or
 push a `v*` tag, can publish something every installed app accepts. Protect those in **Settings →
@@ -121,16 +121,22 @@ section added, and `main` publishes the release.
 
 ## A private source repository
 
-The source can be private while the apps, the website and the installer stay public. Three
-things used to depend on the repository being public; each now has a public home of its own:
+The source is private (since 14 November 2026) while the apps, the website and the installer
+stay public. Three things used to depend on the repository being public; each has a public home
+of its own:
 
 | What | Its public home | How |
 | --- | --- | --- |
 | The website, checkout and "add this device" pages | GitHub Pages | Works from a private repository on a paid GitHub plan (Pro or above) |
 | The server installer | `https://swiftakira.github.io/umbra/install.sh` | The website carries a copy of `apps/server/install.sh` from `main` (pages.yml). The install command, `umbra update` and the servers that rotation creates all use that address |
-| Installers, `latest.json`, `android-update.json` | A public repository that holds only releases | Repository variable `UMBRA_RELEASES_REPO` (owner/name) and secret `RELEASES_TOKEN`; apps are built to look for updates there (build.yml) |
+| Installers, `latest.json`, `android-update.json` | The public repository `SwiftAkira/umbra-releases` | Repository variable `UMBRA_RELEASES_REPO` (owner/name) and secret `RELEASES_TOKEN`; apps are built to look for updates there (build.yml) |
+| The front page, the guides, the licence, the changelog, the security policy | The same public repository | Copied from here by public-docs.yml whenever they change on `main`. The front page is `.github/public/README.md`; `docs/mobile.md` is the public guide to installing on phones (building them is in `docs/building-mobile.md`, which stays here) |
 
-Going private, in this order:
+Umbra is free for personal use and **not open source**: nothing public says it is. The website's
+build refuses to deploy a page that claims it, or one that links into this repository
+(pages.yml).
+
+How it went private, in this order (kept for the next time something moves):
 
 1. Make an empty public repository for the releases (for example `umbra-releases`), with a
    README so it has a first commit, Issues switched on if you want public bug reports, and
@@ -157,13 +163,29 @@ Going private, in this order:
 After that:
 
 - Apps that never updated past step 4 stop being offered updates; they need the next version
-  installed by hand once.
-- A server whose `umbra` tool is older than this change downloads updates from the old address:
-  run the install command from the website on it once (it keeps the server's settings).
+  installed by hand once. The switch came about three hours after 0.1.6 instead of days, so
+  that is every app that was on 0.1.5 or older then (0.1.7's notes say so).
+- A server whose `umbra` tool is older than 0.1.6 downloads updates from the old address: run
+  the install command from the website on it once (it keeps the server's keys and devices).
+- A release now goes to the public repository only, and so does the `dev` test build. The
+  release job tags the released commit here, so this repository still records which commit each
+  version came from (and a later push to `main` doesn't publish the same version again).
+- A test build's public notes no longer list the commit messages since the last release: they
+  would publish what this repository is working on.
+- The installer can't be fetched at a commit any more (that needed a public repository): new
+  fleet servers get the website's copy, checked against `UMBRA_INSTALLER_SHA256`.
 - Builds count against the account's Actions minutes, and macOS minutes count tenfold. A push to
   `dev` or `main` builds every app (two Macs and the iPhone build among them); pull requests are
   built once. If the minutes run short, the first things to drop from `dev` are the Intel Mac and
   iPhone builds.
+- Artifacts count against the account's storage (about 330 MB for one build of every app), and
+  when it is full GitHub refuses uploads: no app builds, no release, no website deploy. That
+  happened hours after the switch, with ninety days of builds stored from when the repository
+  was public. Since then a pull request's build uploads no installers, a published build
+  deletes its artifacts once they are in the release, and the rest are kept for a day. **Clean
+  up artifacts** (Actions → Run workflow) deletes everything that finished runs left behind;
+  GitHub takes 6 to 12 hours to count the space as free again, unless the account's budget for
+  Actions allows going over in the meantime.
 - Private vulnerability reports go through GitHub's advisories, which need a public repository:
   the copy of SECURITY.md in the public repository links to that repository's advisories, so
   private vulnerability reporting has to be switched on there (step 1).

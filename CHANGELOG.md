@@ -2,6 +2,23 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
+## [0.1.7] - 2026-11-14
+
+**Tidying up after the move.** Umbra's downloads and guides now live in one public place, and a few things still pointed at the old one.
+
+### Apps
+
+- Settings (Expert mode) shows **License** where it said "Source code", and opens the license. Umbra is free for personal use; its code isn't public
+
+### Server
+
+- The guide links in the `umbra` tool, and the one it shows when your server sits behind a router, open the setup guide on the website
+
+### If you're on an older version
+
+- **Apps on 0.1.5 or older** look for updates at an address that no longer exists, so they won't offer this one. Install the current version once from the website; from then on Umbra updates itself again
+- **Servers set up before 0.1.6:** `sudo umbra update` looks in the same old place. Run the install command from the website once; it keeps your server's settings and your links, and `umbra update` works again afterwards
+
 ## [0.1.6] - 2026-11-14
 
 **A safety update, and a simpler app.** Please update: this version closes a hole in how the app read server links.
@@ -20,7 +37,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Server
 
-- **Relay: a way in for when your server's address gets blocked.** `sudo umbra cdn on relay.example.com` adds a connection that goes through Cloudflare instead of straight to your server; it prints one more link, **Relay**. Slower from China, but it's there when nothing else is. You need a domain on Cloudflare ([guide](https://github.com/SwiftAkira/umbra/blob/main/docs/server-setup.md#extra-a-relay-through-cloudflare-for-when-your-address-gets-blocked)). Its port only answers Cloudflare, and stays shut if anything goes wrong while setting that up
+- **Relay: a way in for when your server's address gets blocked.** `sudo umbra cdn on relay.example.com` adds a connection that goes through Cloudflare instead of straight to your server; it prints one more link, **Relay**. Slower from China, but it's there when nothing else is. You need a domain on Cloudflare ([guide](https://github.com/SwiftAkira/umbra-releases/blob/main/docs/server-setup.md#extra-a-relay-through-cloudflare-for-when-your-address-gets-blocked)). Its port only answers Cloudflare, and stays shut if anything goes wrong while setting that up
 - **A new install address:** `curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash`. On a server you set up earlier, run it once: `umbra update` then uses the new address too, and your settings and links stay as they are
 - The installer only accepts the exact Xray download it expects (its checksum is written into the installer), and checks its own download for completeness
 - `umbra address` refuses anything that isn't an address or a domain name
@@ -30,7 +47,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 - Downloads and updates move to [their own page](https://github.com/SwiftAkira/umbra-releases/releases). This version finds its next update there by itself; older versions need this one installed first
 - Only builds from the release branches are signed as Umbra, and the tools the builds use are pinned to exact versions
 
-## [0.1.5] - 2026-11-12
+## 0.1.5 - 2026-11-12
 
 **This is the last version you install by hand.** From here on, Umbra updates itself on your computer and on Android.
 
@@ -40,13 +57,13 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Apps
 
-- **Umbra keeps itself up to date** on macOS, Windows and Linux, like Wave: it checks for new versions in the background, downloads them quietly, then shows **Update ready** in the sidebar. Click it to restart into the new version (if you were connected, Umbra reconnects by itself), or let it install when you quit. Switch it off under *Settings → About*. Updates are signed, and the app only accepts ones signed with the project's key ([how it works](docs/updates.md))
+- **Umbra keeps itself up to date** on macOS, Windows and Linux, like Wave: it checks for new versions in the background, downloads them quietly, then shows **Update ready** in the sidebar. Click it to restart into the new version (if you were connected, Umbra reconnects by itself), or let it install when you quit. Switch it off under *Settings → About*. Updates are signed, and the app only accepts ones signed with the project's key
 - **The Android app updates itself too,** like Wave's: it downloads new versions on Wi-Fi, checks them against the release's checksum, and installs them a few minutes after you leave Umbra. Installing restarts the app, so it **never happens while you're connected**; tap **Update ready** above the tabs to install right away (Umbra disconnects for it, and the VPN comes back by itself afterwards). Android asks once to allow Umbra to install apps
 - Settings shows the app's real version (it said 0.1.0 in every release)
 - **Latency shows the real round trip.** The check every 15 seconds now reuses one connection through your server instead of setting up a new one each time, which also timed the connection setup and, on a phone, waking the mobile radio. On 5G it read about 600 ms where the real round trip was about 40 ms
 - **Steadier speeds:** download and upload are now averaged over a few seconds, so streaming video (which downloads in bursts) no longer flips between tens of MB/s and a few KB/s. The live traffic graph still shows every second
 
-## [0.1.4] - 2026-11-07
+## 0.1.4 - 2026-11-07
 
 ### Apps
 
@@ -61,7 +78,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 - The live demo on the home page is the new eclipse too: slide the moon across, or tap
 - New app screenshots and demo animation
 
-## [0.1.3] - 2026-11-07
+## 0.1.3 - 2026-11-07
 
 ### Getting through
 
@@ -87,7 +104,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 - Mac builds no longer fail at random: the Liquid Glass icon is compiled once, with retries, instead of a second time inside the app packager, where Apple's icon tool sometimes crashed
 
-## [0.1.2] - 2026-11-07
+## 0.1.2 - 2026-11-07
 
 ### Apps
 
@@ -97,7 +114,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 - The installer no longer shows a false "Something went wrong" message right after downloading Xray
 
-## [0.1.1] - 2026-11-07
+## 0.1.1 - 2026-11-07
 
 ### Apps
 
@@ -111,7 +128,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 - Builds that are already outdated get cancelled when a branch gets a newer push, so the latest code is built first
 
-## [0.1.0] - 2026-11-07
+## 0.1.0 - 2026-11-07
 
 The first release: your own private VPN, built to get through the Great Firewall.
 
@@ -136,10 +153,5 @@ The first release: your own private VPN, built to get through the Great Firewall
 - Xray-core 26.10.31 in the server and every app
 - Every app is built and tested on every push; the Android app is signed with a permanent key, so updates install over it
 
-[0.1.6]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.6
-[0.1.5]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.5
-[0.1.4]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.4
-[0.1.3]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.3
-[0.1.2]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.2
-[0.1.1]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.1
-[0.1.0]: https://github.com/SwiftAkira/umbra/releases/tag/v0.1.0
+[0.1.7]: https://github.com/SwiftAkira/umbra-releases/releases/tag/v0.1.7
+[0.1.6]: https://github.com/SwiftAkira/umbra-releases/releases/tag/v0.1.6

@@ -19,7 +19,7 @@ pnpm --filter @umbra/client fetch-core   # Xray + routing rules for your OS (onc
 pnpm tauri dev                 # the real desktop app
 ```
 
-Mobile builds are described in [docs/mobile.md](docs/mobile.md).
+Mobile builds are described in [docs/building-mobile.md](docs/building-mobile.md).
 
 ## Before you open a PR
 
