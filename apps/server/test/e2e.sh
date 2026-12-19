@@ -42,9 +42,12 @@ XRAY_SHA256_ARM32 Xray-linux-arm32-v7a.zip
 EOF
 echo "✓ the Xray checksums in install.sh are the release's, for all three processors"
 
-# The CDN relay, with a CDN name (as on a server of your own)
+# The CDN relay, with a CDN name (as on a server of your own). This writes the config again, so
+# it needs the stand-in cover site's address too: without it REALITY's target became the real
+# www.example.com, and Stealth and Stealth+ only passed on machines that could reach it.
 UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 UMBRA_LISTEN=127.0.0.1 UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ \
-UMBRA_CDN_ANY_PORT=1 bash "$here/../install.sh" cdn on "$CDN_NAME" "$CDN_PORT" > "$work/cdn.log"
+UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_CDN_ANY_PORT=1 bash "$here/../install.sh" cdn on "$CDN_NAME" "$CDN_PORT" > "$work/cdn.log"
+grep -q '"target": "127.0.0.1:29443"' "$etc/config.json" || { echo "✗ REALITY's target isn't the stand-in cover site"; exit 1; }
 grep -q "%20Relay$" "$etc/links/me.txt" || { cat "$work/cdn.log"; echo "no Relay link"; exit 1; }
 echo "✓ relay on: $(wc -l < "$etc/links/me.txt") links"
 # Never let a proxy get in the way of local test traffic (curl applies NO_PROXY even to an

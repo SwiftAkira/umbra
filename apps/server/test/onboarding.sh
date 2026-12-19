@@ -22,6 +22,9 @@ HOP_FIRST=28500 HOP_LAST=28504
 ADMIN="$(openssl rand -hex 24)"
 fail() { echo "✗ $*"; echo "--- server log"; tail -20 "$work/server.log" 2>/dev/null || true; exit 1; }
 
+# REALITY's stand-in cover site, for every installer run here: each one writes the config again,
+# and without it the target becomes the real www.example.com (only reachable with internet)
+export UMBRA_TARGET_ADDR=127.0.0.1:29443
 echo "▸ installing a server into $work"
 UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 \
 UMBRA_TARGET=www.example.com UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_ADDRESS=127.0.0.1 \
