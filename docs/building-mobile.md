@@ -259,7 +259,7 @@ The plugin commands are the same on Android, iOS and desktop:
 | Command | Args | Returns |
 | --- | --- | --- |
 | `capabilities` | – | `{ platform, mobile, modes: ["tun"], coreVersion }` |
-| `connect` | `{ config, mode, socksPort, httpPort, metricsPort, sessionName }` | `{}` once the tunnel is up |
+| `connect` | `{ config, mode, socksPort, httpPort, metricsPort, sessionName, excludedApps? }` | `{}` once the tunnel is up. Android: `excludedApps` (package names) skip the VPN (`addDisallowedApplication`); saved with the last config for Always-on restarts |
 | `disconnect` | – | `{}` |
 | `status` | – | `{ state: "disconnected" \| "connecting" \| "connected" \| "disconnecting" \| "error", error?, since? }` |
 | `metrics` | – | `{ json: string \| null }`, the `/debug/vars` subset (`stats.outbound.<tag>.{uplink,downlink}`, `observatory`) |
@@ -267,6 +267,7 @@ The plugin commands are the same on Android, iOS and desktop:
 | `httpGet` | `{ url, timeoutMs, direct }` | `{ status, body }`; direct = bypass the tunnel |
 | `tcpPing` | `{ host, port, timeoutMs }` | `{ delayMs }`, a plain TCP handshake outside the tunnel |
 | `logs` | – | `{ lines: string[] }` |
+| `installedApps` | – | Android: `{ apps: [{ id, name }] }`, the launchable apps (visible through the plugin manifest's `<queries>`), without Umbra itself; elsewhere the Rust side returns `[]` |
 
 The tunnel interface uses `172.19.0.1/30` and `fdfe:dcba:9876::1/126`, with the virtual DNS
 server `172.19.0.2`. Xray hijacks every port-53 packet entering the TUN (the `dns-out` rule

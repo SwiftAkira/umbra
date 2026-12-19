@@ -14,6 +14,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Apps
 
+- **Choose what skips the VPN** (Settings → Expert mode, under *What goes through the VPN*). **Your own websites:** sites that always go direct, or always through the VPN, whatever Smart routing would do with them (paste a link or a name; each covers its subdomains). **Apps that skip the VPN** on Android: they connect as if Umbra were off, which helps payment and banking apps that won't work while a VPN is on; the Chinese apps on your phone are suggested. Smart routing still sends Chinese apps and sites direct by itself, and everything else, like YouTube, through the VPN
 - Settings (Expert mode) shows **License** where it said "Source code", and opens the license. Umbra is free for personal use; its code isn't public
 - The China routing lists come from a release that was checked: the newest one stopped sending China downloads of Apple's App Store, Steam and similar services direct, so they would have gone the long way round through your server
 

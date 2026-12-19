@@ -32,6 +32,11 @@ allow the first update; later ones install quietly on Android 12 and newer.
   starts by itself with the server it used last.
 - On Android 13 and newer, allow notifications to see the "Protected" notification with its
   *Disconnect* button. The VPN works either way.
+- **Apps that skip the VPN** (Settings → Expert mode → *Apps that skip the VPN*): the apps you
+  pick connect as if Umbra were off, which helps payment and banking apps that won't work while
+  a VPN is on. Keep your browser on the VPN. With Android's *Block connections without VPN* on,
+  the apps you picked can't connect at all. Some phones (Xiaomi, for one) only show Umbra the
+  list of apps once you allow it in Umbra's app settings.
 
 ## iPhone and iPad
 

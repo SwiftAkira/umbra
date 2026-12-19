@@ -9,6 +9,7 @@ pnpm install                 # from the repo root
 pnpm dev                     # browser preview with a simulated VPN
                              #   http://localhost:1420/?demo           example servers + usage history
                              #   http://localhost:1420/?demo&connect   …and connected
+                             #   http://localhost:1420/?demo&android   …as the Android app (apps that skip the VPN)
 pnpm fetch-core              # Xray binary + geo rules + (Windows) Wintun for this machine
 pnpm tauri dev               # the real desktop app
 ```

@@ -173,7 +173,7 @@ Everything runs inside one engine, [Xray-core](https://github.com/XTLS/Xray-core
 - [x] First release
 - [x] A relay through Cloudflare for when a server's address gets blocked
 - [ ] Scan a QR code in the app
-- [ ] Per-app routing on Android
+- [x] Per-app routing on Android, and your own lists of sites that go direct or through the VPN
 - [ ] 中文 translation
 - [ ] iOS via TestFlight
 
