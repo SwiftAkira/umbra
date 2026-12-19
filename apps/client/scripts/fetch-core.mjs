@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
-export const XRAY_VERSION = "v26.10.31";
+export const XRAY_VERSION = "v26.11.9";
 const WINTUN = {
   url: "https://www.wintun.net/builds/wintun-0.14.1.zip",
   sha256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",

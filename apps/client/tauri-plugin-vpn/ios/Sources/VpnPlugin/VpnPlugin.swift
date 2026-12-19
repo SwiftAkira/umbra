@@ -103,7 +103,7 @@ enum VpnError: LocalizedError {
 }
 
 /// Xray version embedded in the PacketTunnel extension (keep in sync with native/xraybridge/go.mod).
-private let coreVersion = "26.10.31"
+private let coreVersion = "26.11.9"
 private let maxBody = 1 << 20
 /// "Target state reached" result used by the status waiters
 private let reached: Result<Void, Error> = .success(())

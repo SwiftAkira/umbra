@@ -22,14 +22,14 @@
 set -Eeuo pipefail
 
 UMBRA_VERSION="0.1.7"
-XRAY_VERSION="v26.10.31"
+XRAY_VERSION="v26.11.9"
 # SHA-256 of each Xray download of that version. The installer checks against these and not
 # against a file from the same release, so a release that was changed afterwards is refused.
 # When XRAY_VERSION changes, copy the new ones from the release's .dgst files
 # (apps/server/test/e2e.sh checks all three against the release).
-XRAY_SHA256_64="e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
-XRAY_SHA256_ARM64="1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
-XRAY_SHA256_ARM32="2387f55239ee7799fd67d5382e79f589c1da07a97d993e86b058f2290b8e456b"
+XRAY_SHA256_64="b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+XRAY_SHA256_ARM64="64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be"
+XRAY_SHA256_ARM32="19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3"
 # Where this tool downloads itself from (first install through a pipe, and "umbra update"): the
 # website's copy. UMBRA_SELF_URL points it elsewhere (UMBRA_RAW, a folder laid out like the
 # repository, still works too).
@@ -105,7 +105,7 @@ die()   { printf '\n%s✗ %s%s\n\n' "$ERR" "$*" "$R" >&2; exit 1; }
 
 trap 'die "Something went wrong on line $LINENO. Run it again; it is safe to repeat. If it keeps failing, open an issue with the output above."' ERR
 
-# First line of `xray version` ("Xray 26.10.31 (…)") → "26.10.31". awk reads all the output,
+# First line of `xray version` ("Xray 26.11.9 (…)") → "26.11.9". awk reads all the output,
 # so xray never gets SIGPIPE (with `head -1` it sometimes did, which tripped the ERR trap).
 xray_version() { "$XRAY" version 2>/dev/null | awk 'NR == 1 { print $2 }'; }
 
