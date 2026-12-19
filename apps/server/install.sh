@@ -79,11 +79,12 @@ CDN_UNIT="$PREFIX/etc/systemd/system/umbra-cdn.service"
 CF_RANGES_V4="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22"
 CF_RANGES_V6="2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
-# REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, not Apple.
-# The installer tries them in random order so not every Umbra server looks the same.
+# REALITY "cover" websites: big, TLS 1.3 + HTTP/2, not behind Cloudflare/Fastly, and none that
+# Xray warns about (risky_target: Apple, iCloud, Microsoft, .cn/.ru/.ir). The installer tries
+# them in random order so not every Umbra server looks the same.
 TARGETS=(
-  www.microsoft.com learn.microsoft.com www.samsung.com www.nvidia.com
-  www.amd.com www.cisco.com www.oracle.com www.ibm.com
+  www.samsung.com www.nvidia.com www.amd.com
+  www.cisco.com www.oracle.com www.ibm.com
 )
 
 # ------------------------------------------------------------------ #
@@ -554,20 +555,40 @@ lan_ip() {
   ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") { print $(i+1); exit }}'
 }
 
-pick_target() {
-  if [[ -n "${UMBRA_TARGET:-}" ]]; then printf '%s' "$UMBRA_TARGET"; return; fi
-  local d out
+# Cover websites that Xray itself warns make a block more likely (since Xray 26.7: Apple, iCloud
+# and Microsoft names, and .cn/.ru/.ir ones; infra/conf/transport_security.go)
+risky_target() {
+  local t="${1,,}"
+  [[ "$t" == *.cn || "$t" == *.ru || "$t" == *.ir || "$t" == *apple* || "$t" == *icloud* || "$t" == *microsoft* ]]
+}
+
+# Can this site cover for REALITY from here? Handshake with SNI succeeds, TLS 1.3, and HTTP/2
+target_ok() {
+  local out
+  out="$(timeout 10 "$XRAY" tls ping "$1" 2>/dev/null || true)"
+  sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "Handshake succeeded" &&
+    sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "TLS 1.3" &&
+    [[ "$(curl -sI --http2 -m 8 -o /dev/null -w '%{http_version}' "https://$1" 2>/dev/null || true)" == "2" ]]
+}
+
+# A working cover website from the list, in random order; $1 = one to leave out. Prints nothing
+# when none works.
+first_working_target() {
+  local d
   while read -r d; do
-    out="$(timeout 10 "$XRAY" tls ping "$d" 2>/dev/null || true)"
-    # Needs: handshake with SNI succeeds, TLS 1.3, and the site speaks HTTP/2
-    if sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "Handshake succeeded" &&
-      sed -n '/Pinging with SNI/,$p' <<<"$out" | grep -q "TLS 1.3" &&
-      [[ "$(curl -sI --http2 -m 8 -o /dev/null -w '%{http_version}' "https://$d" 2>/dev/null || true)" == "2" ]]; then
+    [[ "$d" == "${1:-}" ]] && continue
+    if target_ok "$d"; then
       printf '%s' "$d"
       return
     fi
   done < <(printf '%s\n' "${TARGETS[@]}" | shuf)
-  printf '%s' "www.microsoft.com"
+}
+
+pick_target() {
+  if [[ -n "${UMBRA_TARGET:-}" ]]; then printf '%s' "$UMBRA_TARGET"; return; fi
+  local d
+  d="$(first_working_target)"
+  printf '%s' "${d:-${TARGETS[0]}}"
 }
 
 make_hy2_cert() {
@@ -1005,6 +1026,16 @@ cmd_doctor() {
     fi
   fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  if risky_target "$TARGET"; then
+    if [[ -n "$FLEET_API$ONBOARDING_HOSTS" ]]; then
+      warn "Cover website $TARGET: Xray warns it makes a block more likely → replace this server"
+    else
+      warn "Cover website $TARGET: Xray warns it makes a block more likely → sudo umbra cover (then re-import the links)"
+    fi
+    problems=1
+  else
+    ok "Cover website $TARGET"
+  fi
   if [[ -n "$FLEET_API" ]]; then
     local last="" age token=""
     if [[ "$NO_SYSTEM" == "1" ]] || systemctl is-active --quiet umbra-fleet.timer; then
@@ -1109,16 +1140,57 @@ cmd_address() {
   fi
 }
 
+cmd_cover() {
+  need_root cover
+  load_state
+  [[ -z "$FLEET_API$ONBOARDING_HOSTS" ]] || die "This server's links are handed out by the account API or built into the apps, so its cover website stays. Replace the server instead."
+  local new="${1:-${UMBRA_TARGET:-}}"
+  if [[ -n "$new" ]]; then
+    new="${new,,}"
+    [[ "$new" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "\"$new\" isn't a website name (like www.example.com). Nothing changed."
+    risky_target "$new" && die "Xray warns that $new makes a block more likely. Pick another, or run sudo umbra cover to have one chosen. Nothing changed."
+    [[ "$new" != "$TARGET" ]] || { ok "The cover website is already $TARGET"; return 0; }
+    if [[ -z "${UMBRA_TARGET:-}" ]]; then # as at install, UMBRA_TARGET is taken as it is
+      info "Checking $new…"
+      target_ok "$new" || die "$new doesn't work as a cover website from here (it needs TLS 1.3 and HTTP/2). Nothing changed."
+    fi
+  else
+    info "Choosing another cover website (this takes a few seconds)…"
+    new="$(first_working_target "$TARGET")"
+    [[ -n "$new" ]] || die "None of the cover websites answered as expected. Check this computer's internet connection and try again. Nothing changed."
+  fi
+  TARGET="$new"
+  make_hy2_cert # Turbo's certificate carries the cover website's name, so it's new too
+  save_state
+  render_config
+  fix_permissions
+  restart_service
+  ok "Your traffic now looks like a visit to ${B}$TARGET${R}. The links changed: re-import them in the app:"
+  cmd_share me
+  if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
+    info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
+  fi
+}
+
 cmd_update() {
   need_root update
   load_state
-  step "Updating Umbra"
-  install_xray
-  if [[ "$NO_SYSTEM" != "1" ]]; then
-    fetch_self "$BIN.new"
+  # The new tool comes first and does the rest: it knows which Xray to install and how the config
+  # looks. (Before 0.1.7 this copy installed its own Xray first, so a new Xray took two updates.)
+  # A downloaded installer run with "update" is itself the new tool, as with a first install.
+  if [[ "$NO_SYSTEM" != "1" && -z "${UMBRA_UPDATE_SELF_DONE:-}" ]]; then
+    step "Updating Umbra"
+    if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+      cp "${BASH_SOURCE[0]}" "$BIN.new"
+    else
+      fetch_self "$BIN.new"
+    fi
     chmod 755 "$BIN.new"
     mv "$BIN.new" "$BIN"
+    UMBRA_UPDATE_SELF_DONE=1 exec "$BIN" update
   fi
+  [[ -n "${UMBRA_UPDATE_SELF_DONE:-}" ]] || step "Updating Umbra"
+  install_xray
   render_config
   fix_permissions
   restart_service
@@ -1757,7 +1829,8 @@ cmd_help() {
     status             is it running? which address?
     doctor             check everything and explain any problems
     address <host>     change the address used in links (IP or domain, or "auto")
-    hop on|off         port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
+    cover [website]    choose another cover website (changes the links)
+    hop on|off        port hopping: Turbo also answers on a UDP port range (on: $HOP_DEFAULT)
     cdn on|off         a relay through a CDN (Cloudflare), for when this address gets blocked
     fleet …            run as an Umbra Cloud server: enroll, info, join, sync, status, leave
     onboarding …       only reach the account API (for signing up from blocked places): on, off, info
@@ -1788,6 +1861,7 @@ main() {
     status) cmd_status ;;
     doctor | check) cmd_doctor ;;
     address) cmd_address "$@" ;;
+    cover) cmd_cover "$@" ;;
     hop | hopping) cmd_hop "$@" ;;
     cdn | relay) cmd_cdn "$@" ;;
     _cdn) cmd_cdn "_${1:-}" ;; # used by the umbra-cdn service

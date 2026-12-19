@@ -608,7 +608,12 @@ Remember: everyone you add uses **your home upload speed**.
 sudo umbra update    # newest pinned Xray + this tool (do this every month or two)
 sudo umbra status    # is it running?
 sudo umbra logs      # live log, Ctrl+C to quit
+sudo umbra doctor    # check everything, with the fix for anything it finds
 ```
+
+If `umbra doctor` says your **cover website** is one Xray warns about (servers set up before
+0.1.7 could get a Microsoft one), run `sudo umbra cover`: it picks another and shows your new
+links. Re-import them on every device (`sudo umbra share <device>` for the others).
 
 Also keep Ubuntu itself updated: `sudo apt update && sudo apt upgrade`. Ubuntu installs security
 updates automatically by default; on Debian or Raspberry Pi OS, turn that on with
@@ -645,8 +650,8 @@ Still stuck? [Open an issue](https://github.com/SwiftAkira/umbra/issues) with th
   draws attention to its IP, and Umbra deliberately can't reach your home network. If something
   needs fixing, ask someone at home; the usual fixes are one command each.
 - **Don't share your links publicly.** One server, a few trusted people.
-- **Expect waves.** Blocking gets stricter around sensitive dates (early March, October). A second
-  server is the best insurance.
+- **Expect waves.** Blocking gets stricter around sensitive dates (early March, early June,
+  October) and big summits held in China. A second server is the best insurance.
 - **Keep the defaults.** Port 443, a big cover website and a Chrome fingerprint are the least
   suspicious combination. The [anti-censorship notes](anti-censorship.md) explain why.
 
