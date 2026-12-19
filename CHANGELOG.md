@@ -4,7 +4,7 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ## [0.1.7] - 2026-12-19
 
-**A fresh engine for the winter.** A newer Xray that greets websites like today's Chrome, cover websites that draw less attention, and tidying up after the move.
+**A fresh engine for the winter, and your say in what goes through the VPN.** A newer Xray that greets websites like today's Chrome, cover websites that draw less attention, websites and (on Android) apps you keep direct or always protected, and tidying up after the move.
 
 ### Getting through
 
@@ -14,7 +14,9 @@ What changed in each Umbra release. Versions follow [semantic versioning](https:
 
 ### Apps
 
-- **Choose what skips the VPN** (Settings → Expert mode, under *What goes through the VPN*). **Your own websites:** sites that always go direct, or always through the VPN, whatever Smart routing would do with them (paste a link or a name; each covers its subdomains). **Apps that skip the VPN** on Android: they connect as if Umbra were off, which helps payment and banking apps that won't work while a VPN is on; the Chinese apps on your phone are suggested. Smart routing still sends Chinese apps and sites direct by itself, and everything else, like YouTube, through the VPN
+- **Choose what skips the VPN** (Settings → Expert mode, under *What goes through the VPN*). **Your own websites:** sites that always go direct, or always through the VPN, whatever Smart routing would do with them (paste a link or a name; each covers its subdomains, and a site inside one on the other list wins). Sites you keep with the VPN are also looked up only through it. **Apps that skip the VPN** on Android: they connect as if Umbra were off, which helps payment and banking apps that won't work while a VPN is on; the Chinese apps on your phone are suggested. Smart routing still sends Chinese apps and sites direct by itself, and everything else, like YouTube, through the VPN
+- **Umbra notices again when your server stops answering, with Smart routing on.** Its connection check used a Google address that's on China's routing list, so the check went direct: in China, Umbra could say *Protected* while your server was off or blocked. It now checks through the VPN
+- On Android, **Back closes the panel that's open** instead of sending Umbra to the background with it still open
 - Settings (Expert mode) shows **License** where it said "Source code", and opens the license. Umbra is free for personal use; its code isn't public
 - The China routing lists come from a release that was checked: the newest one stopped sending China downloads of Apple's App Store, Steam and similar services direct, so they would have gone the long way round through your server
 

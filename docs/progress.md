@@ -45,7 +45,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 | Xray version | **26.11.9** in the server and every app (December 2026). Not a build of Xray's `main`: it has a large listen/dial refactor that its author expects to bring new bugs, and the next release renames Freedom's `finalRules` to `firewall` (the server's config and the e2e test use it) and folds the Blackhole outbound into Freedom (the server's and the apps' configs use it). Take the next release only after testing that migration, and never update a server from inside China on the day a release comes out | 26.11.9's `chrome` fingerprint is Chrome 155 (26.10.31's was Chrome 133, which no current Chrome sends), and its REALITY library stops waiting forever on a cover site that doesn't answer the startup probe |
 | Cover websites | Samsung, NVIDIA, AMD, Cisco, Oracle, IBM. **No Microsoft or Apple** (nor .cn/.ru/.ir names): Xray has warned since 26.7 that they make a block more likely. `umbra doctor` flags an old server's, `umbra cover` switches it (new links) | 2 of the 8 sites before 0.1.7 were Microsoft's, and the installer fell back to www.microsoft.com when none passed its checks |
-| Your own routing | **Sites:** two lists (always direct, always through the VPN), in every routing mode, applied after private addresses and the ad blocker and before Smart routing; through-the-VPN wins a tie; direct sites are looked up with the domestic resolver; names only (`domain:` matchers, subdomains included), never raw text, and Umbra's own check hosts (gstatic, ipwho.is, ip.sb) can't go direct. **Apps:** Android only, through VpnService's `addDisallowedApplication` (excluded apps never reach Xray). Expert mode only, next to Smart / Everything | The owner asked for it before a trip. Desktop per-app (Xray process rules) is held back: see Next |
+| Your own routing | **Sites:** two lists (always direct, always through the VPN), in every routing mode, applied after private addresses and the ad blocker and before Smart routing; the most specific name wins (a site inside one on the other list; `siteGroups` orders the rules and DNS entries by depth), through-the-VPN wins a tie; direct sites are looked up with the domestic resolver, through-the-VPN ones only through the tunnel (`finalQuery`, no fallback to the domestic resolver); names only (`domain:` matchers, subdomains included), never raw text, and Umbra's own check hosts (www.google.com, ipwho.is, ip.sb) can't go direct. **Apps:** Android only, through VpnService's `addDisallowedApplication` (excluded apps never reach Xray). Expert mode only, next to Smart / Everything | The owner asked for it before a trip. Desktop per-app (Xray process rules) is held back: see Next |
 | Routing lists (geodata) | The apps bundle a **pinned** Loyalsoldier release (`GEO_RELEASE` in fetch-core.mjs), checked by its published SHA-256, not `latest`. Move on by comparing `geosite:cn` of the new release with the pinned one | `latest` broke on 17 December 2026: `geosite:cn` lost ~690 China CDN entries (App Store, Steam…) |
 
 ## Done
@@ -55,21 +55,31 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
   - **Your own websites**, on every platform: always direct / always through the VPN. Typed or
     pasted (links, `*.x`, `www.`, `domain:` rules, several at once) and cleaned up by
     `normalizeSite` (packages/xray-config/src/sites.ts), one list per site (adding moves it),
-    Umbra's own check hosts refused for direct. Builder: one `domain:` rule per list, DNS entries
-    to match; nothing at all for empty lists, so every config without lists is byte for byte
-    what it was (tested across modes, and the desktop guard's fixture gained two configs with
-    sites). Real Xray accepts them on every target.
+    Umbra's own check hosts refused for direct. Builder: one `domain:` rule per list (more when
+    sites sit inside each other: the most specific first), DNS entries to match, the
+    through-the-VPN ones with `finalQuery`; nothing at all for empty lists, so every config
+    without lists is byte for byte what it was (tested across modes, and the desktop guard's
+    fixture gained three configs with sites). Real Xray accepts them on every target. A Local DNS
+    written as `IP:port` now works (Xray reads it as a URL, so it becomes an address and a port).
   - **Apps that skip the VPN**, Android: a new plugin command `installed_apps` (launchable apps,
     visible through `<queries>` in the plugin manifest), `excludedApps` on connect, applied with
     `addDisallowedApplication` (one bad or missing app is skipped, never Umbra itself), and saved
     with the last config so Always-on restarts keep it. The picker suggests the installed Chinese
-    apps (`CHINESE_APPS` in apps/client/src/lib/routing.ts) and warns about the browser and
-    Android's lockdown mode. Changes reconnect once, when the sheet closes.
-  - Tested: unit tests (sites, rules, DNS, defaults unchanged, the lists' logic), the desktop
-    engine's tests, and a browser flow (5c in e2e/cloud.mjs, on the preview's new `?android`)
-    that adds sites, lets the suggested apps skip the VPN and checks what the tunnel got. **Not
-    run here:** the Kotlin (no Android SDK in this environment): CI's Android build compiles it,
-    and it needs a try on a phone.
+    apps (`CHINESE_APPS` in apps/client/src/lib/routing.ts) and warns about the browser,
+    Android's lockdown mode and Private DNS. Changes reconnect once, when the sheet closes or the
+    app is left with it open; Android's Back now closes the open sheet (lib/back.ts, every sheet).
+  - A review found, and this fixed: the health check (`PROBE_URL`) used www.gstatic.com, which
+    is in geosite:cn, so with Smart routing it went direct and could report a dead server as
+    fine; it now probes www.google.com/generate_204 (blocked in China, routed through the VPN).
+    Also: through-the-VPN names could fall back to the domestic resolver in plain text when the
+    tunnel's lookup failed (now `finalQuery`), a direct site inside a through-the-VPN one was
+    ignored, and the sheets kept old lists in the tunnel after Back or leaving the app.
+  - Tested: unit tests (sites, rules, DNS, the most-specific order, defaults unchanged, the
+    lists' logic), the desktop engine's tests, and a browser flow (5c in e2e/cloud.mjs, on the
+    preview's new `?android`) that adds sites, lets the suggested apps skip the VPN and checks
+    what the tunnel got. The Kotlin compiles here against Robolectric's android-all (API 36) and
+    the real Tauri Android library with Kotlin 2.2.10, as CI builds it (no Android SDK here:
+    dl.google.com is blocked), with stand-ins for androidx; it still needs a try on a phone.
 - **Checked before a trip to China** (19 December 2026, in 0.1.7, on top of the 0.1.7 pull
   request). An owner flew to China the next day; this is what the check found and changed.
   - **Xray 26.11.9** everywhere: the installer (and its three checksums), `fetch-core`, the
@@ -455,13 +465,15 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      (which `last_error_line` in desktop/mod.rs would report as the reason the core stopped), and
      in proxy mode only apps that use the system proxy reach Xray at all. One rule for all apps,
      after geoip:private; never for mobile. Try it on a real Mac first.
-   - **The desktop guard** passes routing through untouched, including rule fields the builder
-     never writes: `webhook` (posts connection details to any URL or local socket, as root in
-     whole-device mode), `script` (Lua), and a top-level `geodata` section (re-downloads the .dat
-     files). Allow only the builder's rule keys and refuse `geodata`.
+   - **The desktop guard** passes routing through untouched, including what the builder never
+     writes: in rules, `webhook` (posts connection details to any URL or local socket, as root in
+     whole-device mode); in routing itself, `script` (Lua); and a top-level `geodata` section
+     (re-downloads the .dat files). Allow only the builder's keys in routing and in its rules,
+     and refuse `geodata`.
    - Android: show a warning when lockdown is on (`VpnService.isLockdownEnabled()`); on Xiaomi
      phones, the installed-apps permission (`com.android.permission.GET_INSTALLED_APPS`) if the
-     list comes back empty; check the `CHINESE_APPS` package names on real phones.
+     list comes back empty; check the `CHINESE_APPS` package names on real phones (Tencent
+     Meeting and Trip.com were corrected from store listings, not on a phone).
    - Owners: a row in Simple mode too? (Decisions: Simple shows no routing today.)
    - Found on the way, older: a Local DNS given as a DoH address with a host name
      (`https://dns.alidns.com/dns-query`) makes every config invalid (build.ts puts

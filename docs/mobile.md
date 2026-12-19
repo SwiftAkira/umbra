@@ -35,8 +35,10 @@ allow the first update; later ones install quietly on Android 12 and newer.
 - **Apps that skip the VPN** (Settings → Expert mode → *Apps that skip the VPN*): the apps you
   pick connect as if Umbra were off, which helps payment and banking apps that won't work while
   a VPN is on. Keep your browser on the VPN. With Android's *Block connections without VPN* on,
-  the apps you picked can't connect at all. Some phones (Xiaomi, for one) only show Umbra the
-  list of apps once you allow it in Umbra's app settings.
+  the apps you picked can't connect at all. In China, set *Private DNS* (in Android's network
+  settings) to *Automatic*: a provider such as dns.google is blocked there, and the apps you
+  picked couldn't look anything up. Some phones (Xiaomi, for one) only show Umbra the list of
+  apps once you allow it in Umbra's app settings.
 
 ## iPhone and iPad
 
