@@ -413,6 +413,9 @@ cmd_hop() {
       ok "Port hopping is on: Turbo now also answers on UDP $HOP_PORTS"
       hop_hint
       cmd_share me
+      # The app takes a link it already has (same server, protocol and password) for a copy, and
+      # Turbo Hop only differs from Turbo by its port range
+      info "Already have this server in the app? Remove it there first, then paste all its links: otherwise the app skips Turbo Hop as a copy of Turbo."
       if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
         info "Other devices get the new Turbo Hop link with: sudo umbra share <device>"
       fi
@@ -1133,7 +1136,7 @@ cmd_address() {
     fleet_report_address
     return 0
   fi
-  ok "Links now use $ADDRESS. Re-import them in the app:"
+  ok "Links now use $ADDRESS. In the app, remove this server, then paste the new links:"
   cmd_share me
   if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
     info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
@@ -1165,7 +1168,9 @@ cmd_cover() {
   render_config
   fix_permissions
   restart_service
-  ok "Your traffic now looks like a visit to ${B}$TARGET${R}. The links changed: re-import them in the app:"
+  ok "Your traffic now looks like a visit to ${B}$TARGET${R}. The links changed."
+  # The app would take the new links for copies of the old ones (same server and password)
+  info "In the app on every device: remove this server first, then paste the new links."
   cmd_share me
   if [[ "$(grep -cv '^\s*$' "$USERS")" -gt 1 ]]; then
     info "Other devices need their new link too: sudo umbra share <device>   (sudo umbra list shows them)"
