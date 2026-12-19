@@ -73,7 +73,12 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
     fine; it now probes www.google.com/generate_204 (blocked in China, routed through the VPN).
     Also: through-the-VPN names could fall back to the domestic resolver in plain text when the
     tunnel's lookup failed (now `finalQuery`), a direct site inside a through-the-VPN one was
-    ignored, and the sheets kept old lists in the tunnel after Back or leaving the app.
+    ignored, and the sheets kept old lists in the tunnel after Back or leaving the app. A
+    second review found the two routing sheets drawn inside their glass card (backdrop-filter
+    contains fixed elements): every Sheet now renders through a portal on document.body; Escape
+    and Back blur the focused field first (a server rename typed then Back was lost); and
+    applying on blur/hidden was dropped again (a reconnect per window switch on desktop, a
+    password prompt each time in TUN mode, and a stop-then-start started as the app is left).
   - Tested: unit tests (sites, rules, DNS, the most-specific order, defaults unchanged, the
     lists' logic), the desktop engine's tests, and a browser flow (5c in e2e/cloud.mjs, on the
     preview's new `?android`) that adds sites, lets the suggested apps skip the VPN and checks
@@ -474,6 +479,23 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      phones, the installed-apps permission (`com.android.permission.GET_INSTALLED_APPS`) if the
      list comes back empty; check the `CHINESE_APPS` package names on real phones (Tencent
      Meeting and Trip.com were corrected from store listings, not on a phone).
+   - From the second review (released without them, 19 December): build the site groups once
+     per config and count depth by walking parent names (it's n² now: ~0.3 s at 5,000 names);
+     merge neighbouring groups that go the same way and drop the direct copy of a name on both
+     lists (same-list nesting asks the Local DNS twice: 8 s instead of 4 s when it's down);
+     re-apply a change made while connecting once connected (useApply only acts when
+     connected; older); closing the sites sheet adds typed text but can move a name the user
+     just added to the other list, and drops refused text without a word; sanitise the saved
+     lists in the settings store's persist merge (the sheets crash on damaged entries; connect()
+     is safe); back.ts should unregister a listener left behind; filter always-direct entries
+     against OWN_CHECKS at connect; a test with real Xray that the check hosts route through the
+     VPN with the bundled geodata (the drift test can't see a geodata bump); a Secure DNS given as
+     IP:port, a Local DNS given as a host name or IPv6, still break the config (older);
+     `nic` out of the shared-namespace list, `idv` in.
+   - Reconnecting is two calls from JS (disconnect, then connect): if the app is torn down
+     between them (on Android 11 and older, Back right after closing a sheet finishes the
+     activity), the VPN stays off. On Android one connect while connected restarts the tunnel
+     by itself (startTunnel stops the core first): use that.
    - Owners: a row in Simple mode too? (Decisions: Simple shows no routing today.)
    - Found on the way, older: a Local DNS given as a DoH address with a host name
      (`https://dns.alidns.com/dns-query`) makes every config invalid (build.ts puts

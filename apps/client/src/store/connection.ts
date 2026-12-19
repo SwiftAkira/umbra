@@ -276,7 +276,7 @@ async function pingTick() {
       {
         kind: "error",
         title: "Your server isn't answering",
-        body: "Umbra is connected, but nothing gets through. Check that the server is on and that this network can reach it. Some Wi-Fi networks block it.",
+        body: "Umbra is connected, but nothing gets through the VPN. Check that the server is on and that this network can reach it. Some Wi-Fi networks block it.",
       },
       9000,
     );

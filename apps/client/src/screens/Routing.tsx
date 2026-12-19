@@ -12,9 +12,8 @@ const comparable = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
 
 /**
  * Lists are saved as they're edited, but applied (a reconnect, when connected) once, when the
- * sheet closes: picking five apps shouldn't restart the VPN five times. Leaving the app with the
- * sheet still open (Home, another app) applies them too, and so does the screen going away, so
- * the running tunnel never lags behind what Settings shows.
+ * sheet closes (Android's Back closes it too), or when the screen goes away with it open:
+ * picking five apps shouldn't restart the VPN five times. Lists are compared as sets.
  */
 function useCommitOnClose(apply: Apply, keys: (keyof SettingsState)[]) {
   const before = useRef<string | null>(null);
@@ -34,19 +33,8 @@ function useCommitOnClose(apply: Apply, keys: (keyof SettingsState)[]) {
   };
   const commitRef = useRef(commit);
   commitRef.current = commit;
-  useEffect(() => {
-    const onHidden = () => document.visibilityState === "hidden" && commitRef.current();
-    const onLeave = () => commitRef.current();
-    document.addEventListener("visibilitychange", onHidden);
-    window.addEventListener("blur", onLeave);
-    window.addEventListener("pagehide", onLeave);
-    return () => {
-      document.removeEventListener("visibilitychange", onHidden);
-      window.removeEventListener("blur", onLeave);
-      window.removeEventListener("pagehide", onLeave);
-      commitRef.current(); // the screen went away with the sheet open
-    };
-  }, []);
+  // The screen went away with the sheet open
+  useEffect(() => () => commitRef.current(), []);
   return {
     opened: () => {
       before.current = snapshot();

@@ -137,7 +137,7 @@ function Whereabouts({ view }: { view: EclipseView }) {
     );
   } else if (view === "unreachable") {
     key = "unreachable";
-    content = <span className="where__note where__note--bad">Nothing gets through. Is the server on, and can this network reach it?</span>;
+    content = <span className="where__note where__note--bad">Nothing gets through the VPN. Is the server on, and can this network reach it?</span>;
   } else if (view === "error") {
     key = `error-${error}`;
     content = <span className="where__note where__note--bad">{error ?? "Something went wrong."}</span>;

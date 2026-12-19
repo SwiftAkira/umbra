@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 // Square flags, drawn for round crops (the 3:2 ones lose their edges in a circle)
 import * as Flags from "country-flag-icons/react/1x1";
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useToasts } from "../store/toast";
 import "./ui.css";
 import { haptic } from "../lib/haptics";
@@ -127,25 +128,34 @@ export function Sheet({
   children: ReactNode;
 }) {
   const drag = useDragControls();
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-  // Android's Back closes it too (lib/back.ts)
+  const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => (open ? closeOnBack(() => close.current()) : undefined), [open]);
+  // Escape and Android's Back (lib/back.ts) close it without a tap, so the field being edited is
+  // blurred first: what its onBlur saves (a server's new name, for one) isn't lost
+  const closeByKey = () => {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && root.current?.contains(el)) el.blur();
+    close.current();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeByKey();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  useEffect(() => (open ? closeOnBack(closeByKey) : undefined), [open]);
 
   const onDragEnd = (_: unknown, info: PanInfo) => {
     if (info.offset.y > 120 || info.velocity.y > 600) onClose();
   };
 
-  return (
+  // Drawn at the end of the page: inside a glass card (backdrop-filter), a fixed element is
+  // positioned within the card instead of over the screen
+  return createPortal(
     <AnimatePresence>
       {open && (
-        <div className="sheet-root" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+        <div ref={root} className="sheet-root" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
           <motion.div
             className="sheet-scrim"
             initial={{ opacity: 0 }}
@@ -179,7 +189,8 @@ export function Sheet({
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
