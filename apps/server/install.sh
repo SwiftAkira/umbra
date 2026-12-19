@@ -35,6 +35,10 @@ XRAY_SHA256_ARM32="19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a9
 # repository, still works too).
 SELF_URL="${UMBRA_SELF_URL:-${UMBRA_RAW:+$UMBRA_RAW/apps/server/install.sh}}"
 SELF_URL="${SELF_URL:-https://swiftakira.github.io/umbra/install.sh}"
+# The file this tool runs from, if it runs from one. Decided here: inside functions bash names a
+# script read from a pipe "main" (and "environment" under bash -c), which is no file of ours.
+SELF_FILE=""
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" == "$0" && -f "$0" ]]; then SELF_FILE="$(readlink -f "$0")"; fi
 
 # Everything below can be overridden from the environment (mostly for testing)
 PREFIX="${UMBRA_PREFIX:-}"
@@ -205,6 +209,11 @@ install_xray() {
   ok "Xray $(xray_version) installed (checksum verified)"
 }
 
+# The version a copy of this tool says it is (empty if it doesn't say)
+tool_version() { sed -n "s/^UMBRA_VERSION=[\"']\{0,1\}\([0-9][0-9A-Za-z.-]*\)[\"']\{0,1\}\$/\1/p" "$1" | head -1; }
+# Is version $1 older than version $2?
+version_older() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
 # Downloads this tool to a file and only keeps it if it's whole and, with UMBRA_INSTALLER_SHA256
 # set, exactly the expected file: from then on it runs as root.
 fetch_self() {
@@ -225,11 +234,16 @@ fetch_self() {
 
 install_self() {
   mkdir -p "$(dirname "$BIN")"
-  if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
-    cp "${BASH_SOURCE[0]}" "$BIN"
-  elif [[ ! -f "$BIN" ]]; then
+  if [[ -n "$SELF_FILE" && "$SELF_FILE" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+    cp "$SELF_FILE" "$BIN"
+  elif [[ -z "$SELF_FILE" ]]; then
+    # Through a pipe (the website's install command): the website's copy, also over an older tool
+    # left by an earlier install, so the tool goes with the Xray and config this run puts in place.
+    # Never over a newer one.
+    local v
     fetch_self "$BIN.new"
-    mv "$BIN.new" "$BIN"
+    v="$(tool_version "$BIN.new")"
+    if [[ -f "$BIN" && -n "$v" ]] && version_older "$v" "$(tool_version "$BIN")"; then rm -f "$BIN.new"; else mv "$BIN.new" "$BIN"; fi
   fi
   chmod 755 "$BIN"
 }
@@ -594,11 +608,13 @@ pick_target() {
   printf '%s' "${d:-${TARGETS[0]}}"
 }
 
+# Turbo's certificate, named after the cover website; $1 = where (default $ETC/hy2: .key and .crt)
 make_hy2_cert() {
+  local out="${1:-$ETC/hy2}"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 -nodes \
     -subj "/CN=$TARGET" -addext "subjectAltName=DNS:$TARGET" \
-    -keyout "$ETC/hy2.key" -out "$ETC/hy2.crt" >/dev/null 2>&1
-  HY2_PIN="$(openssl x509 -in "$ETC/hy2.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
+    -keyout "$out.key" -out "$out.crt" >/dev/null 2>&1
+  HY2_PIN="$(openssl x509 -in "$out.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
 }
 
 generate_state() {
@@ -1029,6 +1045,17 @@ cmd_doctor() {
     fi
   fi
   if XRAY_LOCATION_ASSET="$LIB" "$XRAY" run -test -c "$CONFIG" >/dev/null 2>&1; then ok "Config is valid"; else warn "Config has a problem → sudo umbra repair"; problems=1; fi
+  local core
+  core="$(xray_version || true)"
+  if [[ "$core" == "${XRAY_VERSION#v}" ]]; then
+    ok "Xray $core"
+  elif [[ -z "$core" ]]; then
+    warn "Xray isn't installed → sudo umbra update"
+    problems=1
+  else
+    warn "Xray $core, but this tool comes with ${XRAY_VERSION#v} → sudo umbra update"
+    problems=1
+  fi
   if risky_target "$TARGET"; then
     if [[ -n "$FLEET_API$ONBOARDING_HOSTS" ]]; then
       warn "Cover website $TARGET: Xray warns it makes a block more likely → replace this server"
@@ -1150,9 +1177,13 @@ cmd_cover() {
   local new="${1:-${UMBRA_TARGET:-}}"
   if [[ -n "$new" ]]; then
     new="${new,,}"
-    [[ "$new" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "\"$new\" isn't a website name (like www.example.com). Nothing changed."
+    # (at most 64 characters: the most a certificate's name can hold)
+    [[ ${#new} -le 64 && "$new" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "\"$new\" isn't a website name (like www.example.com). Nothing changed."
     risky_target "$new" && die "Xray warns that $new makes a block more likely. Pick another, or run sudo umbra cover to have one chosen. Nothing changed."
-    [[ "$new" != "$TARGET" ]] || { ok "The cover website is already $TARGET"; return 0; }
+    if [[ "$new" == "$TARGET" ]] && grep -qF "\"serverNames\": [\"$TARGET\"]" "$CONFIG" 2>/dev/null; then
+      ok "The cover website is already $TARGET"
+      return 0
+    fi
     if [[ -z "${UMBRA_TARGET:-}" ]]; then # as at install, UMBRA_TARGET is taken as it is
       info "Checking $new…"
       target_ok "$new" || die "$new doesn't work as a cover website from here (it needs TLS 1.3 and HTTP/2). Nothing changed."
@@ -1163,9 +1194,14 @@ cmd_cover() {
     [[ -n "$new" ]] || die "None of the cover websites answered as expected. Check this computer's internet connection and try again. Nothing changed."
   fi
   TARGET="$new"
-  make_hy2_cert # Turbo's certificate carries the cover website's name, so it's new too
-  save_state
+  # Turbo's certificate carries the cover website's name, so it's new too. It's made aside and put
+  # in place (and the state saved) only once Xray has accepted the new config: if anything fails
+  # before that, the server stays as it was.
+  make_hy2_cert "$ETC/hy2.next"
   render_config
+  mv "$ETC/hy2.next.key" "$ETC/hy2.key"
+  mv "$ETC/hy2.next.crt" "$ETC/hy2.crt"
+  save_state
   fix_permissions
   restart_service
   ok "Your traffic now looks like a visit to ${B}$TARGET${R}. The links changed."
@@ -1185,10 +1221,19 @@ cmd_update() {
   # A downloaded installer run with "update" is itself the new tool, as with a first install.
   if [[ "$NO_SYSTEM" != "1" && -z "${UMBRA_UPDATE_SELF_DONE:-}" ]]; then
     step "Updating Umbra"
-    if [[ -f "${BASH_SOURCE[0]:-}" && "$(readlink -f "${BASH_SOURCE[0]}")" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
-      cp "${BASH_SOURCE[0]}" "$BIN.new"
+    local new_version
+    if [[ -n "$SELF_FILE" && "$SELF_FILE" != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+      cp "$SELF_FILE" "$BIN.new"
     else
       fetch_self "$BIN.new"
+    fi
+    # Never back to an older tool (and its older Xray) without being asked, e.g. when this one came
+    # from a downloaded copy and the website hasn't caught up yet
+    new_version="$(tool_version "$BIN.new")"
+    if [[ -n "$new_version" ]] && version_older "$new_version" "$UMBRA_VERSION" && [[ "${UMBRA_ALLOW_DOWNGRADE:-0}" != "1" ]]; then
+      rm -f "$BIN.new"
+      die "The Umbra tool at $SELF_URL is $new_version, older than this one ($UMBRA_VERSION). Nothing changed.
+  To go back to it anyway: sudo UMBRA_ALLOW_DOWNGRADE=1 umbra update"
     fi
     chmod 755 "$BIN.new"
     mv "$BIN.new" "$BIN"
@@ -1200,7 +1245,7 @@ cmd_update() {
   fix_permissions
   restart_service
   hop_enable
-  ok "Up to date"
+  ok "Up to date: umbra $UMBRA_VERSION, Xray $(xray_version || true)"
 }
 
 cmd_repair() {
@@ -1878,7 +1923,7 @@ main() {
     update | upgrade) cmd_update ;;
     repair) cmd_repair ;;
     uninstall) cmd_uninstall ;;
-    version | --version | -v) say "umbra $UMBRA_VERSION (Xray $XRAY_VERSION)" ;;
+    version | --version | -v) say "umbra $UMBRA_VERSION (comes with Xray ${XRAY_VERSION#v}, installed: $(xray_version || true))" ;;
     help | --help | -h) cmd_help ;;
     *) die "Unknown command \"$cmd\". Try: sudo umbra help" ;;
   esac
