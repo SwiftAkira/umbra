@@ -2,20 +2,32 @@
 
 What changed in each Umbra release. Versions follow [semantic versioning](https://semver.org).
 
-## [0.1.7] - 2026-11-14
+## [0.1.7] - 2026-12-19
 
-**Tidying up after the move.** Umbra's downloads and guides now live in one public place, and a few things still pointed at the old one.
+**A fresh engine for the winter.** A newer Xray that greets websites like today's Chrome, cover websites that draw less attention, and tidying up after the move.
+
+### Getting through
+
+- **Xray-core 26.11.9** in the server and every app. Connections now introduce themselves like Chrome 155, the current version, instead of Chrome 133 from early 2025, which no up-to-date browser sends any more
+- **The server no longer leaves Stealth and Stealth+ hanging** when its cover website stops answering partway through the check it makes at startup (fixed in Xray 26.11.9)
+- **No more Microsoft cover websites.** Xray warns that a server posing as Microsoft or Apple is more likely to get blocked. New servers pick from Samsung, NVIDIA, AMD, Cisco, Oracle and IBM; for one set up earlier, see below
 
 ### Apps
 
 - Settings (Expert mode) shows **License** where it said "Source code", and opens the license. Umbra is free for personal use; its code isn't public
+- The China routing lists come from a release that was checked: the newest one stopped sending China downloads of Apple's App Store, Steam and similar services direct, so they would have gone the long way round through your server
 
 ### Server
 
+- **`sudo umbra update` brings a new Xray in one go.** Before, the first run only updated the `umbra` tool and a second run installed the new Xray
+- **`sudo umbra cover`** picks another cover website (or `sudo umbra cover www.example.com` for one of your choice, if it passes the same checks as at install). The links change: on every device, remove the server in the app, then paste the new links (pasted over the old ones, the app skips them as copies)
+- `sudo umbra doctor` tells you when your cover website is one Xray warns about
+- After `sudo umbra hop on`, the `umbra` tool says to remove the server in the app before pasting its links again: the app took Turbo Hop for a copy of Turbo and skipped it
 - The guide links in the `umbra` tool, and the one it shows when your server sits behind a router, open the setup guide on the website
 
 ### If you're on an older version
 
+- **Servers on 0.1.6:** run `sudo umbra update` twice: the first run brings the new tool, the second the new Xray. Or once, straight from the website: `curl -fsSL https://swiftakira.github.io/umbra/install.sh | sudo bash -s -- update`. Then run `sudo umbra doctor`, and `sudo umbra cover` if it says so
 - **Apps on 0.1.5 or older** look for updates at an address that no longer exists, so they won't offer this one. Install the current version once from the website; from then on Umbra updates itself again
 - **Servers set up before 0.1.6:** `sudo umbra update` looks in the same old place. Run the install command from the website once; it keeps your server's settings and your links, and `umbra update` works again afterwards
 
