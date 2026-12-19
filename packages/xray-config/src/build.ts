@@ -1,5 +1,5 @@
 import { TAGS, type BuildOptions, type ProxyProfile } from "./types";
-import { siteMatchers } from "./sites";
+import { siteGroups } from "./sites";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -315,22 +315,33 @@ const hostOf = (dns: string) => {
   }
 };
 
+/**
+ * A DNS server entry for the domestic resolver. Xray won't take "IP:port" as an address (it reads
+ * it as a URL), so that becomes the address and the port; anything else is used as it is.
+ */
+function domesticServer(domestic: string): (entry: Json) => Json {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(domestic.trim());
+  return m ? (entry) => ({ address: m[1], port: Number(m[2]), ...entry }) : (entry) => ({ address: domestic, ...entry });
+}
+
 function buildDns(o: BuildOptions): Json {
   const remote = o.remoteDns || "https://1.1.1.1/dns-query";
-  const domestic = o.domesticDns || "223.5.5.5";
+  const domestic = domesticServer(o.domesticDns || "223.5.5.5");
   const serverDomains = [...new Set(o.profiles.map((p) => p.address).filter((h) => !isIp(h)))];
   const servers: (Json | string)[] = [];
   // Server hostnames are resolved directly (they must be reachable before the tunnel exists)
-  if (serverDomains.length)
-    servers.push({ address: domestic, domains: serverDomains.map((d) => `full:${d}`), skipFallback: true });
-  // The user's own sites: through-the-VPN ones are looked up through the tunnel even when they're
-  // Chinese, direct ones at home, so they get the servers nearest to where they connect from
-  const proxySites = siteMatchers(o.proxySites);
-  const directSites = siteMatchers(o.directSites);
-  if (proxySites.length) servers.push({ address: remote, domains: proxySites, skipFallback: true });
-  if (directSites.length) servers.push({ address: domestic, domains: directSites, skipFallback: true });
-  if (o.routing === "smart")
-    servers.push({ address: domestic, domains: ["geosite:cn"], expectedIPs: ["geoip:cn"], skipFallback: true });
+  if (serverDomains.length) servers.push(domestic({ domains: serverDomains.map((d) => `full:${d}`), skipFallback: true }));
+  // The user's own sites, in the routing rules' order: through-the-VPN ones are looked up through
+  // the tunnel even when they're Chinese, and only there (finalQuery: if the tunnel's resolver
+  // doesn't answer, the name must not go to the domestic one in plain text instead); direct ones
+  // at home, so they get the servers nearest to where they connect from
+  for (const g of siteGroups(o.proxySites, o.directSites))
+    servers.push(
+      g.via === "proxy"
+        ? { address: remote, domains: g.domains, skipFallback: true, finalQuery: true }
+        : domestic({ domains: g.domains, skipFallback: true }),
+    );
+  if (o.routing === "smart") servers.push(domestic({ domains: ["geosite:cn"], expectedIPs: ["geoip:cn"], skipFallback: true }));
   servers.push(remote);
   return { tag: TAGS.dnsInternal, queryStrategy: "UseIPv4", servers };
 }
@@ -346,11 +357,9 @@ function buildRouting(o: BuildOptions, toProxy: Json): Json {
   rules.push({ inboundTag: [TAGS.dnsInternal], ...toProxy });
   rules.push({ ip: ["geoip:private"], outboundTag: TAGS.direct });
   if (o.blockAds) rules.push({ domain: ["geosite:category-ads-all"], outboundTag: TAGS.block });
-  // The user's own sites come before Smart routing; through-the-VPN first, so it wins a tie
-  const proxySites = siteMatchers(o.proxySites);
-  const directSites = siteMatchers(o.directSites);
-  if (proxySites.length) rules.push({ domain: proxySites, ...toProxy });
-  if (directSites.length) rules.push({ domain: directSites, outboundTag: TAGS.direct });
+  // The user's own sites come before Smart routing, the most specific first (see siteGroups)
+  for (const g of siteGroups(o.proxySites, o.directSites))
+    rules.push(g.via === "proxy" ? { domain: g.domains, ...toProxy } : { domain: g.domains, outboundTag: TAGS.direct });
   if (o.routing === "smart") {
     rules.push({ domain: ["geosite:cn"], outboundTag: TAGS.direct });
     rules.push({ ip: ["geoip:cn"], outboundTag: TAGS.direct });

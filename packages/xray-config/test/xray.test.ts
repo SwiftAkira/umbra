@@ -58,6 +58,23 @@ describe.skipIf(!bin)("generated configs pass `xray run -test`", () => {
       );
       expect(xrayTest(`sites-${target}-${platform}`, cfg)).toMatch(/Configuration OK/);
     });
+
+    it(`sites inside each other, a local resolver with a port: ${target} (${platform})`, () => {
+      for (const routing of ["smart", "global"] as const) {
+        const cfg = buildClientConfig(
+          opts({
+            profiles: [parseShareLink(LINKS.reality)],
+            target,
+            platform,
+            routing,
+            domesticDns: "114.114.114.114:53",
+            proxySites: ["google.com", "r.q.p.com", "example.com"],
+            directSites: ["dl.google.com", "p.com", "q.p.com", "s.r.q.p.com", "example.com"],
+          }),
+        );
+        expect(xrayTest(`nested-${routing}-${target}-${platform}`, cfg)).toMatch(/Configuration OK/);
+      }
+    });
   }
 
   for (const [target, platform] of targets) {
