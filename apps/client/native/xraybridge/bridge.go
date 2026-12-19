@@ -39,7 +39,7 @@ var (
 	instance *core.Instance
 )
 
-// Version returns the embedded Xray-core version, e.g. "26.10.31".
+// Version returns the embedded Xray-core version, e.g. "26.11.9".
 func Version() string {
 	return core.Version()
 }

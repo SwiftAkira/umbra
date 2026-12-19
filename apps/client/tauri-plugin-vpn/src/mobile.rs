@@ -107,6 +107,17 @@ impl<R: Runtime> Vpn<R> {
         Ok(())
     }
 
+    pub async fn installed_apps(&self) -> Result<Vec<InstalledApp>> {
+        #[cfg(target_os = "android")]
+        {
+            let r: InstalledAppsResult = self.call("installedApps", Empty {}).await?;
+            Ok(r.apps)
+        }
+        // iOS can't let single apps skip the VPN (that takes device management)
+        #[cfg(not(target_os = "android"))]
+        Ok(Vec::new())
+    }
+
     pub async fn update_install(&self, o: UpdateInstallOptions) -> Result<()> {
         let _: serde_json::Value = self.call("updateInstall", o).await?;
         Ok(())

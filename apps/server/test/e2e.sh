@@ -42,11 +42,32 @@ XRAY_SHA256_ARM32 Xray-linux-arm32-v7a.zip
 EOF
 echo "✓ the Xray checksums in install.sh are the release's, for all three processors"
 
-# The CDN relay, with a CDN name (as on a server of your own)
+# The CDN relay, with a CDN name (as on a server of your own). This writes the config again, so
+# it needs the stand-in cover site's address too: without it REALITY's target became the real
+# www.example.com, and Stealth and Stealth+ only passed on machines that could reach it.
 UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 UMBRA_LISTEN=127.0.0.1 UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ \
-UMBRA_CDN_ANY_PORT=1 bash "$here/../install.sh" cdn on "$CDN_NAME" "$CDN_PORT" > "$work/cdn.log"
+UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_CDN_ANY_PORT=1 bash "$here/../install.sh" cdn on "$CDN_NAME" "$CDN_PORT" > "$work/cdn.log"
+grep -q '"target": "127.0.0.1:29443"' "$etc/config.json" || { echo "✗ REALITY's target isn't the stand-in cover site"; exit 1; }
 grep -q "%20Relay$" "$etc/links/me.txt" || { cat "$work/cdn.log"; echo "no Relay link"; exit 1; }
 echo "✓ relay on: $(wc -l < "$etc/links/me.txt") links"
+
+# Another cover website: new links (REALITY's name, Turbo's certificate and pin), the relay kept.
+# Every protocol below runs on these links.
+old_pin="$(sed -n 's/.*pinSHA256=\([0-9a-f]*\).*/\1/p' "$etc/links/me.txt" | head -1)"
+UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 UMBRA_LISTEN=127.0.0.1 UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ \
+UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_TARGET=www.example.org bash "$here/../install.sh" cover > "$work/cover.log"
+new_pin="$(sed -n 's/.*pinSHA256=\([0-9a-f]*\).*/\1/p' "$etc/links/me.txt" | head -1)"
+if [[ "$(grep -c 'sni=www.example.org' "$etc/links/me.txt")" -ge 4 && "$(grep -c 'sni=www.example.com' "$etc/links/me.txt")" == 0 ]] &&
+  [[ -n "$new_pin" && "$new_pin" != "$old_pin" ]] && grep -q "%20Relay$" "$etc/links/me.txt" && grep -q '"serverNames": \["www.example.org"\]' "$etc/config.json"; then
+  echo "✓ another cover website: new links, the relay kept"
+else
+  cat "$work/cover.log"; echo "✗ umbra cover didn't change the links as expected"; exit 1
+fi
+UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 bash "$here/../install.sh" cover www.microsoft.com > "$work/cover2.log" 2>&1 &&
+  { echo "✗ umbra cover took a cover website Xray warns about"; exit 1; }
+grep -q "makes a block more likely" "$work/cover2.log" || { cat "$work/cover2.log"; echo "✗ umbra cover gave the wrong reason"; exit 1; }
+echo "✓ umbra cover refuses a cover website Xray warns about"
+
 # Never let a proxy get in the way of local test traffic (curl applies NO_PROXY even to an
 # explicit --socks5, so that goes too). After the install: it may need a proxy to download Xray.
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy

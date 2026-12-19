@@ -56,7 +56,18 @@ interface ConnectionState {
 }
 
 export const HISTORY_SECONDS = 90;
-const PROBE_URL = "https://www.gstatic.com/generate_204";
+
+/** The text entries of a saved list (storage can hand back anything) */
+const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+/** An Android package name, e.g. com.tencent.mm */
+const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+/**
+ * Has to be a host Smart routing sends through the VPN: www.gstatic.com is on China's list
+ * (geosite:cn), so a probe there went direct and "worked" while the server was down. Google itself
+ * is blocked in China, so an answer from it proves the tunnel works. lib/routing.ts OWN_CHECKS
+ * keeps it off the always-direct list.
+ */
+const PROBE_URL = "https://www.google.com/generate_204";
 
 const initialLive = {
   samples: [] as SpeedSample[],
@@ -265,7 +276,7 @@ async function pingTick() {
       {
         kind: "error",
         title: "Your server isn't answering",
-        body: "Umbra is connected, but nothing gets through. Check that the server is on and that this network can reach it. Some Wi-Fi networks block it.",
+        body: "Umbra is connected, but nothing gets through the VPN. Check that the server is on and that this network can reach it. Some Wi-Fi networks block it.",
       },
       9000,
     );
@@ -403,6 +414,8 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
         target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
         platform: s.caps?.platform,
         routing: st.routing,
+        directSites: texts(st.directSites),
+        proxySites: texts(st.proxySites),
         blockAds: st.blockAds,
         ports: st.ports,
         allowLan: st.allowLan,
@@ -436,6 +449,8 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
       sessionName: purpose === "onboarding" ? "Umbra · sign-up" : list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
+      // Android only; a list that came back from storage oddly shaped mustn't reach the service
+      excludedApps: s.caps?.platform === "android" ? texts(st.excludedApps).filter((x) => PACKAGE_NAME.test(x)) : undefined,
     });
   } catch (e) {
     set({ state: "error", error: friendlyError(e) });

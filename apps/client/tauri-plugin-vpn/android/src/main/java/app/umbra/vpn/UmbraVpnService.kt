@@ -35,6 +35,7 @@ class UmbraVpnService : VpnService() {
         const val ACTION_STOP = "app.umbra.vpn.STOP"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_SESSION = "sessionName"
+        const val EXTRA_EXCLUDED = "excludedApps"
 
         private const val CHANNEL_ID = "umbra_tunnel"
         private const val NOTIFICATION_ID = 0x0c11
@@ -52,6 +53,7 @@ class UmbraVpnService : VpnService() {
 
         private fun lastConfigFile(ctx: Context) = File(ctx.filesDir, "umbra-last-config.json")
         private fun lastSessionFile(ctx: Context) = File(ctx.filesDir, "umbra-last-session.txt")
+        private fun lastExcludedFile(ctx: Context) = File(ctx.filesDir, "umbra-last-excluded.txt")
     }
 
     /** One thread so start/stop requests are handled strictly in order. */
@@ -77,13 +79,14 @@ class UmbraVpnService : VpnService() {
             ACTION_START -> {
                 val config = intent.getStringExtra(EXTRA_CONFIG)
                 val session = intent.getStringExtra(EXTRA_SESSION) ?: "umbra"
+                val excluded = intent.getStringArrayListExtra(EXTRA_EXCLUDED)?.toList() ?: emptyList()
                 if (config.isNullOrEmpty()) {
                     VpnState.set(VpnState.Phase.ERROR, "No configuration was provided")
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                saveLast(config, session)
-                begin(config, session)
+                saveLast(config, session, excluded)
+                begin(config, session, excluded)
             }
             else -> {
                 // Started by the system: "Always-on VPN", or a restart after the process was killed.
@@ -93,18 +96,19 @@ class UmbraVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 val session = lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "umbra"
-                begin(config, session)
+                val excluded = lastExcludedFile(this).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
+                begin(config, session, excluded)
             }
         }
         return START_STICKY
     }
 
-    private fun begin(config: String, session: String) {
+    private fun begin(config: String, session: String, excluded: List<String>) {
         VpnState.set(VpnState.Phase.CONNECTING)
         goForeground(session)
         worker.execute {
             try {
-                startTunnel(config, session)
+                startTunnel(config, session, excluded)
                 VpnState.set(VpnState.Phase.CONNECTED)
                 Log.i(TAG, "tunnel up (Xray ${Xraybridge.version()})")
             } catch (e: Throwable) {
@@ -114,7 +118,7 @@ class UmbraVpnService : VpnService() {
         }
     }
 
-    private fun startTunnel(config: String, session: String) {
+    private fun startTunnel(config: String, session: String, excluded: List<String>) {
         // A previous session may still be running (reconnect with new settings)
         stopCore()
 
@@ -128,6 +132,18 @@ class UmbraVpnService : VpnService() {
             .addRoute("::", 0)
             .addDnsServer(DNS_V4)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        // Apps the user lets skip the VPN: Android sends their traffic straight out, outside the
+        // tunnel. Android itself passes over one that has been uninstalled since (and needs no
+        // package visibility for this); Umbra itself never skips it.
+        for (app in excluded.toSet()) {
+            if (app.isBlank() || app == packageName) continue
+            try {
+                builder.addDisallowedApplication(app)
+            } catch (e: Exception) {
+                // Whatever goes wrong with one app must not keep the VPN from starting
+                Log.w(TAG, "couldn't exclude $app: ${e.message}")
+            }
+        }
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setConfigureIntent(
                 PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -190,10 +206,11 @@ class UmbraVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun saveLast(config: String, session: String) {
+    private fun saveLast(config: String, session: String, excluded: List<String>) {
         try {
             lastConfigFile(this).writeText(config)
             lastSessionFile(this).writeText(session)
+            lastExcludedFile(this).writeText(excluded.joinToString("\n"))
         } catch (e: Exception) {
             Log.w(TAG, "could not save last config: ${e.message}")
         }

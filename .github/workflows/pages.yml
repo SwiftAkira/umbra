@@ -50,6 +50,19 @@ jobs:
           bash -n apps/server/install.sh
           cp apps/server/install.sh apps/web/dist/install.sh
           sha256sum apps/web/dist/install.sh
+      # The source repository is private: a link into it is a dead end for everyone else, and
+      # Umbra is not open source, so no page may say it is
+      - name: Nothing the public can't open, nothing that isn't so
+        if: github.event.repository.private
+        run: |
+          set -euo pipefail
+          cd apps/web/dist
+          if grep -rnIE "(github|githubusercontent)\.com/${GITHUB_REPOSITORY}([^A-Za-z0-9_.-]|\$)" . ; then
+            echo "::error::The site links to the private source repository (is the variable UMBRA_RELEASES_REPO set?)"; exit 1
+          fi
+          if grep -rnIiE "open[- ]source" --include='*.html' . ; then
+            echo "::error::A page says Umbra is open source"; exit 1
+          fi
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: apps/web/dist

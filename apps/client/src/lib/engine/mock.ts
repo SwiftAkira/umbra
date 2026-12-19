@@ -4,6 +4,7 @@ import type {
   EngineStatus,
   HttpRequest,
   HttpResult,
+  InstalledApp,
   VpnEngine,
   XrayMetrics,
 } from "./types";
@@ -36,28 +37,42 @@ export class MockEngine implements VpnEngine {
   private outboundTags: string[] = ["proxy-0"];
   /** ?blocked: pretend this network blocks Umbra Cloud (only reachable through the tunnel) */
   private blocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("blocked");
+  /** ?android: pretend to be the Android app (e.g. to choose apps that skip the VPN) */
+  private android = typeof location !== "undefined" && new URLSearchParams(location.search).has("android");
+  /** For the browser tests: the apps the last connect let skip the VPN */
+  lastExcludedApps: string[] = [];
 
   async capabilities(): Promise<EngineCapabilities> {
     const ua = navigator.userAgent.toLowerCase();
-    const mobile = /android|iphone|ipad/.test(ua);
+    const mobile = this.android || /android|iphone|ipad/.test(ua);
     return {
-      platform: "web",
+      platform: this.android ? "android" : "web",
       mobile,
       modes: mobile ? ["tun"] : ["proxy", "tun"],
-      coreVersion: "26.10.31 (preview)",
+      coreVersion: "26.11.9 (preview)",
       mock: true,
     };
   }
 
   async connect(req: ConnectRequest) {
     this.state = { state: "connecting" };
+    this.lastExcludedApps = req.excludedApps ?? [];
+    document.documentElement.dataset.previewExcludedApps = this.lastExcludedApps.join(" ");
     try {
-      const cfg = JSON.parse(req.config) as { outbounds?: { tag?: string; protocol?: string }[] };
+      const cfg = JSON.parse(req.config) as {
+        outbounds?: { tag?: string; protocol?: string }[];
+        routing?: { rules?: { domain?: string[]; outboundTag?: string; balancerTag?: string }[] };
+      };
       const proxies = (cfg.outbounds ?? []).filter((o) => (o.tag ?? "").startsWith("proxy"));
       const tags = proxies.map((o) => o.tag!);
       if (tags.length) this.outboundTags = tags;
       // For the browser tests (e2e/cloud.mjs): which kinds of connection the tunnel was given
       document.documentElement.dataset.previewProtocols = proxies.map((o) => o.protocol).join(" ");
+      // …and the user's own website rules, as "where:site,site"
+      document.documentElement.dataset.previewSiteRules = (cfg.routing?.rules ?? [])
+        .filter((r) => r.domain?.some((d) => d.startsWith("domain:")))
+        .map((r) => `${(r.outboundTag ?? r.balancerTag ?? "").replace(/^proxy-\d+$/, "proxy").replace(/^auto$/, "proxy")}:${r.domain!.join(",")}`)
+        .join(" ");
     } catch {
       /* not important for the mock */
     }
@@ -205,11 +220,17 @@ export class MockEngine implements VpnEngine {
     return Math.random() < 0.06 ? -1 : Math.round(rand(45, 230));
   }
 
+  async installedApps(): Promise<InstalledApp[]> {
+    if (!this.android) return [];
+    await sleep(rand(120, 300));
+    return PREVIEW_APPS;
+  }
+
   async logs() {
     const t = new Date().toISOString().replace("T", " ").slice(0, 19);
     return [
       `${t} [Info] preview engine – no real traffic is being tunnelled`,
-      `${t} [Warning] core: Xray 26.10.31 started`,
+      `${t} [Warning] core: Xray 26.11.9 started`,
     ];
   }
 }
@@ -227,3 +248,18 @@ export function demoUsageDays(): Record<string, { up: number; down: number; dire
   }
   return out;
 }
+
+/** What a phone in the preview has installed (?android) */
+const PREVIEW_APPS: InstalledApp[] = [
+  { id: "com.eg.android.AlipayGphone", name: "Alipay" },
+  { id: "com.android.chrome", name: "Chrome" },
+  { id: "com.sdu.didi.psnger", name: "DiDi" },
+  { id: "com.google.android.gm", name: "Gmail" },
+  { id: "com.google.android.apps.maps", name: "Maps" },
+  { id: "com.sankuai.meituan", name: "Meituan" },
+  { id: "com.spotify.music", name: "Spotify" },
+  { id: "com.taobao.taobao", name: "Taobao" },
+  { id: "com.tencent.mm", name: "WeChat" },
+  { id: "com.whatsapp", name: "WhatsApp" },
+  { id: "com.google.android.youtube", name: "YouTube" },
+];

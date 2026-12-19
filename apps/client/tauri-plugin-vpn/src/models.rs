@@ -19,6 +19,9 @@ pub struct ConnectOptions {
     pub http_port: u16,
     pub metrics_port: u16,
     pub session_name: String,
+    /// Android: apps (package names) that don't use the VPN at all. Ignored elsewhere.
+    #[serde(default)]
+    pub excluded_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -186,4 +189,20 @@ pub struct UpdateInstallOptions {
     /// The VPN was on: start it again once the new version is in
     #[serde(default)]
     pub reconnect: bool,
+}
+
+/// An app the user can let skip the VPN (Android: a launchable app on the phone)
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    /// Package name, e.g. com.tencent.mm
+    pub id: String,
+    /// The name the launcher shows, e.g. WeChat
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledAppsResult {
+    pub apps: Vec<InstalledApp>,
 }

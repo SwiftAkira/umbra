@@ -6,13 +6,13 @@ import {
   Cpu,
   Download,
   EyeOff,
-  Code2,
   Laptop,
   Network,
   Power,
   RefreshCw,
   RotateCcw,
   Route,
+  Scale,
   ScrollText,
   Vibrate,
   Wifi,
@@ -23,8 +23,10 @@ import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
 import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../store/account";
 import { CloudCard } from "./Cloud";
+import { AppsRow, SitesRow } from "./Routing";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
+import { PUBLIC_REPO } from "../lib/publicRepo";
 import { useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
 import "./Settings.css";
@@ -104,7 +106,9 @@ export function Settings() {
                 <span className="row__hint">
                   {s.routing === "smart"
                     ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
-                    : "All traffic goes through your server, including Chinese sites."}
+                    : s.directSites.length || (caps?.platform === "android" && s.excludedApps.length)
+                      ? "Everything goes through your server, including Chinese sites, apart from the websites and apps you keep direct below."
+                      : "All traffic goes through your server, including Chinese sites."}
                 </span>
               </span>
             </div>
@@ -118,6 +122,8 @@ export function Settings() {
             />
           </div>
         )}
+        {s.expert && <SitesRow apply={apply} />}
+        {s.expert && caps?.platform === "android" && <AppsRow apply={apply} />}
 
         {desktop && s.expert && (
           <div className="setting">
@@ -259,10 +265,10 @@ export function Settings() {
         <UpdateRows />
         {s.expert && (
           <Row
-            icon={<Code2 size={17} />}
-            title="Source code"
+            icon={<Scale size={17} />}
+            title="License"
             hint="Free for personal use · PolyForm Noncommercial 1.0.0"
-            onClick={() => void engine.openUrl("https://github.com/SwiftAkira/umbra").catch(() => undefined)}
+            onClick={() => void engine.openUrl(`https://github.com/${PUBLIC_REPO}/blob/main/LICENSE.md`).catch(() => undefined)}
           />
         )}
       </Card>
@@ -274,7 +280,9 @@ export function Settings() {
           hint={
             s.expert
               ? "Showing everything: connection types, response times and all settings"
-              : "Shows connection types, response times and technical settings"
+              : s.directSites.length || s.proxySites.length || (caps?.platform === "android" && s.excludedApps.length)
+                ? "Shows technical settings. Your own websites and apps keep applying while it's off"
+                : "Shows connection types, response times and technical settings"
           }
         >
           <Toggle label="Expert mode" checked={s.expert} onChange={(expert) => s.set({ expert })} />

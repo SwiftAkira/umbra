@@ -1,7 +1,7 @@
 # XcodeGen snippet that adds the PacketTunnel extension to the Tauri iOS project.
 #
 # Tauri generates src-tauri/gen/apple/project.yml on `pnpm tauri ios init`.
-# Merge the pieces below into it (see docs/mobile.md), then run `xcodegen`
+# Merge the pieces below into it (see docs/building-mobile.md), then run `xcodegen`
 # inside src-tauri/gen/apple. Paths are relative to src-tauri/gen/apple.
 #
 # Replace:

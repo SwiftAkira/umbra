@@ -94,7 +94,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let json = XraybridgeQueryMetrics()
                 res["json"] = json.isEmpty ? NSNull() : json
             case "measureDelay":
-                let url = req["url"] as? String ?? "https://www.gstatic.com/generate_204"
+                let url = req["url"] as? String ?? "https://www.google.com/generate_204"
                 res["delayMs"] = NSNumber(value: XraybridgeMeasureDelay(url, timeout))
             case "httpGet":
                 var err: NSError?

@@ -9,12 +9,13 @@ pnpm install                 # from the repo root
 pnpm dev                     # browser preview with a simulated VPN
                              #   http://localhost:1420/?demo           example servers + usage history
                              #   http://localhost:1420/?demo&connect   …and connected
+                             #   http://localhost:1420/?demo&android   …as the Android app (apps that skip the VPN)
 pnpm fetch-core              # Xray binary + geo rules + (Windows) Wintun for this machine
 pnpm tauri dev               # the real desktop app
 ```
 
-`fetch-core` downloads the pinned Xray release (`v26.10.31`), [Loyalsoldier's](https://github.com/Loyalsoldier/v2ray-rules-dat)
-China-tuned `geoip.dat`/`geosite.dat` and, on Windows, [Wintun](https://www.wintun.net). Every file is
+`fetch-core` downloads the pinned Xray release (`v26.11.9`), [Loyalsoldier's](https://github.com/Loyalsoldier/v2ray-rules-dat)
+China-tuned `geoip.dat`/`geosite.dat` (a pinned release too, `GEO_RELEASE` in the script) and, on Windows, [Wintun](https://www.wintun.net). Every file is
 checked against its SHA-256. Use `--target <rust-triple>` to fetch for another platform (e.g. when
 building a universal macOS app).
 
@@ -25,7 +26,7 @@ pnpm fetch-core
 pnpm tauri build             # .dmg / .msi+.exe / .AppImage+.deb for this OS
 ```
 
-Mobile (Android APK, iOS) is covered in [docs/mobile.md](../../docs/mobile.md).
+Mobile (Android APK, iOS) is covered in [docs/building-mobile.md](../../docs/building-mobile.md).
 
 ## How it fits together
 

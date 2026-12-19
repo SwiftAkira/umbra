@@ -47,7 +47,7 @@ if (rotator) console.log(`Rotation on: ${[...providers.keys()].join(", ")}`);
 if (rotator && !config.installerSha256) {
   console.warn(
     `Rotation runs ${config.installerUrl} as root on every new server, unchecked: whoever can change that file owns the fleet. ` +
-      "Point UMBRA_INSTALLER_URL at a fixed commit and set UMBRA_INSTALLER_SHA256 (apps/api/README.md).",
+      "Set UMBRA_INSTALLER_SHA256 to the checksum of the installer you reviewed (apps/api/README.md).",
   );
 }
 if (config.demo) console.warn("UMBRA_DEMO=1: stand-ins and shortcuts for the local demo are on. Never run a real service like this.");

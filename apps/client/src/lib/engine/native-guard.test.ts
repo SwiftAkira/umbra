@@ -29,6 +29,21 @@ const built = () => [
   { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "linux", allowLan: true }) },
   { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "macos" }) },
   { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "windows", logLevel: "debug" }) },
+  // The user's own sites, in both modes
+  { mode: "proxy", config: buildClientConfig({ ...base, target: "desktop-proxy", platform: "macos", proxySites: ["bilibili.com"], directSites: ["example.org"] }) },
+  { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "macos", routing: "global", directSites: ["example.org", "example.net"] }) },
+  // Sites inside each other (more groups, finalQuery), and a local resolver written as IP:port
+  {
+    mode: "tun",
+    config: buildClientConfig({
+      ...base,
+      target: "desktop-tun",
+      platform: "windows",
+      domesticDns: "114.114.114.114:53",
+      proxySites: ["google.com", "private.example.org"],
+      directSites: ["dl.google.com", "example.org"],
+    }),
+  },
 ];
 
 describe("configs for the desktop engine's guard", () => {

@@ -3,7 +3,7 @@
 Working notes for turning Umbra into a paid service. Read this first when picking the work back
 up; update it whenever something is done or decided. Newest status at the top of each list.
 
-Last updated: 2026-11-13
+Last updated: 2026-12-19
 
 ## The goal
 
@@ -41,11 +41,141 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Refunds and chargebacks | A refunded or charged-back trip pass loses its days; a charged-back subscription ends at once; a refunded subscription is the owners' call (cancel it in Paddle) | Money-back guarantee, and "charge back after the trip" |
 | Signed builds | Only `main`, `dev` and `v*` tags are built with the update key and the Android keystore | Any branch push used to produce builds that installed apps accept as updates |
 | Backup-list keys | The apps can be built with a root key that stays off every server; it vouches for the API's signing key with a certificate that runs out (90 days). One key still works. | Whoever gets into the API server shouldn't be able to sign lists that apps trust for good. **Owners: decide before the first public build**, since the key is in the app |
-| Open or closed source | The source repository goes **private**. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
+| Open or closed source | The source repository is **private** (since 14 November 2026), and Umbra is described as free for personal use, never as open source. The apps, the website, the installer (served by the website) and the releases (their own public repository, with a copy of the public guides) stay public. | Owners: a censor shouldn't be able to read how the service is run (the account API, grouping, rotation and block thresholds, these notes). The apps and the installer are public by nature, so they were never the secret |
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
+| Xray version | **26.11.9** in the server and every app (December 2026). Not a build of Xray's `main`: it has a large listen/dial refactor that its author expects to bring new bugs, and the next release renames Freedom's `finalRules` to `firewall` (the server's config and the e2e test use it) and folds the Blackhole outbound into Freedom (the server's and the apps' configs use it). Take the next release only after testing that migration, and never update a server from inside China on the day a release comes out | 26.11.9's `chrome` fingerprint is Chrome 155 (26.10.31's was Chrome 133, which no current Chrome sends), and its REALITY library stops waiting forever on a cover site that doesn't answer the startup probe |
+| Cover websites | Samsung, NVIDIA, AMD, Cisco, Oracle, IBM. **No Microsoft or Apple** (nor .cn/.ru/.ir names): Xray has warned since 26.7 that they make a block more likely. `umbra doctor` flags an old server's, `umbra cover` switches it (new links) | 2 of the 8 sites before 0.1.7 were Microsoft's, and the installer fell back to www.microsoft.com when none passed its checks |
+| Your own routing | **Sites:** two lists (always direct, always through the VPN), in every routing mode, applied after private addresses and the ad blocker and before Smart routing; the most specific name wins (a site inside one on the other list; `siteGroups` orders the rules and DNS entries by depth), through-the-VPN wins a tie; direct sites are looked up with the domestic resolver, through-the-VPN ones only through the tunnel (`finalQuery`, no fallback to the domestic resolver); names only (`domain:` matchers, subdomains included), never raw text, and Umbra's own check hosts (www.google.com, ipwho.is, ip.sb) can't go direct. **Apps:** Android only, through VpnService's `addDisallowedApplication` (excluded apps never reach Xray). Expert mode only, next to Smart / Everything | The owner asked for it before a trip. Desktop per-app (Xray process rules) is held back: see Next |
+| Routing lists (geodata) | The apps bundle a **pinned** Loyalsoldier release (`GEO_RELEASE` in fetch-core.mjs), checked by its published SHA-256, not `latest`. Move on by comparing `geosite:cn` of the new release with the pinned one | `latest` broke on 17 December 2026: `geosite:cn` lost ~690 China CDN entries (App Store, Steam…) |
 
 ## Done
 
+- **Your own routing** (19 December 2026, in 0.1.7). Settings → Expert mode, under *What goes
+  through the VPN*:
+  - **Your own websites**, on every platform: always direct / always through the VPN. Typed or
+    pasted (links, `*.x`, `www.`, `domain:` rules, several at once) and cleaned up by
+    `normalizeSite` (packages/xray-config/src/sites.ts), one list per site (adding moves it),
+    Umbra's own check hosts refused for direct. Builder: one `domain:` rule per list (more when
+    sites sit inside each other: the most specific first), DNS entries to match, the
+    through-the-VPN ones with `finalQuery`; nothing at all for empty lists, so every config
+    without lists is byte for byte what it was (tested across modes, and the desktop guard's
+    fixture gained three configs with sites). Real Xray accepts them on every target. A Local DNS
+    written as `IP:port` now works (Xray reads it as a URL, so it becomes an address and a port).
+  - **Apps that skip the VPN**, Android: a new plugin command `installed_apps` (launchable apps,
+    visible through `<queries>` in the plugin manifest), `excludedApps` on connect, applied with
+    `addDisallowedApplication` (one bad or missing app is skipped, never Umbra itself), and saved
+    with the last config so Always-on restarts keep it. The picker suggests the installed Chinese
+    apps (`CHINESE_APPS` in apps/client/src/lib/routing.ts) and warns about the browser,
+    Android's lockdown mode and Private DNS. Changes reconnect once, when the sheet closes or the
+    app is left with it open; Android's Back now closes the open sheet (lib/back.ts, every sheet).
+  - A review found, and this fixed: the health check (`PROBE_URL`) used www.gstatic.com, which
+    is in geosite:cn, so with Smart routing it went direct and could report a dead server as
+    fine; it now probes www.google.com/generate_204 (blocked in China, routed through the VPN).
+    Also: through-the-VPN names could fall back to the domestic resolver in plain text when the
+    tunnel's lookup failed (now `finalQuery`), a direct site inside a through-the-VPN one was
+    ignored, and the sheets kept old lists in the tunnel after Back or leaving the app. A
+    second review found the two routing sheets drawn inside their glass card (backdrop-filter
+    contains fixed elements): every Sheet now renders through a portal on document.body; Escape
+    and Back blur the focused field first (a server rename typed then Back was lost); and
+    applying on blur/hidden was dropped again (a reconnect per window switch on desktop, a
+    password prompt each time in TUN mode, and a stop-then-start started as the app is left).
+  - Tested: unit tests (sites, rules, DNS, the most-specific order, defaults unchanged, the
+    lists' logic), the desktop engine's tests, and a browser flow (5c in e2e/cloud.mjs, on the
+    preview's new `?android`) that adds sites, lets the suggested apps skip the VPN and checks
+    what the tunnel got. The Kotlin compiles here against Robolectric's android-all (API 36) and
+    the real Tauri Android library with Kotlin 2.2.10, as CI builds it (no Android SDK here:
+    dl.google.com is blocked), with stand-ins for androidx; it still needs a try on a phone.
+- **Checked before a trip to China** (19 December 2026, in 0.1.7, on top of the 0.1.7 pull
+  request). An owner flew to China the next day; this is what the check found and changed.
+  - **Xray 26.11.9** everywhere: the installer (and its three checksums), `fetch-core`, the
+    phone bridge's go.mod (the v26.11.9 commit: uTLS with Chrome 155, REALITY with the probe
+    deadline), the iOS version string. Tested here: all unit tests, every generated config
+    through `xray run -test`, the bridge's `go vet`/`go test` and builds for Android
+    (arm64, arm, x86_64) and Apple arm64, and the server tests (e2e, fleet, onboarding,
+    rotation). Also **mixed versions**: a 26.11.9 server with 0.1.6 apps (26.10.31) and a 0.1.6
+    server with 26.11.9 apps both pass the whole e2e test, so servers and apps can update in
+    either order.
+  - **Cover websites:** Microsoft is gone from the list and from the fallback; `umbra doctor`
+    warns about a cover site Xray warns about, and **`umbra cover [site]`** switches it: new
+    REALITY name, a new Turbo certificate and pin (they carry the name), new links, the relay
+    kept. Refused on fleet and onboarding servers, whose links live in the API or in the apps.
+    The e2e test runs every protocol on links made by `umbra cover`.
+  - **`umbra update` in one run:** it used to install the old copy's Xray first and fetch the
+    new tool afterwards, so a new Xray took two runs (never noticed: every release until now had
+    the same Xray). Now the new tool comes first and finishes the update; a downloaded installer
+    run with `update` is itself the new tool. Tested from a server set up by the 0.1.6
+    installer, three ways (downloaded installer, `umbra update`, piped from the website), with
+    stand-ins for systemd: Xray 26.11.9, config valid, devices and keys unchanged. Servers on
+    0.1.6 still need two runs, or the piped `… | sudo bash -s -- update` once (CHANGELOG).
+  - **Routing lists pinned** (see Decisions): checked here, `geosite:cn` has 108,659 entries in
+    the pinned release and 108,259 in `latest`, which lost 689 (`mzstatic.com`, Steam and Epic
+    China downloads, Trip.com's CDN…); the big Chinese apps' domains are in both.
+  - **Tests no longer need the internet for REALITY:** the e2e, fleet and onboarding tests wrote
+    the config again (`cdn on`, `fleet join`, `onboarding on`) without the stand-in cover site's
+    address, so REALITY's target silently became the real www.example.com: Stealth and Stealth+
+    only passed where that site was reachable (CI), and failed in a sandbox without internet.
+  - **Artifacts:** still 475 (about 20 GB) on 19 December, so the clean-up hadn't run yet; this
+    session's token may not delete them (HTTP 403). Merging the 0.1.7 pull request runs it.
+  - **Reviewed** by three independent reviewers and a verifier, which found and got fixed:
+    - **Root code from a file called `main`:** through a pipe (`curl … | sudo bash`), bash names
+      the script "main" inside functions, and the installer took `${BASH_SOURCE[0]}` for its own
+      file: run from a directory holding a file called `main`, it copied that file over
+      `/usr/local/bin/umbra` (first install too, since long before this change) and, in the new
+      update, ran it as root. The tool now decides once, at the top, whether it runs from a file
+      (`SELF_FILE`).
+    - **Silent downgrades:** `umbra update` now refuses a tool older than the running one
+      (`UMBRA_ALLOW_DOWNGRADE=1` to go back), e.g. a server updated from a downloaded 0.1.7 while
+      the website still serves 0.1.6. It ends with "Up to date: umbra X, Xray Y".
+    - **A half-done update shows:** `umbra doctor` warns when the installed Xray isn't the one the
+      tool comes with (0.1.6 servers updated once), and `umbra version` shows both.
+    - **`umbra cover` is all or nothing:** the new certificate is made aside and put in place, and
+      the state saved, only after Xray accepted the new config; names over 64 characters (a
+      certificate's limit) are refused.
+    - **The website's install command on an existing server** now replaces an older `umbra` tool
+      too (it kept the old one, so servers set up before 0.1.6 stayed on a tool that updates from
+      a dead address); never a newer one.
+    All tested with stand-ins for systemd from a server set up by the 0.1.6 installer (scripts not
+    in the repository: a CI test for the update path is still to do).
+- **Release 0.1.6, and releases in a public repository** (14 November 2026). `SwiftAkira/umbra-releases`
+  holds the releases, the guides, the licence and the changelog. 0.1.6 went to both repositories,
+  so apps on 0.1.5 find it at the old address and from 0.1.6 on they look at the new one. Checked
+  for real, not just in tests:
+  - The token: test build 0.1.6-76 was published to both repositories before the release.
+  - The release: `latest` in both repositories is 0.1.6, every update link leads to the public
+    repository, the checksums are the same in both, and all ten files download.
+  - The website: it serves the installer byte for byte as on `main`, and every link on the page
+    leads to the public repository.
+  - The guides: copied by the "Public guides" workflow on its first run.
+  - Found on the way: a pull request that is merged seconds after it was opened starts its run
+    with the base branch as its ref. That run cancelled the release build of the merge and did
+    the release itself (same commit, signed, so 0.1.6 is fine). build.yml and ci.yml now give
+    pull requests their own concurrency groups, a pull request's run never signs or publishes,
+    and one that was already merged builds nothing.
+  - What the public sees no longer says the code is open: the website's banner, and the app's
+    Settings row is "License" and opens the public copy (in the next version). The installer's
+    guide links lead to the website. The public repository gets a front page
+    (`.github/public/README.md`) and the security policy, copied with the guides.
+- **Closed source, said accurately everywhere** (14 November 2026, version 0.1.7). The source
+  went private a few hours after 0.1.6. Since then:
+  - Nothing public says "open source": the website's banner, the banner picture, the app's
+    Settings row (now "License", in 0.1.7), the Discord server's welcome. The website's build
+    refuses to deploy a page that says it or that links into this repository.
+  - The public repository's front page is the old README, corrected: free for personal use,
+    the code isn't published. This repository's README is a short one for the owners.
+  - `docs/mobile.md` is now the public guide to installing on phones; building the phone apps
+    moved to `docs/building-mobile.md`, which isn't copied anywhere.
+  - Discord: the welcome's dead "GitHub" button is "Get the app", and the security link in the
+    ideas forum leads to the public repository.
+  - Not possible any more, and the notes say so: fetching the installer at a commit (pin the
+    website's copy with `UMBRA_INSTALLER_SHA256`), cloning without a key (deploy key).
+  - The build workflow, for a private source: a release is published only in the public
+    repository, so the job now tags the released commit here and a version counts as released
+    when either repository has its tag (before, the next push to `main` would have published
+    the same version again); and a test build's public notes no longer list this repository's
+    commit messages.
+  - Artifacts, which a private repository pays for in storage: the first build after the
+    switch was refused for a full quota. Pull request builds upload none now, published builds
+    delete theirs, the rest live a day, and "Clean up artifacts" removes what is left.
 - **Expert review and hardening** ([review-handoff.md](review-handoff.md) says what was found and
   what's still open, item by item). In short:
   - **The promise** can no longer be gamed into never paying: only time that has passed and was
@@ -302,12 +432,93 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Next (in order)
 
-0. **Going private** ([updates.md](updates.md), "A private source repository"): the code is
-   ready (the installer on the website, releases to a public repository through
-   `UMBRA_RELEASES_REPO`, builds only where they're needed). The owners' six steps are listed
-   there; the release and guide-copying workflows haven't run for real yet, so watch their first
-   run. Still to do afterwards: a public README for the releases repository, and SECURITY.md's
-   reporting address.
+0. **After going private** ([updates.md](updates.md), "A private source repository"). The
+   source is private since 14 November 2026. What's left, for the owners:
+   - Merge `dev` to `main`: that releases 0.1.7, and puts the corrected website, installer and
+     public front page in place (until then the live site still says "Open source" and the
+     installer's guide links lead into this repository).
+   - Switch on private vulnerability reporting in the public repository: the security policy
+     copied there sends reports to it.
+   - Apps on 0.1.5 or older, and servers set up before 0.1.6, can't update by themselves any
+     more (the switch came hours, not days, after 0.1.6). Only the owners had Umbra installed
+     then: install once from the website, and run the install command once on the server.
+   - **Storage:** uploads are refused until the old artifacts are gone and GitHub has counted
+     the space (6 to 12 hours), or the account's Actions budget allows going over. Until then
+     nothing can be built, released or deployed. The clean-up runs by itself when the workflow
+     reaches `dev`. (19 December: still 475 artifacts, about 20 GB.)
+   - Decide whether PolyForm Noncommercial stays the licence now that the code isn't published.
+     It still fits (free for personal use, no commercial use), but it speaks of changing and
+     sharing the software, which only applies to what is released.
+   - Leftovers, none of them blocking: commits made by hand in the public repository carry
+     their author's git name and email (the workflow's own don't); the issue forms
+     (`.github/ISSUE_TEMPLATE`) only exist here, so public issues are free-form.
+0. **The app skips links it takes for copies** (found 19 December, not fixed): `addFromText`
+   (apps/client/src/store/servers.ts) calls a pasted link "already in your list" when protocol,
+   address, port, uuid/password and transport match. So **Turbo Hop is skipped** when Turbo is
+   there (same everything but `mport`), and after `umbra cover` **every new link is skipped**
+   (only `sni`/`pbk`/pin changed), leaving the old, broken entries. Checked with the real parser
+   and the app's own rule. Fix: a hop range makes a different entry, and a pasted link with the
+   same identity but different settings replaces the old entry (keeping its id and name). Until
+   then the `umbra` tool, the guide and the changelog say to remove the server in the app first.
+0. **Your own routing, the rest** (after the trip):
+   - **Desktop apps that skip the VPN.** Xray can match processes on macOS, Windows and Linux
+     (`process` rules, which the desktop guard lets through), but: names match exactly and
+     case-sensitively (the executable, not the bundle: on macOS a folder entry like
+     `/Applications/WeChat.app/` also covers its helpers), WebKit, URLSession and DNS traffic
+     belongs to Apple's processes, every new connection scans the processes (2–90 ms per rule on
+     Linux, unmeasured on a Mac), failed lookups log `[Error] Unables to find local process name`
+     (which `last_error_line` in desktop/mod.rs would report as the reason the core stopped), and
+     in proxy mode only apps that use the system proxy reach Xray at all. One rule for all apps,
+     after geoip:private; never for mobile. Try it on a real Mac first.
+   - **The desktop guard** passes routing through untouched, including what the builder never
+     writes: in rules, `webhook` (posts connection details to any URL or local socket, as root in
+     whole-device mode); in routing itself, `script` (Lua); and a top-level `geodata` section
+     (re-downloads the .dat files). Allow only the builder's keys in routing and in its rules,
+     and refuse `geodata`.
+   - Android: show a warning when lockdown is on (`VpnService.isLockdownEnabled()`); on Xiaomi
+     phones, the installed-apps permission (`com.android.permission.GET_INSTALLED_APPS`) if the
+     list comes back empty; check the `CHINESE_APPS` package names on real phones (Tencent
+     Meeting and Trip.com were corrected from store listings, not on a phone).
+   - From the second review (released without them, 19 December): build the site groups once
+     per config and count depth by walking parent names (it's n² now: ~0.3 s at 5,000 names);
+     merge neighbouring groups that go the same way and drop the direct copy of a name on both
+     lists (same-list nesting asks the Local DNS twice: 8 s instead of 4 s when it's down);
+     re-apply a change made while connecting once connected (useApply only acts when
+     connected; older); closing the sites sheet adds typed text but can move a name the user
+     just added to the other list, and drops refused text without a word; sanitise the saved
+     lists in the settings store's persist merge (the sheets crash on damaged entries; connect()
+     is safe); back.ts should unregister a listener left behind; filter always-direct entries
+     against OWN_CHECKS at connect; a test with real Xray that the check hosts route through the
+     VPN with the bundled geodata (the drift test can't see a geodata bump); a Secure DNS given as
+     IP:port, a Local DNS given as a host name or IPv6, still break the config (older);
+     `nic` out of the shared-namespace list, `idv` in.
+   - Reconnecting is two calls from JS (disconnect, then connect): if the app is torn down
+     between them (on Android 11 and older, Back right after closing a sheet finishes the
+     activity), the VPN stays off. On Android one connect while connected restarts the tunnel
+     by itself (startTunnel stops the core first): use that.
+   - Owners: a row in Simple mode too? (Decisions: Simple shows no routing today.)
+   - Found on the way, older: a Local DNS given as a DoH address with a host name
+     (`https://dns.alidns.com/dns-query`) makes every config invalid (build.ts puts
+     `hostOf(domesticDns)` into an `ip` rule).
+0. **The next Xray release** (after the trip; none since 26.11.9 as of 19 December):
+   - Migrate first: Freedom's `finalRules` becomes `firewall` (server config, and the e2e
+     test's patch of it), and Blackhole becomes part of Freedom (server and app configs). Run
+     every server test and the mixed-version e2e before shipping it.
+   - It brings fixes Umbra wants: the XHTTP server crashes on a second GET for an active session,
+     before any password check (#7579): anyone with a relay's name and path can restart that
+     server's Xray (it's back in 3 s), which matters for Umbra Cloud, where customers share
+     relays. The Hysteria UDP fragment panic (#7591, needs a valid password). The macOS
+     whole-device UDP loop (#7596: hours in, Xray spins on one UDP port). The DNS outbound
+     spinning a CPU on pipelined TCP queries (#7473). Closing a removed user's open connections
+     (#7545, the open item "a removed customer keeps service over a connection that's already
+     open").
+   - iPhone: XHTTP's HTTP/2 client can take about 16 MiB at 32 streams of the Network
+     Extension's ~48 MB (#7595). Consider `h2Params.maxReadFrameSize` on the Stealth+ inbound.
+   - Servers' kernels: CVE-2026-98432 is a remote root through TCP; the published exploit came
+     in through MPTCP listeners, which Go turns on by default and Xray 26.10.31 turned off. The
+     real fix is a patched kernel. Rotation's cloud-init and the installer apply no OS updates:
+     make new Cloud servers start from patched images or upgrade on first boot, and tell
+     self-hosters (the guide already says to keep the OS updated).
 0. **After the review** ([review-handoff.md](review-handoff.md), "After the review"). For the
    owners to decide:
    - The promise's cap (5 down days a month now), and whether to keep "every day" in its wording.
@@ -371,6 +582,60 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 7. Later: BV + Apple Developer (iPhone app in the EU App Store), Umbra Home box (pre-orders,
    UPnP port opening, relay fallback), Windows code signing, trademark check (other companies
    use the name Umbra), lawyer session (terms, privacy policy, ACM telecom registration).
+
+## Research notes (December 2026)
+
+Six research angles (measurement community, Xray, UDP/Hysteria, Chinese community, papers,
+dependencies): 95 findings, the 24 rated medium or higher checked again by someone trying to refute
+them (20 confirmed, 4 plausible, 1 refuted detail). GitHub and GFW Report pages were read in full;
+Chinese forums, X and Telegram only through search results. The public summary is in
+anti-censorship.md, "December 2026: what changed". Bullets marked † come from findings rated low
+or info, which weren't checked a second time.
+
+- **Waves:** from 26 October (Fifth Plenum, 26–29 October) and from 17 November (APEC in Shenzhen,
+  17–19 November): TCP blocked by port, then every TCP port of the address, nearly all on rented
+  servers; reports contradict each other on UDP. Nothing similar found for 12 November to
+  19 December. No big political meeting in late December or January; next: the Two Sessions in
+  early March 2027, and the 21st Party Congress in the second half of 2027.
+- † **No detection of Umbra's methods** published from July to December 2026. All Xray issues opened
+  from 1 November to 19 December about blocking concern Russia's TSPU.
+- **Xray upstream:** Project X said on Telegram (5 July 2026) it would "fully turn to Russia and
+  Iran" and no longer handle GFW events; the REALITY server's default `minClientVer` 26.3.27 that
+  followed (af7eb68, 11 July) was withdrawn in September. Expect no quick upstream fix for a
+  China-only block.
+- **CVE-2026-98432** (CVSS 9.8): use-after-free in the kernel's IPv4 TCP SYN handling, remote root.
+  RPRX: every IPv4 TCP listener counts, SSH too; MPTCP listeners were the published exploit's way
+  in (Xray 26.10.31 turned MPTCP off). Debian fixed it in 6.12.113-1. Fix: a patched kernel.
+- **Fingerprint:** Xray 26.10.x "chrome" = Chrome 133, JA4 t13d1516h2_8daaf6152771_d8a2da3f94cd;
+  26.11.9 = Chrome 155, t13d1517h2_8daaf6152771_cb7bf5808d99 (adds trust_anchors and ML-DSA). Chrome
+  stable is 159 in December (same hello as 155 as far as known). TSPU is said to target 133.
+- **Cover sites:** Xray's warning (#6508, July 2026) rests on Russian anecdotes; net4people #668
+  quotes RPRX on Chinese IPs that posed as Microsoft or Apple being cut off for 180 s.
+- † **QUIC:** forged CONNECTION_CLOSE + Version Negotiation against SNI `x.com` since 17 November
+  (net4people #689). Some Chinese campus Wi-Fi drops QUIC Initials of 1252 bytes or more.
+- † **Cloudflare's self-serve terms** forbid using it to "provide a virtual private network or other
+  similar proxy services" (§2.2.1(j)), also in the version in force from 15 January 2027: a risk
+  for the Relay and an input to the owners' open CDN question.
+- † **Turbo's buffers:** with Salamander (any finalmask) quic-go can't raise its socket buffers
+  (Xray #6662, closed: "tune sysctl"), so the server's Turbo sockets stay at
+  `net.core.rmem_default`/`wmem_default`; the installer only raises the `_max` values. Raising the
+  defaults (and running the tuning on `update`, which it doesn't today) is a cheap follow-up.
+- † **Salamander gecko** (randomised handshake packet sizes) is in Xray since 26.6.1 as Salamander's
+  `packetSize`: the "gecko still to do" item can be done, with a client and server test.
+- † **Account API dependencies** before launch: hono 4.13.27 and @hono/node-server 2.1.13 (a run of
+  November–December advisories), Node.js 22.24.0 (14 CVEs, among them an HTTP/2 remote crash).
+- † **Still open upstream:** cover sites that send an empty EncryptedExtensions break authenticated
+  REALITY since 26.10.21 (#7243, closed as not planned); REALITY dials sometimes stall (#7306);
+  XHTTP's HTTP/2 framing differs from Chrome's (#7659; PR #7674 unmerged).
+- † **Papers worth knowing:** CenShaper (arXiv 2611.31016) and obfsgen (2611.15019): classifiers
+  catch unshaped proxy flows, shaping the first ~20 packets cuts that sharply; CenKL (S&P '27);
+  "Geedge Cases" (FOCI '26); the USENIX Security '26 Geedge analysis (its code matches the GFW's).
+  Chinese ISPs' fibre modems carry monitoring plugins that see visited domain names (net4people,
+  November).
+- † **Travel:** foreign roaming SIMs and most travel eSIMs leave the country before the GFW (a
+  fallback when nothing else works); no public case in 2026 of a tourist fined for personal VPN
+  use (residents were); a draft Cybercrime Prevention Law restricting circumvention tools is on the
+  2026 legislative plan.
 
 ## Research notes (November 2026)
 

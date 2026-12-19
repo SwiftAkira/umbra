@@ -10,6 +10,15 @@
     <!-- Self-updates (AppUpdates.kt): hand a verified new version to Android's installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Android 11+: apps with a launcher icon are visible to Umbra, so it can list them under
+         "Apps that skip the VPN" (letting them skip it needs no visibility). Not every app. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application>
         <!-- Self-updates: the install alarm, the installer's answer, and "Umbra was updated" -->
         <receiver

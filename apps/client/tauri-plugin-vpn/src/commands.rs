@@ -82,3 +82,9 @@ pub(crate) async fn update_download<R: Runtime>(app: AppHandle<R>, options: Upda
 pub(crate) async fn update_install<R: Runtime>(app: AppHandle<R>, options: UpdateInstallOptions) -> Result<()> {
     app.vpn().update_install(options).await
 }
+
+/// Android: the phone's launchable apps, to choose ones that skip the VPN. Empty elsewhere.
+#[command]
+pub(crate) async fn installed_apps<R: Runtime>(app: AppHandle<R>) -> Result<Vec<InstalledApp>> {
+    app.vpn().installed_apps().await
+}

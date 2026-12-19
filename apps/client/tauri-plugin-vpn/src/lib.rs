@@ -59,6 +59,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::update_status,
             commands::update_download,
             commands::update_install,
+            commands::installed_apps,
         ])
         .setup(|app, api| {
             #[cfg(mobile)]

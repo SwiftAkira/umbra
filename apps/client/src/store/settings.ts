@@ -8,6 +8,11 @@ export interface SettingsState {
   expert: boolean;
   /** smart = China sites go direct (faster), everything else through the VPN */
   routing: RoutingMode;
+  /** Websites that always connect directly / always go through the VPN, whatever `routing` says */
+  directSites: string[];
+  proxySites: string[];
+  /** Android: apps (package names) that don't use the VPN at all */
+  excludedApps: string[];
   /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
   tunnelMode: TunnelMode;
   blockAds: boolean;
@@ -33,6 +38,9 @@ export const DEFAULT_SETTINGS = {
   expert: false,
   accent: "clay" as Accent,
   routing: "smart" as RoutingMode,
+  directSites: [] as string[],
+  proxySites: [] as string[],
+  excludedApps: [] as string[],
   tunnelMode: "proxy" as TunnelMode,
   blockAds: true,
   autoConnect: false,

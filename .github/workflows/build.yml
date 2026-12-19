@@ -1,9 +1,14 @@
 name: Build apps
 
 # Builds every app on pushes to main and dev, on pull requests into them, on tags, and by hand
-# (Actions → Build apps → Run workflow, on any branch), and keeps the installers as downloadable
-# artifacts (Actions → this run → Artifacts). Not on every push to every branch: the macOS
-# builds count tenfold against a private repository's minutes.
+# (Actions → Build apps → Run workflow, on any branch). Not on every push to every branch: the
+# macOS builds count tenfold against a private repository's minutes.
+#
+# Artifacts count against the account's storage in a private repository (about 330 MB a run),
+# and uploads are refused once it is full. So the installers are kept as artifacts only as long
+# as something needs them: a pull request's build uploads none, a published build deletes its
+# own once they are in the release, and anything else (a run by hand, a push to main without a
+# new version) keeps them for a day (Actions → the run → Artifacts).
 #
 # Releasing: bump the version (tauri.conf.json and friends), add its section to
 # CHANGELOG.md and push to main. When main's version has no release yet, this
@@ -41,9 +46,11 @@ on:
   workflow_dispatch:
 
 # One build per branch at a time: a newer push cancels the branch's older,
-# outdated build. Tag builds are never cancelled.
+# outdated build. Tag builds are never cancelled. Pull requests have groups of their own:
+# when one is merged seconds after it was opened, its run starts with the base branch as
+# its ref, and in the branch's group it would cancel the release build of that merge.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name == 'pull_request' && 'pr-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 # Read-only by default: the build jobs run npm, cargo and Go dependencies. Only the release
@@ -58,6 +65,9 @@ env:
 jobs:
   version:
     name: Version
+    # A pull request that was already merged when its run started (its ref is then the base
+    # branch, not refs/pull/…) builds nothing: the push to that branch builds the same commit
+    if: github.event_name != 'pull_request' || startsWith(github.ref, 'refs/pull/')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.v.outputs.tag }}
@@ -76,6 +86,9 @@ jobs:
         name: Should this commit be released?
         run: |
           dev=false; version=""; feed_version=""; sign=false
+          # Signing and publishing are for pushes (and runs started by hand), whatever
+          # ref a pull request's run reports
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then GITHUB_REF="refs/pull"; fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"; release=true; sign=true
           else
@@ -88,6 +101,11 @@ jobs:
             if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/dev ]]; then sign=true; fi
             tag="v$base"; release=false
             released="$(git ls-remote --tags origin "refs/tags/$tag")"
+            # Releases in another, public repository: that's where a version counts as
+            # released, should this repository's own tag for it ever be missing
+            if [ -z "$released" ] && [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+              released="$(git -c http.https://github.com/.extraheader= ls-remote --tags "https://github.com/$RELEASES_REPO" "refs/tags/$tag")"
+            fi
             if [[ "$GITHUB_REF" == refs/heads/main ]] && [ -z "$released" ]; then
               release=true
             elif [[ "$GITHUB_REF" == refs/heads/dev ]]; then
@@ -292,10 +310,13 @@ jobs:
           name: installer-preview
           path: ${{ runner.temp }}/preview/*.png
           if-no-files-found: ignore
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
+          retention-days: 1
           path: |
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             apps/client/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
@@ -401,7 +422,7 @@ jobs:
           if [ -n "$KEYSTORE" ]; then
             (umask 077 && echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks")
           else
-            echo "::warning::No signing key for this build (the secrets aren't set, or this isn't main, dev or a v* tag), so this APK is signed with a one-off key and future builds won't install over it. See docs/mobile.md#android-signing."
+            echo "::warning::No signing key for this build (the secrets aren't set, or this isn't main, dev or a v* tag), so this APK is signed with a one-off key and future builds won't install over it. See docs/building-mobile.md#android-signing."
             export KS_PASS=one-off-key KEY_PASS=one-off-key KEY_ALIAS=umbra
             keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/release.jks" -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 4096 -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" -dname "CN=Umbra"
@@ -417,13 +438,17 @@ jobs:
           "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/out/umbra-android.apk" | head -3
           ls -lh "$RUNNER_TEMP/out/umbra-android.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: umbra-android
           if-no-files-found: error
+          retention-days: 1
           path: ${{ runner.temp }}/out/*.apk
 
   ios:
     name: iOS (unsigned)
+    # Like the version job: nothing for a pull request that was merged before its run started
+    if: github.event_name != 'pull_request' || startsWith(github.ref, 'refs/pull/')
     runs-on: macos-15
     # Produces an unsigned .ipa. Re-sign it with your own (paid) Apple developer
     # account to install it. See docs/mobile.md.
@@ -482,9 +507,11 @@ jobs:
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/umbra-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: umbra-ios-unsigned
           if-no-files-found: error
+          retention-days: 1
           path: ${{ runner.temp }}/out/*.ipa
 
   release:
@@ -494,6 +521,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write # to delete this run's artifacts once they are published
     env:
       TAG: ${{ needs.version.outputs.tag }}
       DEV_BUILD: ${{ needs.version.outputs.dev }}
@@ -538,10 +566,14 @@ jobs:
               echo
               echo "Installed from here, the apps update themselves to newer test builds only. To go back to the public version, install it from the [latest release](https://github.com/${RELEASES_REPO}/releases/latest)."
               echo
-              echo "## Changes since ${last:-the first release}"
-              echo
-              changes="$(git log -n 50 --no-merges --format='- %s' ${last:+"$last"..}HEAD)"
-              echo "${changes:-- Nothing new yet}"
+              # The commit messages, but only where the source is public too: with the releases
+              # in another repository, they would publish what the private one is working on
+              if [ "$RELEASES_REPO" = "$GITHUB_REPOSITORY" ]; then
+                echo "## Changes since ${last:-the first release}"
+                echo
+                changes="$(git log -n 50 --no-merges --format='- %s' ${last:+"$last"..}HEAD)"
+                echo "${changes:-- Nothing new yet}"
+              fi
             } > notes.md
           else
             v="${TAG#v}"
@@ -636,6 +668,21 @@ jobs:
           body_path: notes.md
           files: out/*
           make_latest: true
+      # Published only there (this repository is private): the tag here records which commit a
+      # version was built from, and tells later pushes to main that it is out. Made with this
+      # run's own token, so it doesn't start a build of its own.
+      - name: Tag the released commit here
+        if: env.DEV_BUILD != 'true' && vars.UMBRA_RELEASES_REPO != '' && github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "The tag $TAG is already here"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            echo "::notice::Tagged ${GITHUB_SHA::7} as $TAG"
+          fi
       - name: Replace the dev-build pre-release
         if: env.DEV_BUILD == 'true'
         env:
@@ -661,3 +708,13 @@ jobs:
             test -n "$THERE_TOKEN" || { echo "::error::UMBRA_RELEASES_REPO is set but the secret RELEASES_TOKEN isn't"; exit 1; }
             publish "$THERE" "$THERE_TOKEN"
           fi
+      # Everything is in the release now: a second copy as artifacts would only fill the
+      # account's storage. (To publish again after this, run all jobs again, not just this one.)
+      - name: Delete this run's artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done

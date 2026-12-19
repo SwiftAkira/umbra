@@ -103,7 +103,7 @@ enum VpnError: LocalizedError {
 }
 
 /// Xray version embedded in the PacketTunnel extension (keep in sync with native/xraybridge/go.mod).
-private let coreVersion = "26.10.31"
+private let coreVersion = "26.11.9"
 private let maxBody = 1 << 20
 /// "Target state reached" result used by the status waiters
 private let reached: Result<Void, Error> = .success(())
@@ -206,7 +206,7 @@ class VpnPlugin: Plugin {
         let timeout = args.timeoutMs ?? 6000
         Task {
             let res = try? await self.providerRequest(
-                ["cmd": "measureDelay", "url": args.url ?? "https://www.gstatic.com/generate_204", "timeoutMs": timeout],
+                ["cmd": "measureDelay", "url": args.url ?? "https://www.google.com/generate_204", "timeoutMs": timeout],
                 timeout: Double(timeout) / 1000 + 3)
             let ms = (res?["delayMs"] as? NSNumber)?.int64Value ?? -1
             invoke.resolve(DelayResponse(delayMs: ms))
