@@ -232,21 +232,27 @@ try {
   await routes.page.getByRole("button", { name: /Your own websites/ }).click();
   const viaVpn = routes.page.getByRole("textbox", { name: "Add a website: Always through the VPN" });
   const direct = routes.page.getByRole("textbox", { name: "Add a website: Always direct" });
-  await viaVpn.fill("https://www.bilibili.com/video/BV1");
+  await viaVpn.fill("https://www.bilibili.com/video/BV1 not!a-website");
   await viaVpn.press("Enter");
   await routes.page.locator('[data-list="proxySites"] .routing__item', { hasText: "bilibili.com" }).waitFor();
-  await direct.fill("not!a-website");
-  await direct.press("Enter");
   await routes.page.getByRole("alert").getByText(/isn't a website name/).waitFor();
+  expect((await viaVpn.inputValue()) === "not!a-website", "the field keeps more than what couldn't be added");
+  await viaVpn.fill("google.com bilibili.com");
+  await viaVpn.press("Enter");
+  await routes.page.getByRole("status").getByText("Already in this list: bilibili.com").waitFor();
+  expect((await viaVpn.inputValue()) === "", "the field isn't empty once everything is in the list");
   // Umbra's own connection check has to stay with the VPN
-  await direct.fill("gstatic.com");
+  await direct.fill("google.com");
   await direct.press("Enter");
   await routes.page.getByRole("alert").getByText(/has to stay with the VPN/).waitFor();
-  await direct.fill("example.org");
+  // …but a site inside it can go direct, and wins
+  await direct.fill("dl.google.com");
   await routes.page.getByRole("button", { name: "Add to Always direct" }).click();
-  await routes.page.locator('[data-list="directSites"] .routing__item', { hasText: "example.org" }).waitFor();
+  await routes.page.locator('[data-list="directSites"] .routing__item', { hasText: "dl.google.com" }).waitFor();
+  // Typed but not added: closing the sheet adds it
+  await direct.fill("example.org");
   await routes.page.keyboard.press("Escape");
-  await routes.page.getByText("1 always direct · 1 always through the VPN").waitFor();
+  await routes.page.getByText("2 always direct · 2 always through the VPN").waitFor();
   await routes.page.getByRole("button", { name: /Apps that skip the VPN/ }).click();
   await routes.page.getByText(/Chinese apps on this phone/).waitFor();
   await routes.page.getByRole("button", { name: "Let them skip it" }).click();
@@ -265,10 +271,13 @@ try {
     `the VPN was told to let these skip it: ${skipped.join(", ")}`,
   );
   const siteRules = await routes.page.evaluate(() => document.documentElement.dataset.previewSiteRules ?? "");
-  expect(siteRules === "proxy:domain:bilibili.com direct:domain:example.org", `the config's own site rules: ${siteRules}`);
+  expect(
+    siteRules === "direct:domain:dl.google.com proxy:domain:bilibili.com,domain:google.com direct:domain:example.org",
+    `the config's own site rules: ${siteRules}`,
+  );
   noErrors(routes.page, "routing");
   await routes.ctx.close();
-  ok("sites cleaned up and checked, one list each; the suggested Chinese apps skip the VPN, one taken back; the tunnel gets both");
+  ok("sites cleaned up and checked, one list each, the most specific first; the suggested Chinese apps skip the VPN, one taken back; the tunnel gets both");
 
   /* 6 ------------------------------------------------------------------ */
   step("a network that blocks Umbra Cloud");

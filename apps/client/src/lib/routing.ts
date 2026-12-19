@@ -15,36 +15,44 @@ export interface AddResult {
   added: string[];
   /** …of those, the ones that were in the other list until now */
   moved: string[];
+  /** Names that were in this list already */
+  already: string[];
   /** Why the rest weren't added, one line each */
   errors: string[];
+  /** The rest as they were typed, to put back in the field to fix */
+  rejected: string[];
 }
 
-/**
- * Adds what someone typed or pasted (one site, or several separated by spaces, commas or new
- * lines) to one list. A site can only be in one list, so one that was in the other moves.
- */
 /**
  * Umbra's own checks go where the routing sends them: the health check (connection.ts) and the
  * "where websites see you" lookups (exitInfo.ts). Sent direct from China they'd fail or show the
  * real location, so a direct entry may not cover them.
  */
-const OWN_CHECKS = ["www.gstatic.com", "ipwho.is", "api.ip.sb"];
+export const OWN_CHECKS = ["www.google.com", "ipwho.is", "api.ip.sb"];
 const covers = (site: string, host: string) => host === site || host.endsWith(`.${site}`);
 
+/**
+ * Adds what someone typed or pasted (one site, or several separated by spaces, commas or new
+ * lines) to one list. A site can only be in one list, so one that was in the other moves.
+ */
 export function addSites(lists: SiteLists, to: SiteList, input: string): AddResult {
   const other: SiteList = to === "proxySites" ? "directSites" : "proxySites";
   const next: SiteLists = { proxySites: [...lists.proxySites], directSites: [...lists.directSites] };
   const added: string[] = [];
   const moved: string[] = [];
+  const already: string[] = [];
   const errors: string[] = [];
+  const rejected: string[] = [];
   for (const entry of input.split(/[\s,;]+/).filter(Boolean)) {
     const name = normalizeSite(entry);
     if (!name) {
       errors.push(`"${entry}" isn't a website name. Try something like bilibili.com`);
+      rejected.push(entry);
     } else if (to === "directSites" && OWN_CHECKS.some((h) => covers(name, h))) {
       errors.push(`${name} has to stay with the VPN: Umbra checks the connection through it`);
+      rejected.push(entry);
     } else if (next[to].includes(name)) {
-      if (!added.includes(name)) errors.push(`${name} is already in this list`);
+      if (!added.includes(name) && !already.includes(name)) already.push(name);
     } else {
       if (next[other].includes(name)) {
         next[other] = next[other].filter((x) => x !== name);
@@ -54,7 +62,7 @@ export function addSites(lists: SiteLists, to: SiteList, input: string): AddResu
       added.push(name);
     }
   }
-  return { lists: next, added, moved, errors };
+  return { lists: next, added, moved, already, errors, rejected };
 }
 
 export function removeSite(lists: SiteLists, from: SiteList, name: string): SiteLists {
@@ -101,7 +109,8 @@ export const CHINESE_APPS: Record<string, string> = {
   "com.autonavi.minimap": "Amap",
   "com.baidu.BaiduMap": "Baidu Maps",
   "com.baidu.searchbox": "Baidu",
-  "ctrip.android.view": "Trip.com",
+  "ctrip.android.view": "Ctrip",
+  "ctrip.english": "Trip.com",
   "com.MobileTicket": "12306",
   "tv.danmaku.bili": "Bilibili",
   "com.ss.android.ugc.aweme": "Douyin",
@@ -109,7 +118,7 @@ export const CHINESE_APPS: Record<string, string> = {
   "com.sina.weibo": "Weibo",
   "com.alibaba.android.rimet": "DingTalk",
   "com.ss.android.lark": "Feishu",
-  "com.tencent.meeting": "Tencent Meeting",
+  "com.tencent.wemeet.app": "Tencent Meeting",
   "com.netease.cloudmusic": "NetEase Cloud Music",
   "com.tencent.qqmusic": "QQ Music",
   "com.qiyi.video": "iQIYI",

@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
@@ -134,13 +133,12 @@ class UmbraVpnService : VpnService() {
             .addDnsServer(DNS_V4)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         // Apps the user lets skip the VPN: Android sends their traffic straight out, outside the
-        // tunnel. One that has been uninstalled since is passed over; Umbra itself never skips it.
+        // tunnel. Android itself passes over one that has been uninstalled since (and needs no
+        // package visibility for this); Umbra itself never skips it.
         for (app in excluded.toSet()) {
             if (app.isBlank() || app == packageName) continue
             try {
                 builder.addDisallowedApplication(app)
-            } catch (e: PackageManager.NameNotFoundException) {
-                Log.w(TAG, "not installed, so not excluded: $app")
             } catch (e: Exception) {
                 // Whatever goes wrong with one app must not keep the VPN from starting
                 Log.w(TAG, "couldn't exclude $app: ${e.message}")

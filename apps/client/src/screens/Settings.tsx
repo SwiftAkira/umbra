@@ -106,7 +106,9 @@ export function Settings() {
                 <span className="row__hint">
                   {s.routing === "smart"
                     ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
-                    : "All traffic goes through your server, including Chinese sites."}
+                    : s.directSites.length || (caps?.platform === "android" && s.excludedApps.length)
+                      ? "Everything goes through your server, including Chinese sites, apart from the websites and apps you keep direct below."
+                      : "All traffic goes through your server, including Chinese sites."}
                 </span>
               </span>
             </div>
@@ -278,7 +280,9 @@ export function Settings() {
           hint={
             s.expert
               ? "Showing everything: connection types, response times and all settings"
-              : "Shows connection types, response times and technical settings"
+              : s.directSites.length || s.proxySites.length || (caps?.platform === "android" && s.excludedApps.length)
+                ? "Shows technical settings. Your own websites and apps keep applying while it's off"
+                : "Shows connection types, response times and technical settings"
           }
         >
           <Toggle label="Expert mode" checked={s.expert} onChange={(expert) => s.set({ expert })} />

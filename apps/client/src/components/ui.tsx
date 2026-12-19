@@ -2,10 +2,11 @@ import { AnimatePresence, motion, useDragControls, type PanInfo } from "motion/r
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 // Square flags, drawn for round crops (the 3:2 ones lose their edges in a circle)
 import * as Flags from "country-flag-icons/react/1x1";
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useToasts } from "../store/toast";
 import "./ui.css";
 import { haptic } from "../lib/haptics";
+import { closeOnBack } from "../lib/back";
 
 export const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
@@ -132,6 +133,10 @@ export function Sheet({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+  // Android's Back closes it too (lib/back.ts)
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => (open ? closeOnBack(() => close.current()) : undefined), [open]);
 
   const onDragEnd = (_: unknown, info: PanInfo) => {
     if (info.offset.y > 120 || info.velocity.y > 600) onClose();

@@ -42,7 +42,7 @@ class ConnectArgs {
 
 @InvokeArg
 class DelayArgs {
-    var url: String = "https://www.gstatic.com/generate_204"
+    var url: String = "https://www.google.com/generate_204"
     var timeoutMs: Int = 6000
 }
 

@@ -206,7 +206,7 @@ class VpnPlugin: Plugin {
         let timeout = args.timeoutMs ?? 6000
         Task {
             let res = try? await self.providerRequest(
-                ["cmd": "measureDelay", "url": args.url ?? "https://www.gstatic.com/generate_204", "timeoutMs": timeout],
+                ["cmd": "measureDelay", "url": args.url ?? "https://www.google.com/generate_204", "timeoutMs": timeout],
                 timeout: Double(timeout) / 1000 + 3)
             let ms = (res?["delayMs"] as? NSNumber)?.int64Value ?? -1
             invoke.resolve(DelayResponse(delayMs: ms))
