@@ -1,6 +1,6 @@
 # xraybridge
 
-A tiny Go wrapper that embeds [Xray-core](https://github.com/XTLS/Xray-core) (v26.10.31)
+A tiny Go wrapper that embeds [Xray-core](https://github.com/XTLS/Xray-core) (v26.11.9)
 into the umbra **mobile** apps. It is compiled with `gomobile` into:
 
 | Platform | Output | Used by |
