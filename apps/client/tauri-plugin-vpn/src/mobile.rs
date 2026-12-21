@@ -92,6 +92,16 @@ impl<R: Runtime> Vpn<R> {
         self.call("logs", Empty {}).await
     }
 
+    #[cfg(target_os = "android")]
+    pub async fn diagnostics(&self, start: Option<i64>) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Recording {
+            events: String,
+        }
+        let result: Recording = self.call("diagnostics", serde_json::json!({ "start": start })).await?;
+        Ok(result.events)
+    }
+
     pub async fn haptic(&self, o: HapticOptions) -> Result<()> {
         let _: serde_json::Value = self.call("haptic", o).await?;
         Ok(())

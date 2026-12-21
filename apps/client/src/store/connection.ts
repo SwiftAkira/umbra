@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { causeCode, record, recording, routeCode } from "../lib/diagnostics";
 import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
 import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
@@ -97,6 +98,29 @@ export const useConnection = create<ConnectionState>()(() => ({
 
 const set = useConnection.setState;
 const get = useConnection.getState;
+
+function recordRoute() {
+  const s = get();
+  if (!recording() || s.purpose !== "normal") return;
+  const entry = s.sessionServers.length === 1 ? s.sessionServers[0] : s.sessionServers.find(x => x.tag === s.activeTag);
+  const profile = entry && useServers.getState().servers.find(x => x.id === entry.serverId)?.profile;
+  record("ROUTE", routeCode(profile));
+}
+
+function recordMode() {
+  const st = useSettings.getState();
+  record(st.routing === "smart" ? "SMART" : "GLOBAL");
+  record(get().caps?.mobile || st.tunnelMode === "tun" ? "TUN" : "PROXY");
+  recordRoute();
+}
+
+/** Also works when recording starts in the middle of a long session. */
+export function recordSnapshot() {
+  const state = get().state;
+  record(({ connected: "CONNECTED", disconnected: "DISCONNECTED", error: "ERROR",
+    connecting: "CONNECTING", disconnecting: "DISCONNECTING" } as const)[state]);
+  if (state === "connected") recordMode();
+}
 
 /* ------------------------------------------------------------------ */
 /* Hooks for other stores (the account store keeps cloud servers fresh) */
@@ -243,6 +267,7 @@ async function sampleStats(id: number) {
   if (tag && tag !== get().activeTag) {
     const switched = get().activeTag !== null;
     set({ activeTag: tag });
+    recordRoute();
     if (switched) {
       void refreshExit();
       // The balancer only changes NEW connections. Don't measure the old
@@ -308,15 +333,18 @@ async function pingTick() {
   pinging = true;
   const tag = get().activeTag;
   let ms: number;
+  let backup = false;
   try {
     ms = await engine.measureDelay(PROBE_URL, 6000, tag !== probeTag);
     if (id !== generation || tag !== get().activeTag) return;
     probeTag = tag;
     // A single unavailable endpoint is not a reason to interrupt a VPN.
     if (ms < 0 && pingFails >= 1 && ["macos", "android"].includes(get().caps?.platform ?? "")) {
+      backup = true;
       ms = await engine.measureDelay("https://ipwho.is/", 4000);
     }
   } catch {
+    if (id === generation) record("CHECK_ERROR");
     return; // the probe itself failed to run; that says nothing about the server
   } finally {
     if (id === generation) pinging = false;
@@ -324,6 +352,7 @@ async function pingTick() {
   if (id !== generation) return;
   const s = get();
   if (s.state !== "connected" || tag !== s.activeTag) return;
+  record(backup ? "BACKUP" : "CHECK", ms);
   const latencyHistory = [...s.latencyHistory, ms].slice(-30);
   if (ms >= 0) {
     pingFails = repairs = 0;
@@ -439,6 +468,7 @@ function recordSession() {
 }
 
 function onUnexpectedDrop(reason: string | null, failed = false) {
+  record("DROP", causeCode(reason));
   // A native error can be repaired. A normal stop (including OS controls)
   // must never be treated as permission to start the tunnel again.
   if (failed && canRepairMac()) {
@@ -478,6 +508,8 @@ async function reconcileStatus() {
       since: st.since ?? Date.now(),
       sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
     });
+    record("ATTACHED");
+    recordMode();
     if (applyPending) await reconnectIfConnected();
     else {
       startLoops();
@@ -512,6 +544,7 @@ function networkRestored() {
 
 function resume() {
   if (document.hidden) return;
+  record("RESUME");
   const id = generation;
   void reconcileStatus().then(() => {
     if (id === generation && get().caps?.platform === "macos") networkRestored();
@@ -525,7 +558,10 @@ export async function initEngine() {
     setHapticsAvailable(caps.mobile && caps.platform !== "web");
     if (caps.mobile && useSettings.getState().tunnelMode !== "tun") useSettings.getState().set({ tunnelMode: "tun" });
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", resume);
-    if (typeof window !== "undefined") window.addEventListener("online", networkRestored);
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", () => { record("ONLINE"); networkRestored(); });
+      window.addEventListener("offline", () => { record("OFFLINE"); });
+    }
     if (await reconcileStatus()) return;
     const again = takeReconnect();
     if ((useSettings.getState().autoConnect || again) && useServers.getState().servers.length) void connect();
@@ -567,6 +603,8 @@ async function startConnection(opts: ConnectOptions) {
   const st = useSettings.getState();
   const mobile = s.caps?.mobile ?? false;
   const mode = mobile ? "tun" : st.tunnelMode;
+  const attempt = performance.now();
+  record(opts.wide ? "WIDEN" : opts.recovery ? "REPAIR" : s.state === "connected" ? "REPLACE" : "START");
   let config: string;
   try {
     config = JSON.stringify(
@@ -586,6 +624,7 @@ async function startConnection(opts: ConnectOptions) {
       }),
     );
   } catch (e) {
+    record("FAIL", causeCode(e));
     if (s.state === "connecting" && applyPending) await disconnect();
     if (s.state === "connected") toast({ kind: "error", title: "Couldn't apply changes", body: friendlyError(e) });
     else set({ state: "error", error: friendlyError(e) });
@@ -623,6 +662,7 @@ async function startConnection(opts: ConnectOptions) {
     await starting;
   } catch (e) {
     if (id !== generation) return;
+    record("FAIL", causeCode(e));
     applyPending = false;
     set({ state: "error", error: friendlyError(e) });
     retryStatus();
@@ -638,6 +678,8 @@ async function startConnection(opts: ConnectOptions) {
     return;
   }
   set({ state: "connected", since: Date.now() });
+  record("UP", performance.now() - attempt);
+  recordMode();
   haptic("success");
   startLoops();
   notifyConnected();
@@ -655,6 +697,7 @@ export async function disconnect() {
 }
 
 async function stopConnection() {
+  record("STOP");
   stopLoops();
   applyPending = false;
   recordSession();
@@ -670,6 +713,7 @@ async function stopConnection() {
       return;
     }
   } catch (e) {
+    record("STOP_FAILED", causeCode(e));
     toast({ kind: "error", title: "Couldn't confirm disconnection", body: friendlyError(e) });
     retryStatus();
     return;

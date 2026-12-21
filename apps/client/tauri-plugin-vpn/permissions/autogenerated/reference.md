@@ -15,6 +15,7 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-open-url`
 - `allow-tcp-ping`
 - `allow-logs`
+- `allow-diagnostics`
 - `allow-haptic`
 - `allow-update-auto`
 - `allow-update-status`
@@ -79,6 +80,32 @@ Enables the connect command without any pre-configured scope.
 <td>
 
 Denies the connect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-diagnostics`
+
+</td>
+<td>
+
+Enables the diagnostics command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-diagnostics`
+
+</td>
+<td>
+
+Denies the diagnostics command without any pre-configured scope.
 
 </td>
 </tr>

@@ -25,6 +25,20 @@ internal class LinkRecovery(
         removeOnCancelPolicy = true
     }
     private val links = mutableSetOf<Network>()
+    // Available physical links, not necessarily the route currently carrying traffic.
+    private val types = mutableMapOf<Network, Int>()
+    private fun reportLinks() = Diagnostics.networks(types.values.fold(0, Int::or))
+
+    @Synchronized override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+        if (closed || network !in links) return
+        val type = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 1
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 2
+            else -> 4
+        }
+        if (types.put(network, type) != type) reportLinks()
+    }
+
     private val policy = RepairBudget()
     private var pending: ScheduledFuture<*>? = null
     private var revision = 0L
@@ -50,6 +64,7 @@ internal class LinkRecovery(
                 .build(), this)
             registered = true
         } catch (e: RuntimeException) {
+            Diagnostics.event(ServiceEvent.WATCH_FAILED)
             Log.w("umbra", "Network callbacks unavailable", e)
         }
         schedule(60)
@@ -61,6 +76,8 @@ internal class LinkRecovery(
 
     @Synchronized override fun onLost(network: Network) {
         if (closed || !links.remove(network)) return
+        types.remove(network)
+        if (types.isNotEmpty() || links.isEmpty()) reportLinks()
         if (links.isEmpty()) cancel() else schedule(3)
     }
 
@@ -94,17 +111,24 @@ internal class LinkRecovery(
         if (!current(id)) return
         // Only a failed primary check needs a second, independent target.
         // Both are hosts Umbra already uses through the tunnel.
-        val ok = try {
-            Xraybridge.measureDelay("https://www.google.com/generate_204", 5000L) >= 0 ||
-                (current(id) && Xraybridge.measureDelay("https://ipwho.is/", 5000L) >= 0)
+        var backup = false
+        val ms = try {
+            Xraybridge.measureDelay("https://www.google.com/generate_204", 5000L).let { primary ->
+                if (primary >= 0 || !current(id)) primary else {
+                    backup = true
+                    Xraybridge.measureDelay("https://ipwho.is/", 5000L)
+                }
+            }
         } catch (_: Exception) {
+            Diagnostics.event(ServiceEvent.NATIVE_ERROR)
             // A bridge exception isn't evidence that the route is broken.
             synchronized(this) { if (current(id)) schedule(30) }
             return
         }
         synchronized(this) {
             if (!current(id)) return
-            if (ok) {
+            Diagnostics.event(if (backup) ServiceEvent.NATIVE_BACKUP else ServiceEvent.NATIVE_CHECK, ms)
+            if (ms >= 0) {
                 healthy()
             } else {
                 val repair = policy.failed(SystemClock.elapsedRealtime())
@@ -122,6 +146,7 @@ internal class LinkRecovery(
     @Synchronized fun close() {
         if (closed) return
         closed = true
+        Diagnostics.networks(null)
         cancel()
         if (registered) try { manager.unregisterNetworkCallback(this) } catch (_: RuntimeException) {}
         probes.shutdownNow()

@@ -124,6 +124,17 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     /* ------------------------------------------------------------------ */
 
     @Command
+    fun diagnostics(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val since = if (args.isNull("start")) null else args.getLong("start")
+        Diagnostics.init(activity)
+        Diagnostics.snapshot(since) { data ->
+            if (data == null) invoke.reject("Could not access service diagnostics")
+            else invoke.resolve(JSObject().apply { put("events", data) })
+        }
+    }
+
+    @Command
     fun capabilities(invoke: Invoke) {
         val ret = JSObject()
         ret.put("platform", "android")

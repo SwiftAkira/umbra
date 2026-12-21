@@ -57,6 +57,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::open_url,
             commands::tcp_ping,
             commands::logs,
+            commands::diagnostics,
             commands::haptic,
             commands::update_auto,
             commands::update_status,

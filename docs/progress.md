@@ -50,6 +50,20 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
+- **Connection diagnostics** (21 December 2026). In Settings → About, choose Connection
+  diagnostics → Start 24-hour recording. Works in either mode, even mid-session. Mark a
+  problem when it happens. Reopen the sheet or refresh it, review the preview and copy the
+  report. Stop and clear deletes the recording early. After 24 hours it stays local until
+  cleared. No uploads, new probes, raw engine logs, addresses, identifiers or free text.
+  - The report shows elapsed times, outcomes of existing HTTP checks, estimates of the
+    selected protocol, latency percentiles, missed checks and reconnects. A gap between
+    observations cannot establish outage duration. A backup success means the primary
+    target failed. On Android the service records its independent checks, available physical
+    links and core restarts even with the UI suspended.
+  - Device check before stable release: start while connected, lock the OnePlus, switch
+    Wi-Fi to cellular, reopen and mark a problem. Confirm the preview and clipboard match,
+    exclusions stay active and the recording clears. Repeat across Mac sleep and wake.
+
 - **Mac session startup** (21 December 2026, after dev 0.1.8-89). The Mac listener polls
   for approval. Its accepted socket now explicitly returns to blocking mode with eight-second
   read and write timeouts before the first exchange. This addresses error 35 on a delayed

@@ -228,6 +228,11 @@ try {
   const routes = await newPage();
   await routes.page.goto(`${APP}/?demo&android`);
   await routes.page.getByRole("button", { name: "Settings" }).first().click();
+  const health = routes.page.getByRole("button", { name: /Connection diagnostics/ });
+  await health.click();
+  await routes.page.getByRole("button", { name: "Start 24-hour recording" }).click();
+  await routes.page.locator(".diagnostics pre").getByText(/DISCONNECTED/).waitFor();
+  await routes.page.keyboard.press("Escape");
   // Android app exclusions are available in Simple mode, even before the first connection.
   await routes.page.getByRole("button", { name: /Apps that skip the VPN/ }).click();
   await routes.page.getByPlaceholder("Search apps").fill("WeChat");
@@ -282,6 +287,20 @@ try {
     `the config's own site rules: ${siteRules}`,
   );
   await routes.page.getByRole("button", { name: "Settings" }).first().click();
+  await health.click();
+  await routes.page.getByRole("button", { name: "Mark a problem now" }).click();
+  const report = routes.page.locator(".diagnostics pre");
+  await report.getByText(/Problem marks/).waitFor();
+  await routes.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await routes.page.getByRole("button", { name: "Copy report" }).click();
+  await routes.page.getByText("Report copied").waitFor();
+  const copied = await routes.page.evaluate(() => navigator.clipboard.readText());
+  expect(copied === await report.innerText() && copied.includes("UP=") && !/example|Alipay|bilibili|Tokyo|vless/i.test(copied),
+    "diagnostics copy must match the private preview");
+  await routes.page.getByRole("button", { name: "Stop and clear" }).click();
+  await routes.page.getByRole("button", { name: "Tap again to delete recording" }).click();
+  await routes.page.getByRole("button", { name: "Start 24-hour recording" }).waitFor();
+  await routes.page.keyboard.press("Escape");
   await routes.page.getByRole("button", { name: "Advanced" }).click();
   const localDns = routes.page.getByLabel("Local DNS (for China sites)");
   await localDns.fill("https://dns.example.org/dns-query");

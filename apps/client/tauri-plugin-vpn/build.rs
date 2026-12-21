@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "open_url",
     "tcp_ping",
     "logs",
+    "diagnostics",
     "haptic",
     "update_auto",
     "update_status",

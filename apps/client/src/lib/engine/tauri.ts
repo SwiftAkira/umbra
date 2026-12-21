@@ -76,3 +76,6 @@ export class TauriEngine implements VpnEngine {
 }
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Android VPN service observations, separate from raw engine logs. */
+export const serviceDiagnostics = (start: number | null) => cmd<string>("diagnostics", { start });

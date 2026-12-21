@@ -200,3 +200,25 @@
 .routing__search {
   color: var(--text-3, rgba(255, 255, 255, 0.5));
 }
+
+.diagnostics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.diagnostics p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.diagnostics__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.diagnostics .logs {
+  max-height: 28dvh;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}

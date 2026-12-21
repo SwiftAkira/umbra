@@ -24,6 +24,7 @@ import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
 import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../store/account";
 import { CloudCard } from "./Cloud";
+import { DiagnosticsRow } from "./Diagnostics";
 import { AppsRow, SitesRow } from "./Routing";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
@@ -305,6 +306,7 @@ export function Settings() {
           title="Umbra"
           hint={s.expert ? `App ${APP_VERSION} · Xray core ${caps?.coreVersion ?? "—"}${caps?.mock ? " · preview mode" : ""}` : `Version ${APP_VERSION}`}
         />
+        {caps && <DiagnosticsRow caps={caps} />}
         <UpdateRows />
         {s.expert && (
           <Row

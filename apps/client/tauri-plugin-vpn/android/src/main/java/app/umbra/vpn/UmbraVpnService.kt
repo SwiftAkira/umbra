@@ -78,6 +78,7 @@ class UmbraVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Diagnostics.init(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -111,6 +112,7 @@ class UmbraVpnService : VpnService() {
                 val session = saved["session"] as? String ?: lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "umbra"
                 val excluded = (saved["excluded"] as? Set<*>)?.filterIsInstance<String>()
                     ?: lastExcludedFile(this).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
+                Diagnostics.event(ServiceEvent.SERVICE_RESUME)
                 begin(config, session, excluded)
             }
         }
@@ -127,10 +129,12 @@ class UmbraVpnService : VpnService() {
                 saveLast(config, session, excluded)
                 goForeground(session, warning ?: "Protected")
                 VpnState.set(VpnState.Phase.CONNECTED)
+                Diagnostics.event(ServiceEvent.SERVICE_UP)
                 // A sign-up tunnel deliberately cannot reach the probe hosts.
                 if (session != "Umbra · sign-up") startRecovery(config, session, warning)
                 Log.i(TAG, "tunnel up (Xray ${Xraybridge.version()})")
             } catch (e: Throwable) {
+                Diagnostics.event(ServiceEvent.SERVICE_FAILED)
                 Log.e(TAG, "failed to start tunnel", e)
                 shutdown(e.message ?: e.toString())
             }
@@ -167,14 +171,17 @@ class UmbraVpnService : VpnService() {
         try {
             val assets = GeoAssets.ensure(this)
             if (owner !== recovery || VpnService.prepare(this) != null) return
+            Diagnostics.event(ServiceEvent.RESTART)
             goForeground(session, "Reconnecting…")
             Xraybridge.start(config, assets.absolutePath, fd.fd.toLong(), protector)
             if (owner === recovery) {
                 goForeground(session, warning ?: "Checking connection…")
+                Diagnostics.event(ServiceEvent.RESTARTED)
                 Log.i(TAG, "restarted core on existing VPN interface")
             }
         } catch (e: Exception) {
             if (owner === recovery) {
+                Diagnostics.event(ServiceEvent.RESTART_FAILED)
                 Log.e(TAG, "VPN repair failed", e)
                 shutdown(e.message ?: "Couldn't reconnect")
             }
@@ -261,12 +268,14 @@ class UmbraVpnService : VpnService() {
 
     /** The user turned the VPN off in system settings, or another VPN app took over. */
     override fun onRevoke() {
+        Diagnostics.event(ServiceEvent.REVOKED)
         stopRecovery()
         VpnState.set(VpnState.Phase.DISCONNECTING)
         worker.execute { shutdown(null) }
     }
 
     override fun onDestroy() {
+        Diagnostics.event(ServiceEvent.SERVICE_STOP)
         stopRecovery()
         instance = null
         if (Xraybridge.isRunning() || tun != null) {

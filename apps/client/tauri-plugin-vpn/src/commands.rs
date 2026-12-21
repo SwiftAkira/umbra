@@ -99,3 +99,15 @@ pub(crate) async fn update_install<R: Runtime>(app: AppHandle<R>, options: Updat
 pub(crate) async fn installed_apps<R: Runtime>(app: AppHandle<R>) -> Result<Vec<InstalledApp>> {
     app.vpn().installed_apps().await
 }
+
+/// Only Android runs health checks while the UI is suspended.
+#[command]
+pub(crate) async fn diagnostics<R: Runtime>(app: AppHandle<R>, start: Option<i64>) -> Result<String> {
+    #[cfg(target_os = "android")]
+    return app.vpn().diagnostics(start).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, start);
+        Ok(String::new())
+    }
+}
