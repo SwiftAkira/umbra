@@ -15,6 +15,7 @@ export interface SettingsState {
   excludedApps: string[];
   /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
   tunnelMode: TunnelMode;
+  macSession: boolean;
   blockAds: boolean;
   autoConnect: boolean;
   allowLan: boolean;
@@ -42,6 +43,7 @@ export const DEFAULT_SETTINGS = {
   proxySites: [] as string[],
   excludedApps: [] as string[],
   tunnelMode: "proxy" as TunnelMode,
+  macSession: true,
   blockAds: true,
   autoConnect: false,
   allowLan: false,

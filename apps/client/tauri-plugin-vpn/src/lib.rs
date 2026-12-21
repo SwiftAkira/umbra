@@ -16,6 +16,8 @@ pub use models::*;
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(target_os = "macos")]
+pub use desktop::mac_session::run_if_requested as run_mac_vpn_session;
 #[cfg(mobile)]
 mod mobile;
 

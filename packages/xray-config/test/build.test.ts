@@ -40,6 +40,15 @@ describe("buildClientConfig", () => {
     expect(c.routing.rules.at(-1)).toEqual({ network: "tcp,udp", balancerTag: "auto" });
   });
 
+  it("checks small Mac and Android groups more frequently without increasing fleet-wide probes", () => {
+    const profiles = [LINKS.reality, LINKS.xhttpReality].map((link) => parseShareLink(link));
+    for (const platform of ["android", "macos"] as const) {
+      expect(buildClientConfig(base({ profiles, platform })).observatory.probeInterval).toBe("15s");
+      expect(buildClientConfig(base({ profiles: [...profiles, ...profiles, ...profiles], platform })).observatory.probeInterval).toBe("30s");
+    }
+    expect(buildClientConfig(base({ profiles, platform: "ios" })).observatory.probeInterval).toBe("30s");
+  });
+
   it("routes China direct only in smart mode", () => {
     const smart = JSON.stringify(buildClientConfig(base()));
     const global = JSON.stringify(buildClientConfig(base({ routing: "global" })));

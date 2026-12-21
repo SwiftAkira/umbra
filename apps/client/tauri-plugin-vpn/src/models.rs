@@ -22,6 +22,12 @@ pub struct ConnectOptions {
     /// Android: apps (package names) that don't use the VPN at all. Ignored elsewhere.
     #[serde(default)]
     pub excluded_apps: Vec<String>,
+    /// Opt in only on clients with the matching session protocol.
+    #[serde(default)]
+    pub mac_session: bool,
+    /// Unattended repair must never trigger an administrator prompt.
+    #[serde(default)]
+    pub recovery: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -29,6 +35,9 @@ pub struct ConnectOptions {
 pub struct UrlOptions {
     pub url: String,
     pub timeout_ms: u64,
+    /// measure_delay only: don’t keep measuring the previously selected route.
+    #[serde(default)]
+    pub fresh: bool,
     /// http_get only: bypass the tunnel
     #[serde(default)]
     pub direct: bool,
@@ -99,6 +108,8 @@ pub struct Capabilities {
     pub mobile: bool,
     pub modes: Vec<TunnelMode>,
     pub core_version: Option<String>,
+    #[serde(default)]
+    pub native_recovery: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]

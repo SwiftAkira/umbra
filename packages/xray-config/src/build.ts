@@ -451,7 +451,9 @@ export function buildClientConfig(o: BuildOptions): Json {
     config.observatory = {
       subjectSelector: [`${TAGS.proxyPrefix}-`],
       probeURL: o.probeUrl ?? "https://www.gstatic.com/generate_204",
-      probeInterval: "30s",
+      // Refresh a small choice of routes faster. Keep large fleets at the old
+      // cadence to avoid waking the radio and fanning out too many probes.
+      probeInterval: (o.platform === "android" || o.platform === "macos") && o.profiles.length <= 4 ? "15s" : "30s",
       enableConcurrency: true,
     };
   }

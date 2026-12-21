@@ -43,8 +43,8 @@ export class TauriEngine implements VpnEngine {
     }
   }
 
-  async measureDelay(url: string, timeoutMs: number) {
-    const r = await cmd<{ delayMs: number }>("measure_delay", { options: { url, timeoutMs } });
+  async measureDelay(url: string, timeoutMs: number, fresh = false) {
+    const r = await cmd<{ delayMs: number }>("measure_delay", { options: { url, timeoutMs, fresh } });
     return r.delayMs;
   }
 

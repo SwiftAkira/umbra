@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -61,6 +62,14 @@ class UmbraVpnService : VpnService() {
     /** One thread so start/stop requests are handled strictly in order. */
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "umbra-vpn") }
     private var tun: ParcelFileDescriptor? = null
+    @Volatile internal var recovery: LinkRecovery? = null
+        private set
+
+    private fun stopRecovery() {
+        val old = recovery
+        recovery = null
+        old?.close()
+    }
 
     private val protector = object : SocketProtector {
         override fun protect(fd: Long): Boolean = this@UmbraVpnService.protect(fd.toInt())
@@ -74,6 +83,7 @@ class UmbraVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopRecovery()
                 VpnState.set(VpnState.Phase.DISCONNECTING)
                 worker.execute { shutdown(null) }
                 return START_NOT_STICKY
@@ -108,6 +118,7 @@ class UmbraVpnService : VpnService() {
     }
 
     private fun begin(config: String, session: String, excluded: List<String>) {
+        stopRecovery()
         VpnState.set(VpnState.Phase.CONNECTING)
         goForeground(session, "Connecting…")
         worker.execute {
@@ -116,10 +127,56 @@ class UmbraVpnService : VpnService() {
                 saveLast(config, session, excluded)
                 goForeground(session, warning ?: "Protected")
                 VpnState.set(VpnState.Phase.CONNECTED)
+                // A sign-up tunnel deliberately cannot reach the probe hosts.
+                if (session != "Umbra · sign-up") startRecovery(config, session, warning)
                 Log.i(TAG, "tunnel up (Xray ${Xraybridge.version()})")
             } catch (e: Throwable) {
                 Log.e(TAG, "failed to start tunnel", e)
                 shutdown(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun startRecovery(config: String, session: String, warning: String?) {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val monitor = LinkRecovery(cm, status = { owner, healthy ->
+                worker.execute {
+                    if (recovery === owner) goForeground(session, warning ?: if (healthy) "Protected" else "Server not answering")
+                }
+            }) { owner, id ->
+                worker.execute {
+                    if (recovery === owner && owner.shouldRestart(id)) {
+                        repair(owner, config, session, warning)
+                    }
+                }
+            }
+            recovery = monitor
+            monitor.start()
+        } catch (e: RuntimeException) {
+            // A vendor restricting network callbacks mustn't bring down a working VPN.
+            stopRecovery()
+            Log.w(TAG, "Link monitoring unavailable", e)
+        }
+    }
+
+    // Xray reads a duplicate of this descriptor. Keep Android's original
+    // open throughout the repair, including the routes and all app exclusions.
+    private fun repair(owner: LinkRecovery, config: String, session: String, warning: String?) {
+        val fd = tun ?: return
+        try {
+            val assets = GeoAssets.ensure(this)
+            if (owner !== recovery || VpnService.prepare(this) != null) return
+            goForeground(session, "Reconnecting…")
+            Xraybridge.start(config, assets.absolutePath, fd.fd.toLong(), protector)
+            if (owner === recovery) {
+                goForeground(session, warning ?: "Checking connection…")
+                Log.i(TAG, "restarted core on existing VPN interface")
+            }
+        } catch (e: Exception) {
+            if (owner === recovery) {
+                Log.e(TAG, "VPN repair failed", e)
+                shutdown(e.message ?: "Couldn't reconnect")
             }
         }
     }
@@ -173,6 +230,7 @@ class UmbraVpnService : VpnService() {
     }
 
     private fun stopCore() {
+        stopRecovery()
         try {
             Xraybridge.stop()
         } catch (e: Exception) {
@@ -203,10 +261,13 @@ class UmbraVpnService : VpnService() {
 
     /** The user turned the VPN off in system settings, or another VPN app took over. */
     override fun onRevoke() {
+        stopRecovery()
+        VpnState.set(VpnState.Phase.DISCONNECTING)
         worker.execute { shutdown(null) }
     }
 
     override fun onDestroy() {
+        stopRecovery()
         instance = null
         if (Xraybridge.isRunning() || tun != null) {
             stopCore()

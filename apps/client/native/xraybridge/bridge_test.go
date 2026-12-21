@@ -273,6 +273,11 @@ func TestMeasureDelayReusesConnection(t *testing.T) {
 		t.Fatalf("expected 3 probes over 1 kept connection, server saw %d connections", n)
 	}
 
+	ResetDelayProbe()
+	if d := MeasureDelay(srv.URL, 5000); d < 0 || conns() != 2 {
+		t.Fatalf("expected the new route to get a fresh probe connection, delay=%d connections=%d", d, conns())
+	}
+
 	// The server drops it (like a network change): the next probes still work
 	srv.CloseClientConnections()
 	ok := false

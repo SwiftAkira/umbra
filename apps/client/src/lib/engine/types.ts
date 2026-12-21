@@ -23,6 +23,8 @@ export interface EngineCapabilities {
   coreVersion?: string | null;
   /** True for the browser preview */
   mock?: boolean;
+  /** Android VPN service handles handovers even when the WebView sleeps. */
+  nativeRecovery?: boolean;
 }
 
 export interface ConnectRequest {
@@ -36,6 +38,8 @@ export interface ConnectRequest {
   sessionName: string;
   /** Android: apps (package names) that don't use the VPN at all. Ignored elsewhere. */
   excludedApps?: string[];
+  macSession?: boolean;
+  recovery?: boolean;
 }
 
 /** An app on the phone that may skip the VPN (Android) */
@@ -96,7 +100,7 @@ export interface VpnEngine {
   /** Cumulative traffic counters since the tunnel started */
   metrics(): Promise<XrayMetrics | null>;
   /** Round-trip time of an HTTP request made THROUGH the tunnel; -1 on failure */
-  measureDelay(url: string, timeoutMs: number): Promise<number>;
+  measureDelay(url: string, timeoutMs: number, fresh?: boolean): Promise<number>;
   /**
    * HTTP GET. Goes THROUGH the tunnel by default; with `direct` it bypasses it
    * (used to fetch subscriptions before connecting).

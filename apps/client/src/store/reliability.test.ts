@@ -153,6 +153,90 @@ it("retries once after Android gets back online and two probes fail, never after
   expect(engine.connect).toHaveBeenCalledTimes(2);
 });
 
+function mac(mode: "proxy" | "tun" = "tun", macSession = true) {
+  useConnection.setState({ caps: { platform: "macos", mobile: false, modes: ["proxy", "tun"] } });
+  useSettings.getState().set({ tunnelMode: mode, macSession });
+  vi.spyOn(engine, "metrics").mockResolvedValue(null);
+}
+
+it("repairs a stalled Mac tunnel with the same server and approval, then backs off", async () => {
+  mac();
+  servers().select(servers().servers[1]!.id);
+  vi.mocked(engine.measureDelay).mockResolvedValue(-1);
+  await connect();
+  const first = vi.mocked(engine.connect).mock.calls[0]![0];
+  expect(first).toMatchObject({ macSession: true, mode: "tun", recovery: false });
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(engine.connect).toHaveBeenLastCalledWith({ ...first, recovery: true });
+  expect(engine.connect).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(50_000);
+  expect(engine.connect).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(160_000);
+  expect(engine.connect).toHaveBeenCalledTimes(3);
+  expect(state().reachable).toBe(false);
+});
+
+it("doesn't interrupt a working Mac when only the main health endpoint fails", async () => {
+  mac("proxy");
+  vi.mocked(engine.measureDelay).mockImplementation(async (url) => url.includes("ipwho") ? 170 : -1);
+  await connect();
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  expect(state().reachable).toBe(true);
+});
+
+it("repairs a Mac core exit but respects a manual stop and the original password mode", async () => {
+  mac();
+  vi.mocked(engine.status).mockResolvedValueOnce({ state: "error", error: "core stopped" });
+  await connect();
+  await vi.advanceTimersByTimeAsync(3300);
+  expect(engine.connect).toHaveBeenCalledTimes(2);
+  vi.mocked(engine.status).mockResolvedValue({ state: "disconnected" });
+  await disconnect();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(engine.connect).toHaveBeenCalledTimes(2);
+  useSettings.getState().set({ macSession: false });
+  vi.mocked(engine.status).mockResolvedValue({ state: "error" });
+  await connect();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(engine.connect).toHaveBeenCalledTimes(3);
+  expect(state().state).toBe("error");
+});
+
+it("lets Android service own recovery when the WebView also sees online", async () => {
+  vi.mocked(engine.capabilities).mockResolvedValue({ ...caps, modes: ["tun"], nativeRecovery: true });
+  vi.mocked(engine.status).mockResolvedValueOnce({ state: "disconnected" });
+  vi.mocked(engine.measureDelay).mockResolvedValue(-1);
+  vi.spyOn(engine, "metrics").mockResolvedValue(null);
+  await initEngine();
+  useSettings.getState().set({ excludedApps: ["com.tencent.mm"] });
+  await connect();
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(75_000);
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  expect(engine.disconnect).not.toHaveBeenCalled();
+  expect(state().reachable).toBe(false);
+});
+
+it("samples the new route immediately with a fresh probe, even without traffic counters", async () => {
+  mac();
+  const metrics = vi.mocked(engine.metrics);
+  metrics.mockResolvedValue({ observatory: { "proxy-0": { alive: true, delay: 100 } } });
+  await connect();
+  await vi.advanceTimersByTimeAsync(1400);
+  expect(state().activeTag).toBe("proxy-0");
+  metrics.mockResolvedValue({ observatory: { "proxy-1": { alive: true, delay: 80 } } });
+  vi.mocked(engine.measureDelay).mockResolvedValue(310);
+  await vi.advanceTimersByTimeAsync(1300);
+  expect(engine.measureDelay).toHaveBeenLastCalledWith(expect.any(String), 6000, true);
+  expect(state().activeTag).toBe("proxy-1");
+  expect(state().latency).toBe(310);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(engine.measureDelay).toHaveBeenLastCalledWith(expect.any(String), 6000, false);
+});
+
 it("batches usage writes while keeping live samples and clear immediately visible", async () => {
   const usage = useUsage.getState();
   usage.clear();

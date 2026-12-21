@@ -39,6 +39,7 @@ if (!bridgeJar.exists()) {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Java side of the gomobile bridge (the .so files are in src/main/jniLibs)

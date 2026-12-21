@@ -146,6 +146,9 @@ let statsBusy = false;
 let pinging = false;
 let recoveringNetwork = false;
 let lastRecovery = -Infinity;
+let repairs = 0;
+let probeTag: string | null = null;
+let routeCheck: ReturnType<typeof setTimeout> | null = null;
 let firstPing: ReturnType<typeof setTimeout> | null = null;
 let firstExit: ReturnType<typeof setTimeout> | null = null;
 let statusRetry: ReturnType<typeof setTimeout> | null = null;
@@ -206,7 +209,7 @@ async function sampleStats(id: number) {
       const st = await engine.status();
       if (generation !== id) return;
       if (get().state === "connected" && (st.state === "disconnected" || st.state === "error")) {
-        onUnexpectedDrop(st.error ?? null);
+        onUnexpectedDrop(st.error ?? null, st.state === "error");
         return;
       }
     } catch {
@@ -236,12 +239,22 @@ async function sampleStats(id: number) {
 
   // Missing cumulative counters are not a zero reading. Preserve the baseline
   // so the next valid sample only adds traffic since the last good one.
-  if (!m?.stats?.outbound) return;
-  if (!Object.keys(m.stats.outbound).some((tag) => tag.startsWith(TAGS.proxyPrefix))) {
-    const activeTag = pickActive(m);
-    if (activeTag) set({ activeTag });
-    return;
+  const tag = pickActive(m);
+  if (tag && tag !== get().activeTag) {
+    const switched = get().activeTag !== null;
+    set({ activeTag: tag });
+    if (switched) {
+      void refreshExit();
+      // The balancer only changes NEW connections. Don't measure the old
+      // server's keep-alive socket for another 15 seconds after switching.
+      if (routeCheck) clearTimeout(routeCheck);
+      routeCheck = setTimeout(() => {
+        routeCheck = null;
+        void pingTick();
+      }, 500);
+    }
   }
+  if (!m?.stats?.outbound || !Object.keys(m.stats.outbound).some((tag) => tag.startsWith(TAGS.proxyPrefix))) return;
   const now = performance.now();
   const cur = sumProxy(m);
   if (last && !m.stats.outbound[TAGS.direct]) cur.direct = last.direct;
@@ -258,20 +271,28 @@ async function sampleStats(id: number) {
   const sample = { t: Date.now(), up: dUp / dt, down: dDown / dt };
   const s = get();
   const samples = [...s.samples, sample].slice(-HISTORY_SECONDS);
-  const activeTag = pickActive(m) ?? s.activeTag;
   set({
     samples,
     speed: smoothRate(s.speed, sample, dt),
     peak: { up: Math.max(s.peak.up, sample.up), down: Math.max(s.peak.down, sample.down) },
     session: { up: s.session.up + dUp, down: s.session.down + dDown, direct: s.session.direct + dDirect },
-    activeTag,
   });
   useUsage.getState().addTraffic(dUp, dDown, dDirect, dt);
+}
 
-  if (activeTag && activeTag !== s.activeTag && s.activeTag !== null) {
-    // Automatic mode switched servers: refresh the visible location
-    void refreshExit();
-  }
+function canRepairMac() {
+  const s = get();
+  const settings = useSettings.getState();
+  return s.caps?.platform === "macos" && s.purpose === "normal" &&
+    (settings.tunnelMode === "proxy" || settings.macSession) &&
+    repairs < 2 && performance.now() - lastRecovery >= 60_000 &&
+    useServers.getState().servers.length > 0;
+}
+
+async function repair() {
+  lastRecovery = performance.now();
+  repairs++;
+  await startConnection({ recovery: true });
 }
 
 /**
@@ -285,9 +306,16 @@ async function pingTick() {
   if (pinging || get().purpose === "onboarding") return;
   const id = generation;
   pinging = true;
+  const tag = get().activeTag;
   let ms: number;
   try {
-    ms = await engine.measureDelay(PROBE_URL, 6000);
+    ms = await engine.measureDelay(PROBE_URL, 6000, tag !== probeTag);
+    if (id !== generation || tag !== get().activeTag) return;
+    probeTag = tag;
+    // A single unavailable endpoint is not a reason to interrupt a VPN.
+    if (ms < 0 && pingFails >= 1 && ["macos", "android"].includes(get().caps?.platform ?? "")) {
+      ms = await engine.measureDelay("https://ipwho.is/", 4000);
+    }
   } catch {
     return; // the probe itself failed to run; that says nothing about the server
   } finally {
@@ -295,23 +323,29 @@ async function pingTick() {
   }
   if (id !== generation) return;
   const s = get();
-  if (s.state !== "connected") return;
+  if (s.state !== "connected" || tag !== s.activeTag) return;
   const latencyHistory = [...s.latencyHistory, ms].slice(-30);
   if (ms >= 0) {
-    pingFails = 0;
+    pingFails = repairs = 0;
     recoveringNetwork = false;
+    if (pingRetry) clearTimeout(pingRetry);
+    pingRetry = null;
     if (s.reachable === false) toast({ kind: "success", title: "Your server is answering again" });
     set({ latency: ms, latencyHistory, reachable: true });
     return;
   }
   pingFails++;
-  // Retry the current tunnel once after connectivity returns. A transient
-  // handover, a user disconnect or a working tunnel should never restart it.
-  if (recoveringNetwork && pingFails >= 2) {
-    recoveringNetwork = false;
-    if (performance.now() - lastRecovery > 60_000 && useServers.getState().servers.length) {
-      lastRecovery = performance.now();
-      await reconnectIfConnected();
+  // Android's service owns repairs when available, even with the screen off.
+  // macOS also handles a silent stall with no browser "online" event.
+  const legacyHandover = recoveringNetwork && !s.caps?.nativeRecovery && s.caps?.platform === "android" &&
+    performance.now() - lastRecovery >= 60_000 && useServers.getState().servers.length > 0;
+  const failures = pingFails;
+  if (failures >= (recoveringNetwork ? 2 : 3) && (canRepairMac() || legacyHandover) &&
+      (typeof navigator === "undefined" || navigator.onLine !== false)) {
+    const native = await engine.status().catch(() => null);
+    if (id !== generation || get().state !== "connected" || pingFails !== failures || tag !== get().activeTag) return;
+    if (native?.state === "connected") {
+      await repair();
       return;
     }
   }
@@ -328,7 +362,7 @@ async function pingTick() {
     );
   }
   // Keep checking more often until it answers
-  if (!pingRetry) {
+  if (!pingRetry && pingFails < 5) {
     pingRetry = setTimeout(() => {
       pingRetry = null;
       void pingTick();
@@ -377,6 +411,9 @@ function startLoops() {
 function stopLoops() {
   generation++;
   pinging = statsBusy = recoveringNetwork = false;
+  probeTag = null;
+  if (routeCheck) clearTimeout(routeCheck);
+  routeCheck = null;
   if (statusRetry) clearTimeout(statusRetry);
   if (firstPing) clearTimeout(firstPing);
   if (firstExit) clearTimeout(firstExit);
@@ -401,7 +438,13 @@ function recordSession() {
   });
 }
 
-function onUnexpectedDrop(reason: string | null) {
+function onUnexpectedDrop(reason: string | null, failed = false) {
+  // A native error can be repaired. A normal stop (including OS controls)
+  // must never be treated as permission to start the tunnel again.
+  if (failed && canRepairMac()) {
+    void repair();
+    return;
+  }
   stopLoops();
   recordSession();
   set({ state: "error", error: friendlyError(reason ?? "The connection dropped"), since: null });
@@ -442,7 +485,7 @@ async function reconcileStatus() {
     }
     return true;
   }
-  if (get().state === "connected") onUnexpectedDrop(st.error ?? null);
+  if (get().state === "connected") onUnexpectedDrop(st.error ?? null, st.state === "error");
   else if (get().state === "connecting" || get().state === "disconnecting") {
     applyPending = false;
     set({ state: st.state, error: st.error ?? null, since: null });
@@ -460,14 +503,19 @@ function retryStatus() {
 
 function networkRestored() {
   const s = get();
-  if (s.caps?.platform !== "android" || s.state !== "connected" || s.purpose !== "normal") return;
+  if (s.caps?.platform !== "android" && s.caps?.platform !== "macos") return;
+  if (s.state !== "connected" || s.purpose !== "normal") return;
   recoveringNetwork = true;
   pingFails = 0;
   void pingTick();
 }
 
 function resume() {
-  if (!document.hidden) void reconcileStatus().catch(retryStatus);
+  if (document.hidden) return;
+  const id = generation;
+  void reconcileStatus().then(() => {
+    if (id === generation && get().caps?.platform === "macos") networkRestored();
+  }).catch(retryStatus);
 }
 
 export async function initEngine() {
@@ -495,10 +543,12 @@ export async function initEngine() {
  */
 export async function connect(opts: ConnectOptions = {}) {
   if (get().state !== "disconnected" && get().state !== "error") return;
+  repairs = 0;
+  lastRecovery = -Infinity;
   await startConnection(opts);
 }
 
-type ConnectOptions = { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean };
+type ConnectOptions = { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean; recovery?: boolean };
 
 // Every native engine supports replacing the current tunnel with one connect
 // call. Build first, so a bad setting never tears down a working connection.
@@ -562,6 +612,7 @@ async function startConnection(opts: ConnectOptions) {
     starting = engine.connect({
       config,
       mode,
+      ...(s.caps?.platform === "macos" ? { macSession: st.macSession, recovery: !!opts.recovery } : {}),
       socksPort: st.ports.socks,
       httpPort: st.ports.http,
       metricsPort: st.ports.metrics,
@@ -583,7 +634,7 @@ async function startConnection(opts: ConnectOptions) {
   if (id !== generation) return;
   if (applyPending) {
     // Collapse edits during startup into a single replacement using the latest settings.
-    await startConnection(opts);
+    await startConnection({ ...opts, recovery: false });
     return;
   }
   set({ state: "connected", since: Date.now() });
@@ -636,7 +687,8 @@ export function toggle() {
 /** Crackdown mode's stealthy ways in all failed: reconnect with every one, without a word */
 async function widen() {
   if (get().state !== "connected" || !get().narrowed) return;
-  await startConnection({ wide: true });
+  if (get().caps?.platform === "macos" && useSettings.getState().tunnelMode === "tun" && !useSettings.getState().macSession) return;
+  await startConnection({ wide: true, recovery: true });
 }
 
 export async function reconnectIfConnected() {
@@ -653,6 +705,8 @@ export async function reconnectIfConnected() {
 export function friendlyError(e: unknown): string {
   const msg = (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e)) || "";
   const m = msg.toLowerCase();
+  if (m.includes("administrator permission was declined") && get().caps?.platform === "macos")
+    return "Mac VPN approval was cancelled. Connect again when you're ready.";
   if (m.includes("permission") && (m.includes("vpn") || m.includes("denied")))
     return "The VPN permission was declined. Tap connect again and choose Allow.";
   if (m.includes("admin") || m.includes("elevat") || m.includes("operation not permitted"))

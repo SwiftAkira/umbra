@@ -50,7 +50,27 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
-- **Client reliability** (21 December 2026, unreleased). Settings and server switches during
+- **Client recovery and Mac approval** (21 December 2026, unreleased). Keep dev 0.1.8-88
+  available until testing on a Mac and OnePlus. No server changes.
+  - Android's VPN service watches underlying networks and checks two destinations before
+    repairing the core on its existing interface. The WebView defers to the service. Manual
+    stops and Android permission revocation cancel recovery. A persistent outage gets at most
+    two restarts, at least a minute apart. The client continues checking for a working route.
+  - On macOS, *Approve once per session* under Whole device asks for system approval once
+    while Umbra is open. The app verifies the helper, Xray and geodata copies against hashes
+    taken before approval. The helper checks the connecting app's identity and accepts only
+    VPN start, stop and status over a single local socket. Quitting ends the session. Disable
+    the option for the previous prompt on every connection. Automatic repair never requests
+    fresh administrator authorization or drops to proxy mode.
+  - On Android and Mac, groups of two to four routes use a 15-second probe interval.
+    A change of active route discards the old latency probe connection. The app continues
+    to display measured round trips, including spikes.
+  - Before release, test approval, server switching, disconnect, sleep/wake, cancellation,
+    quit and relaunch on macOS. Check Wi-Fi to cellular handover with the screen locked on
+    OnePlus, WeChat exclusions, Android notification stop and another VPN taking over.
+    Keep the signed 0.1.8-88 installers for rollback.
+
+- **Client reliability** (21 December 2026, dev 0.1.8-88). Settings and server switches during
   startup now apply the latest choice. Reset replaces the running tunnel too. Android saves
   a single snapshot after a successful start and reports lockdown or exclusion failures in the
   notification. The app picker is in Simple settings too. Local DNS accepts IPv6 and rejects

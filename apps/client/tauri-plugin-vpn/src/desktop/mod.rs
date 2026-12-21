@@ -10,6 +10,8 @@ mod guard;
 mod sysproxy;
 #[cfg(unix)]
 mod elevated;
+#[cfg(target_os = "macos")]
+pub mod mac_session;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
@@ -47,6 +49,8 @@ enum Core {
     Child(Child),
     #[cfg(unix)]
     Elevated(elevated::ElevatedCore),
+    #[cfg(target_os = "macos")]
+    MacSession,
 }
 
 #[derive(Default)]
@@ -55,6 +59,8 @@ struct Inner {
     core: Option<Core>,
     opts: Option<ConnectOptions>,
     proxy_set: bool,
+    #[cfg(target_os = "macos")]
+    session: Option<mac_session::Session>,
 }
 
 pub struct Vpn<R: Runtime> {
@@ -202,18 +208,33 @@ impl<R: Runtime> Vpn<R> {
             mobile: false,
             modes: vec![TunnelMode::Proxy, TunnelMode::Tun],
             core_version: version,
+            native_recovery: false,
         })
     }
 
     pub async fn connect(&self, opts: ConnectOptions) -> Result<()> {
         let mut inner = self.inner.lock().await;
+        // Refuse bad input or unattended elevation before touching a working tunnel.
+        let config = guard::checked_config(&opts.config, opts.mode).map_err(Error::msg)?;
+        #[cfg(target_os = "macos")]
+        if opts.mode == TunnelMode::Tun && opts.mac_session {
+            mac_session::checked_tunnel(&config)?;
+        }
+        #[cfg(target_os = "macos")]
+        if opts.recovery && opts.mode == TunnelMode::Tun && (!opts.mac_session || inner.session.is_none()) {
+            return Err(Error::msg("Reconnect manually to authorize whole-device mode"));
+        }
         self.stop_locked(&mut inner);
+        #[cfg(target_os = "macos")]
+        if !opts.mac_session || opts.mode != TunnelMode::Tun {
+            inner.session = None;
+        }
         if let Ok(mut l) = self.logs.lock() {
             l.clear();
         }
         inner.status = Status { state: State::Connecting, error: None, since: None };
 
-        match self.start_locked(&mut inner, &opts).await {
+        match self.start_locked(&mut inner, &opts, &config).await {
             Ok(()) => {
                 inner.status = Status { state: State::Connected, error: None, since: Some(now_ms()) };
                 inner.opts = Some(opts);
@@ -228,15 +249,25 @@ impl<R: Runtime> Vpn<R> {
         }
     }
 
-    async fn start_locked(&self, inner: &mut Inner, opts: &ConnectOptions) -> Result<()> {
-        // Whatever the webview sent: no files, no remote control, nothing listening beyond this computer
-        let config = guard::checked_config(&opts.config, opts.mode).map_err(Error::msg)?;
+    async fn start_locked(&self, inner: &mut Inner, opts: &ConnectOptions, config: &str) -> Result<()> {
         let xray = self.xray_path()?;
         let assets = self.asset_dir();
 
         let core = match opts.mode {
-            TunnelMode::Proxy => Core::Child(self.spawn_child(&xray, &assets, &config)?),
-            TunnelMode::Tun => self.spawn_tun(&xray, &assets, &config)?,
+            TunnelMode::Proxy => Core::Child(self.spawn_child(&xray, &assets, config)?),
+            #[cfg(target_os = "macos")]
+            TunnelMode::Tun if opts.mac_session && !elevated::is_root() => {
+                if inner.session.is_none() {
+                    if opts.recovery { return Err(Error::msg("Reconnect manually to authorize whole-device mode")); }
+                    inner.session = Some(mac_session::Session::authorize(&xray, &assets)?);
+                }
+                if let Err(e) = inner.session.as_mut().unwrap().start(config) {
+                    inner.session = None;
+                    return Err(Error::msg(format!("Mac VPN session ended. Connect again to approve a new session. {e}")));
+                }
+                Core::MacSession
+            }
+            TunnelMode::Tun => self.spawn_tun(&xray, &assets, config)?,
         };
         inner.core = Some(core);
 
@@ -343,6 +374,15 @@ impl<R: Runtime> Vpn<R> {
                 Ok(None) => None,
                 Err(e) => Some(e.to_string()),
             },
+            #[cfg(target_os = "macos")]
+            Core::MacSession => match inner.session.as_mut().ok_or_else(|| Error::msg("Missing session")).and_then(|s| s.running()) {
+                Ok(true) => None,
+                Ok(false) => Some("The Mac VPN core exited".into()),
+                Err(e) => {
+                    inner.session = None;
+                    Some(format!("Mac VPN session ended: {e}"))
+                }
+            },
             #[cfg(unix)]
             Core::Elevated(core) => {
                 if let Some(line) = core.tail(5).into_iter().last() {
@@ -372,6 +412,12 @@ impl<R: Runtime> Vpn<R> {
             }
             #[cfg(unix)]
             Some(Core::Elevated(core)) => core.stop(),
+            #[cfg(target_os = "macos")]
+            Some(Core::MacSession) => {
+                if inner.session.as_mut().is_some_and(|s| s.stop().is_err()) {
+                    inner.session = None;
+                }
+            }
             None => {}
         }
         let _ = std::fs::remove_file(self.pid_file());
@@ -396,6 +442,8 @@ impl<R: Runtime> Vpn<R> {
         tauri::async_runtime::block_on(async {
             let mut inner = self.inner.lock().await;
             self.stop_locked(&mut inner);
+            #[cfg(target_os = "macos")]
+            { inner.session = None; }
             inner.status = Status::default();
         });
     }
@@ -464,6 +512,7 @@ impl<R: Runtime> Vpn<R> {
     /// One request's round trip through the tunnel, on a kept connection. A fresh client per
     /// probe also timed the SOCKS dial, the tunnel and TLS handshakes every 15 s.
     pub async fn measure_delay(&self, o: UrlOptions) -> Result<DelayResult> {
+        if o.fresh { self.reset_probe(); }
         const FAILED: DelayResult = DelayResult { delay_ms: -1 };
         let Some((socks, _)) = self.ports() else { return Ok(FAILED) };
         let deadline = Instant::now() + Duration::from_millis(o.timeout_ms.clamp(500, 60_000));

@@ -87,6 +87,10 @@ func probeTransport(inst *core.Instance) *http.Transport {
 	return probe.tr
 }
 
+// ResetDelayProbe releases only the latency probe's idle connections after the
+// balancer changes routes. Existing app traffic stays on its current sockets.
+func ResetDelayProbe() { resetProbe() }
+
 // resetProbe drops the kept connection (instance stopped or replaced).
 func resetProbe() {
 	probe.Lock()

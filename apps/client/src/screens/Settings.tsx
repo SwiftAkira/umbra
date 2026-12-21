@@ -197,6 +197,17 @@ export function Settings() {
           </div>
         )}
 
+        {caps?.platform === "macos" && s.tunnelMode === "tun" && (
+          <Row
+            icon={<Laptop size={17} />}
+            title="Approve once per session"
+            hint={s.macSession
+              ? "After you approve, reconnect or change servers without another prompt until you quit Umbra. No password is saved."
+              : "macOS will ask each time you connect. Quit Umbra to end any existing approval. Automatic repairs are paused."}
+          >
+            <Toggle label="Approve once per session" checked={s.macSession} onChange={(macSession) => apply({ macSession })} />
+          </Row>
+        )}
         <Row icon={<Ban size={17} />} title="Block ads & trackers" hint="Fewer ads, less data, faster pages">
           <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
         </Row>

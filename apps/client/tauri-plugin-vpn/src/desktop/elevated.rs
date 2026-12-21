@@ -57,12 +57,12 @@ echo "core stopped" >&3
 ( sleep 60; rm -rf "$LOGDIR" ) >/dev/null 2>&1 3>&- &
 "#;
 
-fn sh_quote(s: &str) -> String {
+pub(super) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// A folder name under /tmp nobody can guess ahead of the password prompt
-fn fresh_log_dir() -> Result<PathBuf> {
+pub(super) fn fresh_log_dir() -> Result<PathBuf> {
     use std::io::Read;
     let mut random = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;

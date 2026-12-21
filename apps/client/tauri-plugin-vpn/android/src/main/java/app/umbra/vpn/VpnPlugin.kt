@@ -42,6 +42,7 @@ class ConnectArgs {
 
 @InvokeArg
 class DelayArgs {
+    var fresh: Boolean = false
     var url: String = "https://www.google.com/generate_204"
     var timeoutMs: Int = 6000
 }
@@ -126,6 +127,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     fun capabilities(invoke: Invoke) {
         val ret = JSObject()
         ret.put("platform", "android")
+        ret.put("nativeRecovery", true)
         ret.put("mobile", true)
         ret.put("modes", JSArray().apply { put("tun") })
         ret.put("coreVersion", try { Xraybridge.version() } catch (_: Throwable) { JSONObject.NULL })
@@ -263,7 +265,12 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     fun measureDelay(invoke: Invoke) {
         val args = invoke.parseArgs(DelayArgs::class.java)
         io.execute {
-            val ms = try { Xraybridge.measureDelay(args.url, args.timeoutMs.toLong()) } catch (_: Throwable) { -1L }
+            val monitor = UmbraVpnService.instance?.recovery
+            val ms = try {
+                if (args.fresh) Xraybridge.resetDelayProbe()
+                Xraybridge.measureDelay(args.url, args.timeoutMs.toLong())
+            } catch (_: Throwable) { -1L }
+            monitor?.observed(ms >= 0)
             invoke.resolve(JSObject().apply { put("delayMs", ms) })
         }
     }
