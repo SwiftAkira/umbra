@@ -89,6 +89,11 @@ class UpdateDownloadArgs {
 }
 
 @InvokeArg
+class UpdateAutoArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
 class UpdateInstallArgs {
     var reconnect: Boolean = false
 }
@@ -382,6 +387,13 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     /* ------------------------------------------------------------------ */
     /* self-updates (see AppUpdates)                                       */
     /* ------------------------------------------------------------------ */
+
+    @Command
+    fun updateAuto(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateAutoArgs::class.java)
+        AppUpdates.setAutomatic(activity.applicationContext, args.enabled)
+        invoke.resolve(JSObject())
+    }
 
     /** What's staged, download progress, a failed install, and whether we're on Wi-Fi */
     @Command

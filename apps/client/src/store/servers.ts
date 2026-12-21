@@ -146,6 +146,8 @@ export const useServers = create<ServersState>()(
 
       replaceSubscriptionServers: (subscriptionId, text) => {
         const { profiles, errors } = parseShareLinks(text);
+        // A captive portal can return HTTP 200 and no links. Keep the last working list.
+        if (!profiles.length || !get().subscriptions.some((sub) => sub.id === subscriptionId)) return { count: 0, errors };
         const keep = get().servers.filter((s) => s.subscriptionId !== subscriptionId);
         const old = get().servers.filter((s) => s.subscriptionId === subscriptionId);
         const entries = toEntries(profiles, subscriptionId).map((e) => {
@@ -223,11 +225,14 @@ export const useServers = create<ServersState>()(
         set((s) => ({ subscriptions: s.subscriptions.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
 
       removeSubscription: (id) =>
-        set((s) => ({
-          subscriptions: s.subscriptions.filter((x) => x.id !== id),
-          servers: s.servers.filter((x) => x.subscriptionId !== id),
-          selected: s.servers.some((x) => x.id === s.selected && x.subscriptionId === id) ? "auto" : s.selected,
-        })),
+        set((s) => {
+          const servers = s.servers.filter((x) => x.subscriptionId !== id);
+          return {
+            subscriptions: s.subscriptions.filter((x) => x.id !== id),
+            servers,
+            selected: selectionExists(servers, s.selected) ? s.selected : "auto",
+          };
+        }),
     }),
     { name: "umbra.servers", version: 1 },
   ),

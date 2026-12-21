@@ -77,7 +77,7 @@ function select(id: string | "auto") {
   if (st.selected === id) return;
   haptic("selection");
   st.select(id);
-  if (useConnection.getState().state === "connected") {
+  if (["connecting", "connected"].includes(useConnection.getState().state)) {
     toast({ kind: "info", title: "Switching server…" });
     void reconnectIfConnected();
   }
@@ -374,7 +374,7 @@ export async function refreshSubscription(id: string): Promise<boolean> {
     const res = await engine.httpGet(sub.url, 15000, !viaTunnel);
     if (res.status < 200 || res.status >= 300) throw new Error(`Server answered ${res.status}`);
     const { count } = st.replaceSubscriptionServers(id, res.body);
-    if (!count) throw new Error("No servers found in this subscription");
+    if (!count) throw new Error("No usable servers found. Your saved servers are unchanged.");
     st.updateSubscription(id, { updatedAt: Date.now(), error: null });
     toast({ kind: "success", title: `${sub.name} updated`, body: `${count} server${count > 1 ? "s" : ""}` });
     return true;

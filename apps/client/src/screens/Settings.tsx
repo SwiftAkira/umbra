@@ -1,3 +1,4 @@
+import { validDns } from "@umbra/xray-config";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Ban,
@@ -27,7 +28,7 @@ import { AppsRow, SitesRow } from "./Routing";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
 import { relativeTime } from "../lib/format";
 import { PUBLIC_REPO } from "../lib/publicRepo";
-import { useSettings, type Accent, type SettingsState } from "../store/settings";
+import { DEFAULT_SETTINGS, useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
 import "./Settings.css";
 import { haptic, hapticsAvailable } from "../lib/haptics";
@@ -47,13 +48,58 @@ function useApply() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   return (patch: Partial<SettingsState>) => {
     set(patch);
-    if (useConnection.getState().state !== "connected") return;
     if (timer.current) clearTimeout(timer.current);
+    const { state, since } = useConnection.getState();
+    // Closing a routing sheet already batches the edits. Apply immediately,
+    // before Android can suspend the activity, including on reset.
+    if (state === "connecting" || patch.excludedApps || patch.proxySites || patch.directSites) {
+      void reconnectIfConnected();
+      return;
+    }
+    if (state !== "connected") return;
     timer.current = setTimeout(() => {
+      if (useConnection.getState().since !== since) return;
       toast({ kind: "info", title: "Applying changes…" });
       void reconnectIfConnected();
     }, 600);
   };
+}
+
+function DnsField({ label, value, local = false, onCommit }: {
+  label: string;
+  value: string;
+  local?: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [error, setError] = useState(false);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const next = draft.trim();
+    if (next === value) {
+      setDraft(value);
+      return;
+    }
+    if (!validDns(next, local)) {
+      setDraft(value);
+      setError(true);
+      return;
+    }
+    setError(false);
+    onCommit(next);
+  };
+  return (
+    <>
+      <span className="row__title">{label}</span>
+      <input className="field field--sm mono" aria-label={label} value={draft}
+        onChange={(e) => { setDraft(e.target.value); setError(false); }}
+        onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        autoCapitalize="off" spellCheck={false} />
+      {error && <span role="alert" className="routing__error">
+        {local ? "Use an IP address, IPv4 with a port, or an HTTPS URL with an IP address." : "Use an IP address or an HTTPS URL."} Kept your previous DNS.
+      </span>}
+    </>
+  );
 }
 
 function NumberField({ value, onCommit, label }: { value: number; onCommit: (v: number) => void; label: string }) {
@@ -123,7 +169,7 @@ export function Settings() {
           </div>
         )}
         {s.expert && <SitesRow apply={apply} />}
-        {s.expert && caps?.platform === "android" && <AppsRow apply={apply} />}
+        {caps?.platform === "android" && <AppsRow apply={apply} />}
 
         {desktop && s.expert && (
           <div className="setting">
@@ -223,22 +269,8 @@ export function Settings() {
                   </>
                 )}
                 <div className="setting">
-                  <span className="row__title">Secure DNS (through the VPN)</span>
-                  <input
-                    className="field field--sm mono"
-                    defaultValue={s.remoteDns}
-                    onBlur={(e) => e.target.value.trim() && apply({ remoteDns: e.target.value.trim() })}
-                    spellCheck={false}
-                  />
-                  <span className="row__title" style={{ marginTop: 6 }}>
-                    Local DNS (for China sites)
-                  </span>
-                  <input
-                    className="field field--sm mono"
-                    defaultValue={s.domesticDns}
-                    onBlur={(e) => e.target.value.trim() && apply({ domesticDns: e.target.value.trim() })}
-                    spellCheck={false}
-                  />
+                  <DnsField label="Secure DNS (through the VPN)" value={s.remoteDns} onCommit={(remoteDns) => apply({ remoteDns })} />
+                  <DnsField label="Local DNS (for China sites)" value={s.domesticDns} local onCommit={(domesticDns) => apply({ domesticDns })} />
                 </div>
                 <ApiAddress />
                 <Row icon={<ScrollText size={17} />} title="Connection log" hint="Useful when something doesn't work" onClick={() => setLogsOpen(true)} />
@@ -246,7 +278,7 @@ export function Settings() {
                   icon={<RotateCcw size={17} />}
                   title="Reset settings"
                   onClick={() => {
-                    s.reset();
+                    apply({ ...DEFAULT_SETTINGS, tunnelMode: desktop ? DEFAULT_SETTINGS.tunnelMode : "tun" });
                     toast({ kind: "success", title: "Settings reset" });
                   }}
                 />
@@ -280,8 +312,8 @@ export function Settings() {
           hint={
             s.expert
               ? "Showing everything: connection types, response times and all settings"
-              : s.directSites.length || s.proxySites.length || (caps?.platform === "android" && s.excludedApps.length)
-                ? "Shows technical settings. Your own websites and apps keep applying while it's off"
+              : s.directSites.length || s.proxySites.length
+                ? "Shows technical settings. Your own websites keep applying while it's off"
                 : "Shows connection types, response times and technical settings"
           }
         >

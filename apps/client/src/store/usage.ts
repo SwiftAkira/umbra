@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { dayKey } from "../lib/format";
 
 export interface DayUsage {
@@ -30,6 +30,44 @@ interface UsageState {
 const MAX_SESSIONS = 100;
 const MAX_DAYS = 400;
 
+// The speed chart needs each sample immediately. Serializing up to 400
+// days on every tick is unnecessary. Flush at session end, clear and hide.
+function usageStorage(): PersistStorage<UsageState> | undefined {
+  const storage = createJSONStorage<UsageState>(() => localStorage);
+  if (!storage) return;
+  let sessions: SessionRecord[] | undefined;
+  let pending: StorageValue<UsageState> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (pending) storage.setItem("umbra.usage", pending);
+    pending = null;
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  }
+  return {
+    ...storage,
+    getItem: (name) => pending ?? storage.getItem(name),
+    setItem(_, value) {
+      pending = value;
+      if (sessions !== value.state.sessions) {
+        sessions = value.state.sessions;
+        flush();
+      } else {
+        timer ??= setTimeout(flush, 5000);
+      }
+    },
+    removeItem(name) {
+      pending = null;
+      flush();
+      storage.removeItem(name);
+    },
+  };
+}
+
 export const useUsage = create<UsageState>()(
   persist(
     (set) => ({
@@ -57,7 +95,7 @@ export const useUsage = create<UsageState>()(
       addSession: (rec) => set((s) => ({ sessions: [rec, ...s.sessions].slice(0, MAX_SESSIONS) })),
       clear: () => set({ days: {}, sessions: [] }),
     }),
-    { name: "umbra.usage", version: 1 },
+    { name: "umbra.usage", version: 1, storage: usageStorage() },
   ),
 );
 

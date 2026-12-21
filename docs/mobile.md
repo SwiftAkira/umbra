@@ -32,9 +32,12 @@ allow the first update; later ones install quietly on Android 12 and newer.
   starts by itself with the server it used last.
 - On Android 13 and newer, allow notifications to see the "Protected" notification with its
   *Disconnect* button. The VPN works either way.
-- **Apps that skip the VPN** (Settings → Expert mode → *Apps that skip the VPN*): the apps you
-  pick connect as if Umbra were off, which helps payment and banking apps that won't work while
-  a VPN is on. Keep your browser on the VPN. With Android's *Block connections without VPN* on,
+- **Apps that skip the VPN** (Settings → *Apps that skip the VPN*, under Expert mode in 0.1.7).
+  Search by name or package, switch on individual apps and close the list to apply. WeChat Mini
+  Programs running under WeChat's Android identity follow its setting. A link opened in another
+  app follows that app's setting. Selected apps connect as if Umbra were off, which helps
+  payment and banking apps that won't work while a VPN is on. Keep your browser on the VPN.
+  With Android's *Block connections without VPN* on,
   the apps you picked can't connect at all. In China, set *Private DNS* (in Android's network
   settings) to *Automatic*: a provider such as dns.google is blocked there, and the apps you
   picked couldn't look anything up. Some phones (Xiaomi, for one) only show Umbra the list of

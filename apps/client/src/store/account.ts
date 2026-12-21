@@ -138,7 +138,10 @@ const get = useAccount.getState;
 
 // Sign-up links from the last backup list beat the ones built into the app
 setSignupLinks(get().signupLinks);
+// Requests from an earlier sign-in must never replace a new session's data.
+let session = 0;
 useAccount.subscribe((s, prev) => {
+  if (s.token !== prev.token || s.apiUrl !== prev.apiUrl) session++;
   if (s.signupLinks !== prev.signupLinks) setSignupLinks(s.signupLinks);
 });
 
@@ -243,11 +246,14 @@ export async function renameDevice(id: string, name: string): Promise<void> {
 /** Plan, access, devices and data used */
 export async function refreshAccount(): Promise<AccountSummary | null> {
   if (!signedIn()) return null;
+  const startedIn = session;
   try {
     const summary = await api().account();
+    if (startedIn !== session) return null;
     set({ summary });
     return summary;
   } catch (e) {
+    if (startedIn !== session) return null;
     if (e instanceof ApiError && e.status === 401) {
       forget();
       toast({ kind: "info", title: "Signed out", body: "This device was signed out of Umbra Cloud." });
@@ -260,8 +266,10 @@ export async function refreshAccount(): Promise<AccountSummary | null> {
 /** Fetches the cloud servers into the server list; keeps the old ones if the API can't be reached */
 export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boolean> {
   if (!signedIn()) return false;
+  const startedIn = session;
   try {
     const r = await api().servers();
+    if (startedIn !== session) return false;
     const { count } = useServers.getState().replaceCloudServers(r.servers);
     set({
       serversAt: Date.now(),
@@ -276,6 +284,7 @@ export async function refreshServers(o: { quiet?: boolean } = {}): Promise<boole
     if (!o.quiet) toast({ kind: "success", title: "Servers updated", body: `${count} way${count === 1 ? "" : "s"} to connect` });
     return count > 0;
   } catch (e) {
+    if (startedIn !== session) return false;
     if (e instanceof ApiError) {
       if (e.status === 401) {
         forget();
@@ -317,7 +326,7 @@ export async function countOutageMinute(now = Date.now()): Promise<boolean> {
   const servers = useServers.getState().servers;
   const cloud = c.sessionServers.some((x) => servers.find((e) => e.id === x.serverId)?.cloudServerId);
   if (c.purpose !== "normal" || !countsAsDown({ state: c.state, reachable: c.reachable, attemptAt: c.attemptAt, cloud, now })) return false;
-  if (!(await networkWorks())) return false;
+  if (!(await networkWorks()) || s.token !== get().token) return false;
   set({ outage: addMinute(get().outage, dayOf(now)) });
   return true;
 }
@@ -329,6 +338,7 @@ export async function reportOutage(): Promise<void> {
   const days = unsent(s.outage, s.outageSent);
   if (!Object.keys(days).length) return;
   await api().reportOutage(days);
+  if (s.token !== get().token) return;
   set({ outageSent: { ...get().outageSent, ...days } });
   void refreshAccount().catch(() => undefined);
 }
@@ -340,14 +350,16 @@ export async function reportOutage(): Promise<void> {
  */
 export async function refreshFromBackups(): Promise<boolean> {
   if (!LIST_KEY) return false;
+  const startedIn = session;
   const s0 = get();
   const urls = [...LIST_URLS, ...s0.mirrors, ...(s0.apiUrl ? [`${s0.apiUrl.replace(/\/+$/, "")}/v1/list`] : [])];
   if (!urls.length) return false;
   const [best] = await fetchLists(urls, transport).catch(() => []);
-  if (!best) return false;
+  if (!best || startedIn !== session) return false;
   // Older than a list this device already accepted: a mirror serving an old copy must not bring
   // back the mirrors, sign-up servers or crackdown state that a newer list replaced
-  if (s0.listSeenAt !== null && best.issued_at < s0.listSeenAt) return false;
+  const seen = get().listSeenAt;
+  if (seen !== null && best.issued_at < seen) return false;
   set({
     mirrors: safeMirrors(best.mirrors),
     signupLinks: best.onboarding.filter((l) => l.length <= 2000).slice(0, 10),
@@ -361,8 +373,10 @@ export async function refreshFromBackups(): Promise<boolean> {
   if (s.serversAt !== null && best.issued_at < Math.floor(s.serversAt / 1000)) return false;
   if (s.listAt !== null && best.issued_at <= s.listAt) return false; // seen it
   const servers = await readGroup(best, s.backupKey);
-  if (!servers) return false;
-  const premium = s.summary?.plan?.id === "totality";
+  const latest = get();
+  if (!servers || startedIn !== session || latest.listSeenAt !== best.issued_at ||
+      latest.serversAt !== s.serversAt || latest.listAt !== s.listAt || !latest.summary?.active) return false;
+  const premium = latest.summary.plan?.id === "totality";
   const usable = servers.filter((x) => premium || !x.premium).map((x) => ({ id: x.id, links: fillLinks(x.links, s.device!) }));
   if (!usable.length) return false;
   const { count } = useServers.getState().replaceCloudServers(usable);
@@ -373,10 +387,12 @@ export async function refreshFromBackups(): Promise<boolean> {
 
 /** Plan first, then the servers if there's a plan (none without one: they'd refuse us anyway) */
 export async function refreshAll(o: { quiet?: boolean } = {}): Promise<void> {
+  const startedIn = session;
   let s: AccountSummary | null;
   try {
     s = await refreshAccount();
   } catch (e) {
+    if (startedIn !== session) return;
     // Umbra Cloud can't be reached: try the backup lists for fresh servers instead
     if (e instanceof NetworkError) {
       set({ serversError: "network" });
@@ -385,7 +401,7 @@ export async function refreshAll(o: { quiet?: boolean } = {}): Promise<void> {
     }
     throw e;
   }
-  if (!s) return;
+  if (!s || startedIn !== session) return;
   if (s.active) {
     await refreshServers(o);
   } else {
@@ -417,8 +433,10 @@ async function switchToOwnServers() {
 /** Signs this device out (and tells the API, if it can be reached) */
 export async function signOut(): Promise<void> {
   const id = get().deviceId;
-  if (id) await api().removeDevice(id).catch(() => undefined);
+  // Dispatch with the current token, then invalidate local requests immediately.
+  const removal = id ? api().removeDevice(id).catch(() => undefined) : undefined;
   forget();
+  await removal;
 }
 
 /** Signs another device out */
@@ -430,7 +448,9 @@ export async function removeDevice(id: string): Promise<void> {
 
 /** A new account number (if the old one leaked); the old one stops working, devices stay signed in */
 export async function newAccountNumber(): Promise<string> {
+  const startedIn = session;
   const { account_number } = await api().newNumber();
+  if (startedIn !== session) throw new Error("Account changed");
   set({ number: account_number });
   return account_number;
 }

@@ -61,12 +61,21 @@ object AppUpdates {
     private fun dir(ctx: Context) = File(ctx.filesDir, "updates").apply { mkdirs() }
     private fun apk(ctx: Context) = File(dir(ctx), "Umbra-update.apk")
 
+    // Separate from the staged file: a download finishing after the user
+    // disables automatic updates must not overwrite the current preference.
+    private fun settings(ctx: Context) = ctx.getSharedPreferences("umbra-update-settings", Context.MODE_PRIVATE)
+
+    fun setAutomatic(ctx: Context, enabled: Boolean) {
+        settings(ctx).edit().putBoolean("automatic", enabled).apply()
+        if (!enabled) cancel(ctx)
+    }
+
     fun staged(ctx: Context): Staged? {
         val p = prefs(ctx)
         val version = p.getString("version", null) ?: return null
         val sha = p.getString("sha256", null) ?: return null
         val f = apk(ctx).takeIf { it.isFile } ?: return null
-        return Staged(version, sha, f, p.getBoolean("auto", true))
+        return Staged(version, sha, f, settings(ctx).getBoolean("automatic", p.getBoolean("auto", false)))
     }
 
     /** The last install that failed or was cancelled, once; null if none */
@@ -210,12 +219,13 @@ object AppUpdates {
      * Hands the staged APK to Android. [reconnect]: the VPN was on, so start it
      * again once the new version is in. False if no verified update is staged.
      */
-    fun install(ctx: Context, reconnect: Boolean): Boolean {
+    fun install(ctx: Context, reconnect: Boolean, background: Boolean = false): Boolean {
         val s = staged(ctx) ?: return false
         if (sha256Of(s.file) != s.sha256) {
             clear(ctx)
             return false
         }
+        if (background && (staged(ctx)?.auto != true || visible || vpnUp())) return false
         prefs(ctx).edit().putBoolean("reconnect", reconnect).apply()
         val installer = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -261,7 +271,7 @@ object AppUpdates {
         val s = staged(ctx) ?: return
         if (!s.auto || visible || vpnUp() || !canInstallQuietly(ctx)) return
         try {
-            install(ctx, reconnect = false)
+            install(ctx, reconnect = false, background = true)
         } catch (e: Exception) {
             Log.w(TAG, "background update failed: ${e.message}")
         }

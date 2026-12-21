@@ -97,6 +97,12 @@ impl<R: Runtime> Vpn<R> {
         Ok(())
     }
 
+    #[cfg(target_os = "android")]
+    pub async fn update_auto(&self, enabled: bool) -> Result<()> {
+        let _: serde_json::Value = self.call("updateAuto", serde_json::json!({ "enabled": enabled })).await?;
+        Ok(())
+    }
+
     /// Android only (`AppUpdates.kt`); iOS has no such command and answers with an error
     pub async fn update_status(&self) -> Result<UpdateStatus> {
         self.call("updateStatus", Empty {}).await

@@ -16,6 +16,7 @@ Everything the umbra UI needs: start/stop the tunnel, read its status and stats,
 - `allow-tcp-ping`
 - `allow-logs`
 - `allow-haptic`
+- `allow-update-auto`
 - `allow-update-status`
 - `allow-update-download`
 - `allow-update-install`
@@ -364,6 +365,32 @@ Enables the tcp_ping command without any pre-configured scope.
 <td>
 
 Denies the tcp_ping command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-update-auto`
+
+</td>
+<td>
+
+Enables the update_auto command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-update-auto`
+
+</td>
+<td>
+
+Denies the update_auto command without any pre-configured scope.
 
 </td>
 </tr>

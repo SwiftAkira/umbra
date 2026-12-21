@@ -56,6 +56,8 @@ class UmbraVpnService : VpnService() {
         private fun lastExcludedFile(ctx: Context) = File(ctx.filesDir, "umbra-last-excluded.txt")
     }
 
+    private val lastTunnel by lazy { getSharedPreferences("umbra-last-tunnel", Context.MODE_PRIVATE) }
+
     /** One thread so start/stop requests are handled strictly in order. */
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "umbra-vpn") }
     private var tun: ParcelFileDescriptor? = null
@@ -85,18 +87,20 @@ class UmbraVpnService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                saveLast(config, session, excluded)
                 begin(config, session, excluded)
             }
             else -> {
                 // Started by the system: "Always-on VPN", or a restart after the process was killed.
-                val config = lastConfigFile(this).takeIf { it.exists() }?.readText()
+                // The three legacy files are only used until the first successful start after upgrading.
+                val saved = lastTunnel.all
+                val config = saved["config"] as? String ?: lastConfigFile(this).takeIf { it.exists() }?.readText()
                 if (config.isNullOrEmpty()) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val session = lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "umbra"
-                val excluded = lastExcludedFile(this).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
+                val session = saved["session"] as? String ?: lastSessionFile(this).takeIf { it.exists() }?.readText() ?: "umbra"
+                val excluded = (saved["excluded"] as? Set<*>)?.filterIsInstance<String>()
+                    ?: lastExcludedFile(this).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
                 begin(config, session, excluded)
             }
         }
@@ -105,10 +109,12 @@ class UmbraVpnService : VpnService() {
 
     private fun begin(config: String, session: String, excluded: List<String>) {
         VpnState.set(VpnState.Phase.CONNECTING)
-        goForeground(session)
+        goForeground(session, "Connecting…")
         worker.execute {
             try {
-                startTunnel(config, session, excluded)
+                val warning = startTunnel(config, session, excluded)
+                saveLast(config, session, excluded)
+                goForeground(session, warning ?: "Protected")
                 VpnState.set(VpnState.Phase.CONNECTED)
                 Log.i(TAG, "tunnel up (Xray ${Xraybridge.version()})")
             } catch (e: Throwable) {
@@ -118,7 +124,7 @@ class UmbraVpnService : VpnService() {
         }
     }
 
-    private fun startTunnel(config: String, session: String, excluded: List<String>) {
+    private fun startTunnel(config: String, session: String, excluded: List<String>): String? {
         // A previous session may still be running (reconnect with new settings)
         stopCore()
 
@@ -135,12 +141,15 @@ class UmbraVpnService : VpnService() {
         // Apps the user lets skip the VPN: Android sends their traffic straight out, outside the
         // tunnel. Android itself passes over one that has been uninstalled since (and needs no
         // package visibility for this); Umbra itself never skips it.
+        var warning = if (excluded.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled)
+            "Android blocks apps that skip the VPN" else null
         for (app in excluded.toSet()) {
             if (app.isBlank() || app == packageName) continue
             try {
                 builder.addDisallowedApplication(app)
             } catch (e: Exception) {
                 // Whatever goes wrong with one app must not keep the VPN from starting
+                warning = "Some VPN exclusions couldn't be applied"
                 Log.w(TAG, "couldn't exclude $app: ${e.message}")
             }
         }
@@ -160,6 +169,7 @@ class UmbraVpnService : VpnService() {
             closeTun()
             throw IllegalStateException(e.message ?: "Xray failed to start", e)
         }
+        return warning
     }
 
     private fun stopCore() {
@@ -208,9 +218,15 @@ class UmbraVpnService : VpnService() {
 
     private fun saveLast(config: String, session: String, excluded: List<String>) {
         try {
-            lastConfigFile(this).writeText(config)
-            lastSessionFile(this).writeText(session)
-            lastExcludedFile(this).writeText(excluded.joinToString("\n"))
+            // Commit one matching snapshot on the worker, only after Xray accepted it.
+            if (lastTunnel.edit().putString("config", config).putString("session", session)
+                    .putStringSet("excluded", excluded.toSet()).commit()) {
+                lastConfigFile(this).delete()
+                lastSessionFile(this).delete()
+                lastExcludedFile(this).delete()
+            } else {
+                Log.w(TAG, "could not persist the last tunnel")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "could not save last config: ${e.message}")
         }
@@ -220,7 +236,7 @@ class UmbraVpnService : VpnService() {
     /* notification                                                        */
     /* ------------------------------------------------------------------ */
 
-    private fun goForeground(session: String) {
+    private fun goForeground(session: String, title: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -240,7 +256,7 @@ class UmbraVpnService : VpnService() {
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_umbra_vpn)
-            .setContentTitle("Protected")
+            .setContentTitle(title)
             .setContentText(session)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

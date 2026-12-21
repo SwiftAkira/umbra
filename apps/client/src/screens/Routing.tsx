@@ -259,9 +259,8 @@ export function AppsRow({ apply }: { apply: Apply }) {
         title="Apps that skip the VPN"
       >
         <p className="routing__intro">
-          These apps connect as if Umbra were off, and your own websites don't apply to them. Smart routing already
-          sends Chinese apps' traffic direct; this is for apps that won't work while a VPN is on, like some payment
-          and banking apps.
+          Turn on a switch to send that app’s traffic directly, outside the VPN. This includes Mini Programs
+          running inside WeChat. Links opened in another app follow that app’s settings. Close this list to apply changes.
         </p>
         <p className="routing__hint">
           Keep your browser on the VPN: Umbra's own pages open in it. If Android's "Block connections without VPN" is
@@ -305,7 +304,7 @@ function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[
   // Chosen earlier but not on the phone any more: still listed, so they can be taken off
   const missing = excluded.filter((id) => !installed.has(id));
   const q = query.trim().toLowerCase();
-  const shown = (q ? apps.filter((a) => a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q)) : apps)
+  const shown = (q ? apps.filter((a) => a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || CHINESE_APPS[a.id]?.toLowerCase().includes(q)) : apps)
     .slice()
     .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)) || a.name.localeCompare(b.name));
 

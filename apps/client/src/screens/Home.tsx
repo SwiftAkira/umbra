@@ -283,10 +283,11 @@ function Route({ view }: { view: EclipseView }) {
   const list = activeServers(servers, selected);
   const auto = selected === "auto" && list.length > 1;
   const on = view === "connected" || view === "unreachable";
-  const current =
-    auto && on && activeTag
-      ? servers.find((s) => s.id === sessionServers.find((x) => x.tag === activeTag)?.serverId)
-      : list[0];
+  // A new selection can still be pending. Use the actual tunnel's server
+  // whenever we know it, including a manual selection or a location group.
+  const active = on && sessionServers.length === 1 ? sessionServers[0] :
+    on && activeTag ? sessionServers.find((x) => x.tag === activeTag) : undefined;
+  const current = active ? servers.find((s) => s.id === active.serverId) : list[0];
   if (!current) return null;
   const disguise = describeProfile(current.profile).label;
   const showCurrent = !auto || (on && activeTag);

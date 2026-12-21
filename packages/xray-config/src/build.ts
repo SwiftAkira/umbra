@@ -307,13 +307,40 @@ function buildInbounds(o: BuildOptions): Json[] {
 /* DNS + routing                                                       */
 /* ------------------------------------------------------------------ */
 
-const hostOf = (dns: string) => {
+/** The domestic DNS rule matches an IP, never a hostname. Keep IPv6 intact. */
+function resolverIp(value: string): string | null {
+  if (IPV4_RE.test(value) && value.split(".").every((part) => +part <= 255 && String(+part) === part)) return value;
+  if (!value.includes(":") || !/^[0-9a-f:.]+$/i.test(value)) return null;
   try {
-    return dns.includes("://") ? new URL(dns).hostname : dns.split(":")[0]!;
+    return new URL(`https://[${value}]/`).hostname.slice(1, -1);
   } catch {
-    return dns;
+    return null;
   }
-};
+}
+
+export function validDns(value: string, local: boolean): boolean {
+  if (resolverIp(value)) return true;
+  if (local && /^\d+(?:\.\d+){3}:\d{1,5}$/.test(value)) {
+    const [host, port] = value.split(":");
+    return !!resolverIp(host!) && Number(port) > 0 && Number(port) <= 65535;
+  }
+  if (!/^https:\/\/[^/\s]+/.test(value) || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    if (url.password || url.username || url.hash || url.port === "0") return false;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    return !local || !!resolverIp(host);
+  } catch {
+    return false;
+  }
+}
+
+function domesticIpOf(value: string): string {
+  if (!validDns(value, true)) throw new Error("Local DNS needs an IP address, optionally with a port or in an HTTPS URL.");
+  return resolverIp(value) ?? (value.startsWith("https://")
+    ? new URL(value).hostname.replace(/^\[|\]$/g, "")
+    : value.split(":")[0]!);
+}
 
 /**
  * A DNS server entry for the domestic resolver. Xray won't take "IP:port" as an address (it reads
@@ -347,7 +374,7 @@ function buildDns(o: BuildOptions): Json {
 }
 
 function buildRouting(o: BuildOptions, toProxy: Json): Json {
-  const domesticIp = hostOf(o.domesticDns || "223.5.5.5");
+  const domesticIp = domesticIpOf(o.domesticDns || "223.5.5.5");
   const rules: Json[] = [];
   if (o.target !== "desktop-proxy") {
     // Hijack every DNS query entering the tunnel so it can't leak or be poisoned

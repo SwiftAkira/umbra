@@ -228,6 +228,12 @@ try {
   const routes = await newPage();
   await routes.page.goto(`${APP}/?demo&android`);
   await routes.page.getByRole("button", { name: "Settings" }).first().click();
+  // Android app exclusions are available in Simple mode, even before the first connection.
+  await routes.page.getByRole("button", { name: /Apps that skip the VPN/ }).click();
+  await routes.page.getByPlaceholder("Search apps").fill("WeChat");
+  await routes.page.getByRole("switch", { name: "WeChat skips the VPN" }).click();
+  await routes.page.keyboard.press("Escape");
+  await routes.page.getByRole("button", { name: /Apps that skip the VPN.*WeChat/ }).waitFor();
   await routes.page.getByRole("switch", { name: "Expert mode" }).click();
   await routes.page.getByRole("button", { name: /Your own websites/ }).click();
   const viaVpn = routes.page.getByRole("textbox", { name: "Add a website: Always through the VPN" });
@@ -275,6 +281,16 @@ try {
     siteRules === "direct:domain:dl.google.com proxy:domain:bilibili.com,domain:google.com direct:domain:example.org",
     `the config's own site rules: ${siteRules}`,
   );
+  await routes.page.getByRole("button", { name: "Settings" }).first().click();
+  await routes.page.getByRole("button", { name: "Advanced" }).click();
+  const localDns = routes.page.getByLabel("Local DNS (for China sites)");
+  await localDns.fill("https://dns.example.org/dns-query");
+  await localDns.blur();
+  await routes.page.getByRole("alert").filter({ hasText: /Kept your previous DNS/ }).waitFor();
+  expect(await localDns.inputValue() === "223.5.5.5", "invalid DNS replaced the working resolver");
+  await routes.page.getByRole("button", { name: "Reset settings" }).click();
+  await routes.page.waitForFunction(() => document.documentElement.dataset.previewExcludedApps === ""
+    && document.documentElement.dataset.previewSiteRules === "" && document.querySelector(".app--connected"));
   noErrors(routes.page, "routing");
   await routes.ctx.close();
   ok("sites cleaned up and checked, one list each, the most specific first; the suggested Chinese apps skip the VPN, one taken back; the tunnel gets both");

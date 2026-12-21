@@ -137,7 +137,18 @@ let pingTimer: ReturnType<typeof setInterval> | null = null;
 let last: { t: number; up: number; down: number; direct: number } | null = null;
 let tickCount = 0;
 let pingFails = 0;
+// Late callbacks from an old tunnel must not modify its replacement.
+let generation = 0;
+let starting: Promise<void> | null = null;
+let stopping: Promise<void> | null = null;
+let applyPending = false;
+let statsBusy = false;
 let pinging = false;
+let recoveringNetwork = false;
+let lastRecovery = -Infinity;
+let firstPing: ReturnType<typeof setTimeout> | null = null;
+let firstExit: ReturnType<typeof setTimeout> | null = null;
+let statusRetry: ReturnType<typeof setTimeout> | null = null;
 /** While narrowed by crackdown mode: since when no way in has worked (ms) */
 let noneAliveSince: number | null = null;
 const WIDEN_AFTER_MS = 90_000;
@@ -169,6 +180,17 @@ function pickActive(m: XrayMetrics | null): string | null {
 }
 
 async function statsTick() {
+  if (statsBusy) return;
+  const id = generation;
+  statsBusy = true;
+  try {
+    await sampleStats(id);
+  } finally {
+    if (id === generation) statsBusy = false;
+  }
+}
+
+async function sampleStats(id: number) {
   tickCount++;
   let m: XrayMetrics | null = null;
   try {
@@ -178,9 +200,11 @@ async function statsTick() {
   }
 
   // Every few seconds make sure the tunnel didn't die underneath us
+  if (generation !== id) return;
   if (tickCount % 3 === 0) {
     try {
       const st = await engine.status();
+      if (generation !== id) return;
       if (get().state === "connected" && (st.state === "disconnected" || st.state === "error")) {
         onUnexpectedDrop(st.error ?? null);
         return;
@@ -189,7 +213,7 @@ async function statsTick() {
       /* ignore */
     }
   }
-  if (get().state !== "connected") return;
+  if (id !== generation || get().state !== "connected") return;
   if (tickCount % 5 === 0) {
     for (const fn of metricsListeners) {
       try {
@@ -210,8 +234,17 @@ async function statsTick() {
     }
   }
 
+  // Missing cumulative counters are not a zero reading. Preserve the baseline
+  // so the next valid sample only adds traffic since the last good one.
+  if (!m?.stats?.outbound) return;
+  if (!Object.keys(m.stats.outbound).some((tag) => tag.startsWith(TAGS.proxyPrefix))) {
+    const activeTag = pickActive(m);
+    if (activeTag) set({ activeTag });
+    return;
+  }
   const now = performance.now();
   const cur = sumProxy(m);
+  if (last && !m.stats.outbound[TAGS.direct]) cur.direct = last.direct;
   if (!last || cur.up < last.up || cur.down < last.down) {
     last = { t: now, ...cur };
     return;
@@ -250,6 +283,7 @@ async function statsTick() {
 async function pingTick() {
   // A sign-up server only reaches Umbra's own pages: the probe can't get through, and needn't
   if (pinging || get().purpose === "onboarding") return;
+  const id = generation;
   pinging = true;
   let ms: number;
   try {
@@ -257,18 +291,30 @@ async function pingTick() {
   } catch {
     return; // the probe itself failed to run; that says nothing about the server
   } finally {
-    pinging = false;
+    if (id === generation) pinging = false;
   }
+  if (id !== generation) return;
   const s = get();
   if (s.state !== "connected") return;
   const latencyHistory = [...s.latencyHistory, ms].slice(-30);
   if (ms >= 0) {
     pingFails = 0;
+    recoveringNetwork = false;
     if (s.reachable === false) toast({ kind: "success", title: "Your server is answering again" });
     set({ latency: ms, latencyHistory, reachable: true });
     return;
   }
   pingFails++;
+  // Retry the current tunnel once after connectivity returns. A transient
+  // handover, a user disconnect or a working tunnel should never restart it.
+  if (recoveringNetwork && pingFails >= 2) {
+    recoveringNetwork = false;
+    if (performance.now() - lastRecovery > 60_000 && useServers.getState().servers.length) {
+      lastRecovery = performance.now();
+      await reconnectIfConnected();
+      return;
+    }
+  }
   set({ latency: null, latencyHistory });
   if (pingFails >= 2 && s.reachable !== false) {
     set({ reachable: false });
@@ -305,7 +351,9 @@ export async function refreshHere(force = false) {
 export async function refreshExit() {
   if (get().purpose === "onboarding") return; // the lookup site isn't reachable through a sign-up server
   set({ exitLoading: true });
+  const id = generation;
   const info = await fetchExitInfo();
+  if (id !== generation) return;
   if (get().state !== "connected") return set({ exitLoading: false });
   set({ exit: info, exitLoading: false });
   // Remember where a server actually is, so the list can show a flag next time
@@ -322,11 +370,17 @@ function startLoops() {
   pingFails = 0;
   statsTimer = setInterval(statsTick, 1000);
   pingTimer = setInterval(pingTick, 15000);
-  setTimeout(pingTick, 1200);
-  setTimeout(refreshExit, 900);
+  firstPing = setTimeout(pingTick, 1200);
+  firstExit = setTimeout(refreshExit, 900);
 }
 
 function stopLoops() {
+  generation++;
+  pinging = statsBusy = recoveringNetwork = false;
+  if (statusRetry) clearTimeout(statusRetry);
+  if (firstPing) clearTimeout(firstPing);
+  if (firstExit) clearTimeout(firstExit);
+  statusRetry = firstPing = firstExit = null;
   if (statsTimer) clearInterval(statsTimer);
   if (pingTimer) clearInterval(pingTimer);
   if (pingRetry) clearTimeout(pingRetry);
@@ -358,31 +412,79 @@ function onUnexpectedDrop(reason: string | null) {
 /* Public actions                                                      */
 /* ------------------------------------------------------------------ */
 
+// Android can start the service independently (Always-on or a package update).
+// Follow transitional states even when we have no metrics loop running yet.
+async function reconcileStatus() {
+  if (starting || stopping) return true;
+  const id = generation;
+  const st = await engine.status();
+  if (id !== generation || starting || stopping) return true;
+  if (st.state === "connecting" || st.state === "disconnecting") {
+    stopLoops();
+    set({ state: st.state });
+    retryStatus();
+    return true;
+  }
+  if (st.state === "connected") {
+    if (get().state === "connected") return true;
+    const list = activeServers(useServers.getState().servers, useServers.getState().selected);
+    set({
+      ...initialLive,
+      state: "connected",
+      error: null,
+      since: st.since ?? Date.now(),
+      sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
+    });
+    if (applyPending) await reconnectIfConnected();
+    else {
+      startLoops();
+      notifyConnected();
+    }
+    return true;
+  }
+  if (get().state === "connected") onUnexpectedDrop(st.error ?? null);
+  else if (get().state === "connecting" || get().state === "disconnecting") {
+    applyPending = false;
+    set({ state: st.state, error: st.error ?? null, since: null });
+  }
+  return false;
+}
+
+function retryStatus() {
+  if (statusRetry) clearTimeout(statusRetry);
+  statusRetry = setTimeout(() => {
+    statusRetry = null;
+    void reconcileStatus().catch(retryStatus);
+  }, 1000);
+}
+
+function networkRestored() {
+  const s = get();
+  if (s.caps?.platform !== "android" || s.state !== "connected" || s.purpose !== "normal") return;
+  recoveringNetwork = true;
+  pingFails = 0;
+  void pingTick();
+}
+
+function resume() {
+  if (!document.hidden) void reconcileStatus().catch(retryStatus);
+}
+
 export async function initEngine() {
   try {
     const caps = await engine.capabilities();
     set({ caps });
     setHapticsAvailable(caps.mobile && caps.platform !== "web");
     if (caps.mobile && useSettings.getState().tunnelMode !== "tun") useSettings.getState().set({ tunnelMode: "tun" });
-    // The tunnel may already be running (mobile VPN survives the UI being closed)
-    const st = await engine.status();
-    if (st.state === "connected") {
-      const list = activeServers(useServers.getState().servers, useServers.getState().selected);
-      set({
-        state: "connected",
-        since: st.since ?? Date.now(),
-        sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
-      });
-      startLoops();
-      notifyConnected();
-      return;
-    }
-    // Connect at launch if asked to, or if we just restarted into an update while connected
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", resume);
+    if (typeof window !== "undefined") window.addEventListener("online", networkRestored);
+    if (await reconcileStatus()) return;
     const again = takeReconnect();
     if ((useSettings.getState().autoConnect || again) && useServers.getState().servers.length) void connect();
     else void refreshHere();
   } catch (e) {
-    set({ caps: { platform: "web", mobile: false, modes: ["proxy"] } });
+    if (!get().caps) set({ caps: { platform: "web", mobile: false, modes: ["proxy"] } });
+    else retryStatus();
     console.error("engine init failed", e);
   }
 }
@@ -391,15 +493,24 @@ export async function initEngine() {
  * Connects with the selected servers, or (`servers`) with given ones, e.g. sign-up servers.
  * In crackdown mode only the stealthiest of the selected ones, unless `wide`.
  */
-export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean } = {}) {
+export async function connect(opts: ConnectOptions = {}) {
+  if (get().state !== "disconnected" && get().state !== "error") return;
+  await startConnection(opts);
+}
+
+type ConnectOptions = { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean };
+
+// Every native engine supports replacing the current tunnel with one connect
+// call. Build first, so a bad setting never tears down a working connection.
+async function startConnection(opts: ConnectOptions) {
   const s = get();
-  if (s.state === "connecting" || s.state === "connected") return;
   const { servers, selected } = useServers.getState();
   const chosen = opts.servers ?? activeServers(servers, selected);
   const narrow = !opts.servers && !opts.wide && crackdownOn(useCrackdown.getState().crackdown);
   const list = narrow ? stealthiest(chosen) : chosen;
   const purpose = opts.purpose ?? "normal";
   if (!list.length) {
+    if (s.state === "connecting" && applyPending) await disconnect();
     toast({ kind: "info", title: "Add a server first", body: "Paste the link your server gave you." });
     return;
   }
@@ -425,10 +536,16 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
       }),
     );
   } catch (e) {
-    set({ state: "error", error: friendlyError(e) });
+    if (s.state === "connecting" && applyPending) await disconnect();
+    if (s.state === "connected") toast({ kind: "error", title: "Couldn't apply changes", body: friendlyError(e) });
+    else set({ state: "error", error: friendlyError(e) });
     return;
   }
 
+  stopLoops();
+  if (s.state === "connected") recordSession();
+  const id = generation;
+  applyPending = false;
   set({
     ...initialLive,
     state: "connecting",
@@ -442,7 +559,7 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
   noneAliveSince = null;
 
   try {
-    await engine.connect({
+    starting = engine.connect({
       config,
       mode,
       socksPort: st.ports.socks,
@@ -452,9 +569,21 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
       // Android only; a list that came back from storage oddly shaped mustn't reach the service
       excludedApps: s.caps?.platform === "android" ? texts(st.excludedApps).filter((x) => PACKAGE_NAME.test(x)) : undefined,
     });
+    await starting;
   } catch (e) {
+    if (id !== generation) return;
+    applyPending = false;
     set({ state: "error", error: friendlyError(e) });
+    retryStatus();
     toast({ kind: "error", title: "Couldn't connect", body: friendlyError(e) });
+    return;
+  } finally {
+    starting = null;
+  }
+  if (id !== generation) return;
+  if (applyPending) {
+    // Collapse edits during startup into a single replacement using the latest settings.
+    await startConnection(opts);
     return;
   }
   set({ state: "connected", since: Date.now() });
@@ -464,15 +593,35 @@ export async function connect(opts: { servers?: Pick<ServerEntry, "id" | "profil
 }
 
 export async function disconnect() {
-  const s = get();
-  if (s.state === "disconnected" || s.state === "disconnecting") return;
+  if (stopping) return stopping;
+  if (get().state === "disconnected") return;
+  stopping = stopConnection();
+  try {
+    await stopping;
+  } finally {
+    stopping = null;
+  }
+}
+
+async function stopConnection() {
   stopLoops();
+  applyPending = false;
   recordSession();
   set({ state: "disconnecting" });
   try {
+    // A permission dialog or a pending start can otherwise bring the VPN
+    // back after a stop. Invalidate its callbacks first, then stop in order.
+    await starting?.catch(() => undefined);
     await engine.disconnect();
+    const st = await engine.status();
+    if (st.state !== "disconnected" && st.state !== "error") {
+      retryStatus();
+      return;
+    }
   } catch (e) {
-    console.warn("disconnect failed", e);
+    toast({ kind: "error", title: "Couldn't confirm disconnection", body: friendlyError(e) });
+    retryStatus();
+    return;
   }
   set({ state: "disconnected", since: null, error: null, speed: { up: 0, down: 0 }, exit: null, latency: null, purpose: "normal" });
   void refreshHere();
@@ -484,25 +633,20 @@ export function toggle() {
   return connect();
 }
 
-/** Reconnect with fresh settings (e.g. after the user changes routing) */
 /** Crackdown mode's stealthy ways in all failed: reconnect with every one, without a word */
 async function widen() {
   if (get().state !== "connected" || !get().narrowed) return;
-  await disconnect();
-  await connect({ wide: true });
+  await startConnection({ wide: true });
 }
 
 export async function reconnectIfConnected() {
   const s = get();
-  if (s.state !== "connected") return;
-  if (s.purpose === "onboarding") {
-    // Settings changed while on a sign-up server: stay on it
-    await disconnect();
-    await connect({ servers: onboardingServers(), purpose: "onboarding" });
+  if (s.state === "connecting") {
+    applyPending = true;
     return;
   }
-  await disconnect();
-  await connect();
+  if (s.state !== "connected") return;
+  await startConnection(s.purpose === "onboarding" ? { servers: onboardingServers(), purpose: "onboarding" } : {});
 }
 
 /** Turns raw native/core errors into something a normal person understands. */

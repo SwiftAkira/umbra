@@ -15,6 +15,7 @@ permissions = [
   "allow-tcp-ping",
   "allow-logs",
   "allow-haptic",
+  "allow-update-auto",
   "allow-update-status",
   "allow-update-download",
   "allow-update-install",

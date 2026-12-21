@@ -188,6 +188,16 @@ let release: AndroidRelease | null = null;
 let reconnectAfter = false;
 let installWatch: ReturnType<typeof setInterval> | null = null;
 
+// Serialize toggles so a slower native call can't undo the last choice.
+let preferenceWrite = Promise.resolve();
+function syncAutomatic(enabled: boolean) {
+  preferenceWrite = preferenceWrite
+    .then(() => invoke<void>("plugin:vpn|update_auto", { enabled }))
+    .catch(() => {
+      toast({ kind: "error", title: "Couldn't sync automatic updates with Android", body: "Reopen Umbra to retry." });
+    });
+}
+
 async function initAndroid() {
   let st: AndroidUpdateState;
   try {
@@ -195,6 +205,10 @@ async function initAndroid() {
   } catch {
     return; // a build without self-updates
   }
+  syncAutomatic(useSettings.getState().autoUpdate);
+  useSettings.subscribe((current, previous) => {
+    if (current.autoUpdate !== previous.autoUpdate) syncAutomatic(current.autoUpdate);
+  });
   set(st.staged ? { android: true, status: "ready", version: st.staged, progress: 1 } : { android: true, status: "idle" });
   setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS);
   setInterval(() => void checkForUpdates(), EVERY_MS);
@@ -240,7 +254,9 @@ async function downloadAndroid() {
     toast({
       kind: "success",
       title: `Umbra ${r.version} is ready`,
-      body: "It installs a few minutes after you leave Umbra while you're disconnected, or tap Update ready.",
+      body: useSettings.getState().autoUpdate
+        ? "It installs a few minutes after you leave Umbra while you're disconnected, or tap Update ready."
+        : "Tap Update ready to install it.",
     });
   } catch (e) {
     set({ status: "available", error: String(e), progress: null });
@@ -258,6 +274,9 @@ async function installAndroid() {
   set({ status: "installing" });
   try {
     if (reconnectAfter) await disconnect();
+    if (useConnection.getState().state !== "disconnected" && useConnection.getState().state !== "error") {
+      throw new Error("Wait for the VPN to disconnect before installing");
+    }
     await invoke("plugin:vpn|update_install", { options: { reconnect: reconnectAfter } });
     // Android asks "Update Umbra?" (the first time), then the new version replaces this one.
     // If we're still here, it was cancelled or failed; the plugin says so.

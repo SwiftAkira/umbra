@@ -85,6 +85,11 @@ describe.skipIf(!bin)("generated configs pass `xray run -test`", () => {
     });
   }
 
+  it.each(["2400:3200::1", "https://[2400:3200::1]/dns-query"])("Android local IPv6 DNS %s", (domesticDns) => {
+    const cfg = buildClientConfig(opts({ profiles: [parseShareLink(LINKS.reality)], target: "mobile", platform: "android", domesticDns }));
+    expect(xrayTest(domesticDns.startsWith("https") ? "ipv6-doh" : "ipv6-dns", cfg)).toMatch(/Configuration OK/);
+  });
+
   it("global routing without ad blocking", () => {
     const out = xrayTest(
       "global",

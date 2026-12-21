@@ -69,6 +69,17 @@ pub(crate) async fn haptic<R: Runtime>(app: AppHandle<R>, options: HapticOptions
 
 /// Android self-updates (desktop uses Tauri's updater plugin instead)
 #[command]
+pub(crate) async fn update_auto<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<()> {
+    #[cfg(target_os = "android")]
+    return app.vpn().update_auto(enabled).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, enabled);
+        Err(crate::Error::msg("Only Android uses background APK installation"))
+    }
+}
+
+#[command]
 pub(crate) async fn update_status<R: Runtime>(app: AppHandle<R>) -> Result<UpdateStatus> {
     app.vpn().update_status().await
 }

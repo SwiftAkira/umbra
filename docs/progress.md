@@ -3,7 +3,7 @@
 Working notes for turning Umbra into a paid service. Read this first when picking the work back
 up; update it whenever something is done or decided. Newest status at the top of each list.
 
-Last updated: 2026-12-19
+Last updated: 2026-12-21
 
 ## The goal
 
@@ -31,7 +31,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Support | Discord server with a ticket bot, announcements channel as the status page, plus an in-app help page and a support email on a provider that works in China (not Gmail) | Discord is blocked in China |
 | Test builds | `dev` branch → rolling `dev-build` pre-release, versions like `0.1.6-52`, own update feed | Test before the public gets it (docs/updates.md) |
 | Fresh addresses | **Replace whole servers**, not IPs: a new server at the same provider/region/size (cloud-init installs and enrolls it), make-before-break, then delete the old one. Hourly-billed clouds with an API (Hetzner, Vultr, DigitalOcean, Akamai/Linode) are automatic; premium-route hosts without an API change IP in their panel + `umbra address auto`. | Works the same on every provider; reserved/floating IPs differ per provider and some need a restart. Cost: about an hour of extra server time per rotation |
-| Simple and Expert | **Simple is the default** and assumes no technical knowledge ("like Apple"): Home is the button, Protected / Not protected, where websites see you, and the location; three tabs (Home, Locations, Settings); one row per location, speed only mentioned when it's a problem; Settings: the plan and data, block ads, connect on open, version, and an **Expert mode** toggle at the bottom that brings back everything (protocols, milliseconds, charts, Usage, advanced settings) | Owners' request: the most user-friendly VPN, with a switch between basic and expert |
+| Simple and Expert | **Simple is the default** and assumes no technical knowledge ("like Apple"): Home is the button, Protected / Not protected, where websites see you, and the location; three tabs (Home, Locations, Settings); one row per location, speed only mentioned when it's a problem; Settings: the plan and data, Android app exclusions, block ads, connect on open, version, and an **Expert mode** toggle at the bottom that brings back everything (protocols, milliseconds, charts, Usage, advanced settings) | Owners' request: the most user-friendly VPN, with a switch between basic and expert |
 | Standing out | Built for where VPNs are blocked (three disguised protocols with automatic failover, self-healing servers, sign-up servers), censors can't harvest the server list (small groups), no email/password/logs, smart routing for Chinese apps by default, Umbra Home. Ideas to add: **gift an account number** (pay abroad for family in China), plain-language status ("your network blocks Turbo, using Stealth") and a public "works in China today" page, the "before you travel" check | Owners: it must offer benefits other VPNs don't |
 | The promise | For every full day Umbra doesn't work for someone (the network works, no Umbra route does): 2 free days (the next payment moves back in Paddle) and two days' worth of data, carried into the next month; no refunds | Owners: a free month is too expensive; free days and data cost little and still make it right |
 | The promise's limits | A day's outage only counts as far as that day has passed and the account had paid for it. At most **5 down days a month** are made up for automatically (`UMBRA_PROMISE_MAX_DOWN_DAYS`); more is flagged to the owners, who give it per account and month (`PUT /internal/promise/:account`) or not. Whether servers saw traffic from the account isn't checked. | Reports come from the app, and an app can be changed to report 24 hours every day and never pay again. Checking traffic would mean keeping per-day activity per account, which we don't. **Owners: confirm the number 5.** |
@@ -45,10 +45,22 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | When to rotate | When apps report a server blocked (2 accounts in an hour; 1 in a single-account group), max 4 per group per day; by hand; daily rotation available but **off by default** | Rotating on every report would let a censor's account in a group farm fresh addresses; turn on daily rotation after seeing real block rates |
 | Xray version | **26.11.9** in the server and every app (December 2026). Not a build of Xray's `main`: it has a large listen/dial refactor that its author expects to bring new bugs, and the next release renames Freedom's `finalRules` to `firewall` (the server's config and the e2e test use it) and folds the Blackhole outbound into Freedom (the server's and the apps' configs use it). Take the next release only after testing that migration, and never update a server from inside China on the day a release comes out | 26.11.9's `chrome` fingerprint is Chrome 155 (26.10.31's was Chrome 133, which no current Chrome sends), and its REALITY library stops waiting forever on a cover site that doesn't answer the startup probe |
 | Cover websites | Samsung, NVIDIA, AMD, Cisco, Oracle, IBM. **No Microsoft or Apple** (nor .cn/.ru/.ir names): Xray has warned since 26.7 that they make a block more likely. `umbra doctor` flags an old server's, `umbra cover` switches it (new links) | 2 of the 8 sites before 0.1.7 were Microsoft's, and the installer fell back to www.microsoft.com when none passed its checks |
-| Your own routing | **Sites:** two lists (always direct, always through the VPN), in every routing mode, applied after private addresses and the ad blocker and before Smart routing; the most specific name wins (a site inside one on the other list; `siteGroups` orders the rules and DNS entries by depth), through-the-VPN wins a tie; direct sites are looked up with the domestic resolver, through-the-VPN ones only through the tunnel (`finalQuery`, no fallback to the domestic resolver); names only (`domain:` matchers, subdomains included), never raw text, and Umbra's own check hosts (www.google.com, ipwho.is, ip.sb) can't go direct. **Apps:** Android only, through VpnService's `addDisallowedApplication` (excluded apps never reach Xray). Expert mode only, next to Smart / Everything | The owner asked for it before a trip. Desktop per-app (Xray process rules) is held back: see Next |
+| Your own routing | **Sites:** two lists (always direct, always through the VPN), in every routing mode, applied after private addresses and the ad blocker and before Smart routing; the most specific name wins (a site inside one on the other list; `siteGroups` orders the rules and DNS entries by depth), through-the-VPN wins a tie; direct sites are looked up with the domestic resolver, through-the-VPN ones only through the tunnel (`finalQuery`, no fallback to the domestic resolver); names only (`domain:` matchers, subdomains included), never raw text, and Umbra's own check hosts (www.google.com, ipwho.is, ip.sb) can't go direct. **Apps:** Android only, through VpnService's `addDisallowedApplication` (excluded apps never reach Xray). App selection is in both modes. Website rules and Smart / Everything stay in Expert mode. | The owner asked for it before a trip. Desktop per-app (Xray process rules) is held back: see Next |
 | Routing lists (geodata) | The apps bundle a **pinned** Loyalsoldier release (`GEO_RELEASE` in fetch-core.mjs), checked by its published SHA-256, not `latest`. Move on by comparing `geosite:cn` of the new release with the pinned one | `latest` broke on 17 December 2026: `geosite:cn` lost ~690 China CDN entries (App Store, Steam…) |
 
 ## Done
+
+- **Client reliability** (21 December 2026, unreleased). Settings and server switches during
+  startup now apply the latest choice. Reset replaces the running tunnel too. Android saves
+  a single snapshot after a successful start and reports lockdown or exclusion failures in the
+  notification. The app picker is in Simple settings too. Local DNS accepts IPv6 and rejects
+  hostnames before reconnecting. Unreadable subscriptions retain the previous list, sign-out
+  invalidates outstanding refreshes, and missed metrics no longer inflate usage. The client
+  batches local traffic writes every five seconds and flushes when hidden or a session ends.
+  When Android comes back online, two failed probes trigger one retry of a running tunnel,
+  limited to once a minute. The Android installer follows changes to the automatic update
+  switch after an APK is staged.
+  Device checks still needed for Always-on, changes of network, and quiet installation.
 
 - **Your own routing** (19 December 2026, in 0.1.7). Settings → Expert mode, under *What goes
   through the VPN*:
@@ -475,7 +487,7 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      whole-device mode); in routing itself, `script` (Lua); and a top-level `geodata` section
      (re-downloads the .dat files). Allow only the builder's keys in routing and in its rules,
      and refuse `geodata`.
-   - Android: show a warning when lockdown is on (`VpnService.isLockdownEnabled()`); on Xiaomi
+   - Android: verify the lockdown warning and per-app routing on a real device. On Xiaomi
      phones, the installed-apps permission (`com.android.permission.GET_INSTALLED_APPS`) if the
      list comes back empty; check the `CHINESE_APPS` package names on real phones (Tencent
      Meeting and Trip.com were corrected from store listings, not on a phone).
@@ -483,23 +495,13 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
      per config and count depth by walking parent names (it's n² now: ~0.3 s at 5,000 names);
      merge neighbouring groups that go the same way and drop the direct copy of a name on both
      lists (same-list nesting asks the Local DNS twice: 8 s instead of 4 s when it's down);
-     re-apply a change made while connecting once connected (useApply only acts when
-     connected; older); closing the sites sheet adds typed text but can move a name the user
+     closing the sites sheet adds typed text but can move a name the user
      just added to the other list, and drops refused text without a word; sanitise the saved
      lists in the settings store's persist merge (the sheets crash on damaged entries; connect()
      is safe); back.ts should unregister a listener left behind; filter always-direct entries
      against OWN_CHECKS at connect; a test with real Xray that the check hosts route through the
-     VPN with the bundled geodata (the drift test can't see a geodata bump); a Secure DNS given as
-     IP:port, a Local DNS given as a host name or IPv6, still break the config (older);
+     VPN with the bundled geodata (the drift test can't see a geodata bump);
      `nic` out of the shared-namespace list, `idv` in.
-   - Reconnecting is two calls from JS (disconnect, then connect): if the app is torn down
-     between them (on Android 11 and older, Back right after closing a sheet finishes the
-     activity), the VPN stays off. On Android one connect while connected restarts the tunnel
-     by itself (startTunnel stops the core first): use that.
-   - Owners: a row in Simple mode too? (Decisions: Simple shows no routing today.)
-   - Found on the way, older: a Local DNS given as a DoH address with a host name
-     (`https://dns.alidns.com/dns-query`) makes every config invalid (build.ts puts
-     `hostOf(domesticDns)` into an `ip` rule).
 0. **The next Xray release** (after the trip; none since 26.11.9 as of 19 December):
    - Migrate first: Freedom's `finalRules` becomes `firewall` (server config, and the e2e
      test's patch of it), and Blackhole becomes part of Freedom (server and app configs). Run
