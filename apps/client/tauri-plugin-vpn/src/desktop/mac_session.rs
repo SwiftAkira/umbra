@@ -141,17 +141,27 @@ impl Session {
                     std::thread::spawn(move || {
                         let _ = prompt.wait_with_output();
                     });
-                    s.set_read_timeout(Some(WAIT))?;
-                    s.set_write_timeout(Some(WAIT))?;
-                    let mut session = Self(s);
-                    session.running()?;
-                    return Ok(session);
+                    return Self::handshake(s).map_err(|e| {
+                        log::warn!("Mac VPN helper handshake failed: {e}");
+                        Error::msg("Mac VPN helper didn't respond. Turn off Approve once per session in Settings and reconnect.")
+                    });
                 }
                 Ok(_) => continue,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(50)),
                 Err(e) => return Err(e.into()),
             }
         }
+    }
+
+    fn handshake(s: UnixStream) -> Result<Self> {
+        // Darwin inherits O_NONBLOCK from the listener. Only accept() should
+        // poll. The session must wait for each reply, bounded by WAIT.
+        s.set_nonblocking(false)?;
+        s.set_read_timeout(Some(WAIT))?;
+        s.set_write_timeout(Some(WAIT))?;
+        let mut session = Self(s);
+        session.running()?;
+        Ok(session)
     }
 
     fn request(&mut self, command: u8, data: &[u8]) -> Result<bool> {
@@ -365,6 +375,38 @@ mod tests {
         let helper = std::thread::spawn(move || serve(server, Path::new("/")));
         assert!(Session(app).start(r#"{"api": {}}"#).is_err());
         assert!(helper.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn handshake_waits_for_a_delayed_helper_on_an_inherited_nonblocking_socket() {
+        let path = elevated::fresh_log_dir().unwrap();
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut helper = UnixStream::connect(&path).unwrap();
+        let app = listener.accept().unwrap().0;
+        std::fs::remove_file(path).unwrap();
+        // Force Darwin's inherited listener flag when running on Linux too.
+        app.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            for reply in [0, 1, 0] {
+                let mut cmd = [0];
+                helper.read_exact(&mut cmd).unwrap();
+                assert_eq!(cmd, [b'?']);
+                std::thread::sleep(Duration::from_millis(30));
+                helper.write_all(&[reply]).unwrap();
+            }
+        });
+        let mut session = Session::handshake(app).unwrap();
+        assert!(session.running().unwrap());
+        assert!(!session.running().unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn handshake_rejects_a_helper_that_closes_without_replying() {
+        let (app, helper) = UnixStream::pair().unwrap();
+        drop(helper);
+        assert!(Session::handshake(app).is_err());
     }
 
     #[test]

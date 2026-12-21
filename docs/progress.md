@@ -50,7 +50,13 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 
 ## Done
 
-- **Client recovery and Mac approval** (21 December 2026, unreleased). Keep dev 0.1.8-88
+- **Mac session startup** (21 December 2026, after dev 0.1.8-89). The Mac listener polls
+  for approval. Its accepted socket now explicitly returns to blocking mode with eight-second
+  read and write timeouts before the first exchange. This addresses error 35 on a delayed
+  helper reply. Tests cover a delayed handshake, subsequent replies and a helper that quits.
+  Until updated, turn off *Approve once per session* in Settings for the original prompt.
+
+- **Client recovery and Mac approval** (21 December 2026, dev 0.1.8-89). Keep dev 0.1.8-88
   available until testing on a Mac and OnePlus. No server changes.
   - Android's VPN service watches underlying networks and checks two destinations before
     repairing the core on its existing interface. The WebView defers to the service. Manual
