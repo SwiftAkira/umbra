@@ -27,7 +27,7 @@ const built = () => [
   { mode: "proxy", config: buildClientConfig({ ...base, target: "desktop-proxy", platform: "windows", allowLan: true, routing: "global", blockAds: false }) },
   { mode: "proxy", config: buildClientConfig({ ...base, target: "desktop-proxy", platform: "macos", profiles: [profiles[0]!] }) },
   { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "linux", allowLan: true }) },
-  { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "macos" }) },
+  { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "macos", adaptiveConnections: true }) },
   { mode: "tun", config: buildClientConfig({ ...base, target: "desktop-tun", platform: "windows", logLevel: "debug" }) },
   // The user's own sites, in both modes
   { mode: "proxy", config: buildClientConfig({ ...base, target: "desktop-proxy", platform: "macos", proxySites: ["bilibili.com"], directSites: ["example.org"] }) },

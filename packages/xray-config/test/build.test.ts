@@ -12,6 +12,32 @@ const base = (over: Partial<BuildOptions> = {}): BuildOptions => ({
 });
 
 describe("buildClientConfig", () => {
+  it("only opts eligible Stealth+ routes into adaptive connections, preserving every normal setting", () => {
+    const profile = parseShareLink(LINKS.xhttpReality);
+    const profiles = [
+      parseShareLink(LINKS.reality), profile, parseShareLink(LINKS.hy2),
+      { ...profile, transport: { ...profile.transport, mode: "stream-one" } },
+      { ...profile, transport: { ...profile.transport, mode: "packet-up" } },
+      { ...profile, transport: { ...profile.transport, mode: "stream-up" } },
+      { ...profile, transport: { ...profile.transport, extra: { xmux: { maxConnections: 2 } } } },
+      { ...profile, transport: { ...profile.transport, extra: { umbraAdaptive: ["proxy-6"] } } },
+      { ...profile, security: { type: "tls" as const } },
+      { ...profile, encryption: "custom" },
+      { ...profile, transport: { network: "xhttp" as const } },
+    ];
+    for (const platform of ["android", "macos", "windows", "linux", "ios", "web"] as const) {
+      const options = base({ profiles, platform, target: platform === "android" ? "mobile" : "desktop-tun",
+        directSites: ["direct.example"], proxySites: ["vpn.example"] });
+      const original = buildClientConfig(options);
+      expect(original.umbraAdaptive).toBeUndefined();
+      expect(buildClientConfig({ ...options, adaptiveConnections: false })).toStrictEqual(original);
+      const { umbraAdaptive, ...config } = buildClientConfig({ ...options, adaptiveConnections: true });
+      expect(config).toStrictEqual(original);
+      expect(umbraAdaptive).toEqual(["android", "macos"].includes(platform) ? ["proxy-1", "proxy-3", "proxy-10"] : undefined);
+    }
+    expect(buildClientConfig(base({ platform: "macos", adaptiveConnections: true })).umbraAdaptive).toBeUndefined();
+  });
+
   it("builds a single-server system-proxy config", () => {
     const c = buildClientConfig(base());
     expect(c.inbounds.map((i: any) => i.protocol)).toEqual(["socks", "http"]);

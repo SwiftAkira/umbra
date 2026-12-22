@@ -51,6 +51,13 @@ describe.skipIf(!bin)("generated configs pass `xray run -test`", () => {
   }
 
   for (const [target, platform] of targets) {
+    if (platform === "macos" || platform === "android") {
+      it(`adaptive Stealth+ remains a valid stock Xray config: ${target}`, () => {
+        const cfg = buildClientConfig(opts({ profiles: [parseShareLink(LINKS.xhttpReality)], target, platform, adaptiveConnections: true }));
+        expect(cfg.umbraAdaptive).toEqual(["proxy-0"]);
+        expect(xrayTest(`adaptive-${target}`, cfg)).toMatch(/Configuration OK/);
+      });
+    }
     it(`the user's own sites: ${target} (${platform})`, () => {
       const profiles = [LINKS.reality, LINKS.hy2].map((l) => parseShareLink(l));
       const cfg = buildClientConfig(

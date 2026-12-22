@@ -399,6 +399,45 @@ try {
   await routes.ctx.close();
   ok("sites cleaned up and checked, one list each, the most specific first; the suggested Chinese apps skip the VPN, one taken back; the tunnel gets both");
 
+  /* 5d ----------------------------------------------------------------- */
+  step("adaptive connections on Android and macOS");
+  for (const os of ["android", "macos"]) {
+    const { ctx, page } = await newPage(os === "android" ? { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true } : {});
+    const url = `${APP}/?demo&screen=settings&${os}`;
+    await page.goto(url);
+    const toggle = page.getByRole("switch", { name: "Adaptive connections" });
+    expect(await toggle.getAttribute("aria-checked") === "false", "experiment enabled for an existing install");
+    await toggle.click();
+    await page.getByText(/Saved for Stealth/).waitFor();
+    // Give the simulated engine one eligible server. Keep a version-1 settings
+    // store across a reload, just as on an upgrade.
+    await page.evaluate(() => {
+      const data = JSON.parse(localStorage.getItem("umbra.servers"));
+      const server = data.state.servers[0];
+      server.profile.transport = { network: "xhttp", mode: "auto", path: "/app" };
+      delete server.profile.flow;
+      data.state.selected = server.id;
+      localStorage.setItem("umbra.servers", JSON.stringify(data));
+    });
+    await page.goto(url + "&connect");
+    await page.getByText(/Active on Stealth/).waitFor();
+    expect(await toggle.getAttribute("aria-checked") === "true", "adaptive switch did not persist");
+    await page.getByRole("switch", { name: "Expert mode" }).click();
+    await toggle.click();
+    const reconnect = page.getByRole("button", { name: "Reconnect now" });
+    await reconnect.waitFor();
+    expect(await page.evaluate(() => document.documentElement.dataset.previewAdaptive) === "proxy-0", "toggle interrupted an active session");
+    await toggle.click();
+    expect(await reconnect.count() === 0, "undo left a pending reconnect");
+    await toggle.click();
+    await reconnect.click();
+    await page.waitForFunction(() => document.documentElement.dataset.previewAdaptive === "");
+    await reconnect.waitFor({ state: "hidden" });
+    noErrors(page, os + " adaptive connections");
+    await ctx.close();
+  }
+  ok("adaptive opt-in persists, is reversible and waits for an explicit reconnect");
+
   /* 6 ------------------------------------------------------------------ */
   step("a network that blocks Umbra Cloud");
   const china = await newPage();

@@ -9,7 +9,6 @@
 package xraybridge
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,18 +19,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/swiftakira/umbra/xraybridge/internal/clientcore"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/extension"
 	"github.com/xtls/xray-core/features/stats"
-
-	// Registers every protocol, transport and the JSON config loader
-	// (this also pulls in the tun inbound and the hysteria outbound via infra/conf).
-	_ "github.com/xtls/xray-core/main/distro/all"
-	_ "github.com/xtls/xray-core/proxy/hysteria"
-	_ "github.com/xtls/xray-core/proxy/tun"
-	_ "github.com/xtls/xray-core/transport/internet/hysteria"
 )
 
 var (
@@ -90,13 +83,9 @@ func Start(configJSON string, assetDir string, tunFd int, protector SocketProtec
 		return err
 	}
 
-	config, err := core.LoadConfig("json", bytes.NewReader([]byte(configJSON)))
+	inst, err := clientcore.New([]byte(configJSON))
 	if err != nil {
-		return fmt.Errorf("invalid config: %w", err)
-	}
-	inst, err := core.New(config)
-	if err != nil {
-		return fmt.Errorf("failed to create core: %w", err)
+		return err
 	}
 	if err := inst.Start(); err != nil {
 		_ = inst.Close()
@@ -156,8 +145,9 @@ type observation struct {
 
 type metricsDoc struct {
 	Stats struct {
-		Inbound  map[string]*trafficCounter `json:"inbound"`
-		Outbound map[string]*trafficCounter `json:"outbound"`
+		Inbound  map[string]*trafficCounter  `json:"inbound"`
+		Outbound map[string]*trafficCounter  `json:"outbound"`
+		Adaptive map[string]map[string]int64 `json:"adaptive,omitempty"`
 	} `json:"stats"`
 	Observatory map[string]observation `json:"observatory,omitempty"`
 }
@@ -177,6 +167,7 @@ func QueryMetrics() string {
 	doc := metricsDoc{}
 	doc.Stats.Inbound = map[string]*trafficCounter{}
 	doc.Stats.Outbound = map[string]*trafficCounter{}
+	doc.Stats.Adaptive = map[string]map[string]int64{}
 
 	if m, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager); ok && m != nil {
 		m.VisitCounters(func(name string, c stats.Counter) bool {
@@ -186,6 +177,12 @@ func QueryMetrics() string {
 			}
 			var bucket map[string]*trafficCounter
 			switch kind {
+			case "adaptive":
+				if doc.Stats.Adaptive[tag] == nil {
+					doc.Stats.Adaptive[tag] = map[string]int64{}
+				}
+				doc.Stats.Adaptive[tag][dir] = c.Value()
+				return true
 			case "inbound":
 				bucket = doc.Stats.Inbound
 			case "outbound":
@@ -232,6 +229,12 @@ func QueryMetrics() string {
 // splitCounterName parses "outbound>>>proxy-0>>>traffic>>>uplink".
 func splitCounterName(name string) (kind, tag, dir string, ok bool) {
 	parts := strings.Split(name, ">>>")
+	if len(parts) == 4 && parts[0] == "adaptive" && parts[2] == "streams" {
+		switch parts[3] {
+		case "shared", "reserved", "cooldowns", "fallback":
+			return parts[0], parts[1], parts[3], true
+		}
+	}
 	if len(parts) != 4 || parts[2] != "traffic" {
 		return "", "", "", false
 	}

@@ -57,7 +57,7 @@ From the repo root, run once:
 
 ```bash
 pnpm install
-pnpm fetch-core      # downloads Xray + geoip.dat / geosite.dat
+pnpm --filter @umbra/client fetch-core --geo-only  # mobile routing lists
 ```
 
 `fetch-core` puts the geo files in `apps/client/src-tauri/resources/core/` (desktop + iOS)

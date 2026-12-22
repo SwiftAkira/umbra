@@ -14,10 +14,33 @@ pnpm fetch-core              # Xray binary + geo rules + (Windows) Wintun for th
 pnpm tauri dev               # the real desktop app
 ```
 
-`fetch-core` downloads the pinned Xray release (`v26.11.9`), [Loyalsoldier's](https://github.com/Loyalsoldier/v2ray-rules-dat)
-China-tuned `geoip.dat`/`geosite.dat` (a pinned release too, `GEO_RELEASE` in the script) and, on Windows, [Wintun](https://www.wintun.net). Every file is
-checked against its SHA-256. Use `--target <rust-triple>` to fetch for another platform (e.g. when
-building a universal macOS app).
+`fetch-core` prepares Xray **v26.11.9** and the pinned
+[Loyalsoldier](https://github.com/Loyalsoldier/v2ray-rules-dat) routing lists.
+Windows and Linux use the release binary. Windows also bundles [Wintun](https://www.wintun.net).
+Downloads are checked against SHA-256. On macOS, install Go 1.27+ first. The script builds
+the sidecar from [the same pinned module](native/xraybridge) as the mobile bridge, with
+dependencies verified by Go against `go.sum`. Rerun it after editing the native Go code.
+Use `--target <rust-triple>` to prepare another platform.
+
+## Adaptive connections (experimental)
+
+In **Settings → Connection** on Android or macOS, enable **Adaptive connections**.
+The switch defaults to off and takes effect on the next connection. To apply it immediately,
+choose **Reconnect now**. That briefly interrupts the VPN. To undo, switch it off and reconnect.
+
+On compatible Stealth+ routes, Umbra can spread new app streams over three connections
+and use a fourth for new, likely small requests during transfers. The switch leaves your
+selected server, automatic server choice, DNS, direct sites and app exclusions alone.
+Expert mode shows how often the reserve was used. A single stream stays on its original
+connection. An interrupted transfer may still need a retry. Extra connections can use more
+battery, and a shared bandwidth limit still applies.
+
+To compare both settings, start a 24-hour recording under **Settings → About →
+Connection diagnostics**. Use the same Stealth+ server and network, then repeat
+the same transfer with the other setting. The report groups app checks by mode.
+Each group includes a separate line for checks that started during transfers
+of at least 64 KiB/s. These are existing HTTP checks and can reuse a connection.
+No extra traffic is generated and no transfer sizes or destinations are recorded.
 
 ## Build installers
 

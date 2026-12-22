@@ -1,0 +1,38 @@
+package adaptive
+
+import "github.com/xtls/xray-core/features/stats"
+
+// These four numeric counters travel over the existing local metrics path.
+// They describe scheduling decisions, never destinations or packet contents.
+type counters struct {
+	shared, reserved, cooldowns, fallback stats.Counter
+}
+
+func (s *scheduler) register(m stats.Manager, tag string) bool {
+	c := &counters{}
+	var registered []string
+	for key, dst := range map[string]*stats.Counter{
+		"shared": &c.shared, "reserved": &c.reserved, "cooldowns": &c.cooldowns, "fallback": &c.fallback,
+	} {
+		name := "adaptive>>>" + tag + ">>>streams>>>" + key
+		counter, err := m.RegisterCounter(name)
+		if err != nil || counter == nil {
+			for _, name := range registered {
+				_ = m.UnregisterCounter(name)
+			}
+			return false
+		}
+		registered = append(registered, name)
+		*dst = counter
+	}
+	s.counts = c
+	return true
+}
+
+// Called with the scheduler locked, or before the handler has started.
+func (s *scheduler) useStandard() {
+	s.fallback = true
+	if s.counts != nil {
+		s.counts.fallback.Set(1)
+	}
+}

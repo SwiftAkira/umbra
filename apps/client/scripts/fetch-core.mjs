@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Downloads everything the app bundles but doesn't keep in git:
+ * Prepares everything the app bundles but doesn't keep in git:
  *   - the Xray-core binary for the target platform  → src-tauri/binaries/xray-<target-triple>[.exe]
  *   - geoip.dat / geosite.dat (China-tuned rules)    → src-tauri/resources/core/  (+ Android assets)
  *   - wintun.dll (Windows only, for whole-device mode) → src-tauri/resources/windows/
@@ -13,7 +13,7 @@
  * Every download is checked against a SHA-256 checksum.
  */
 import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,7 +122,25 @@ function write(path, buf, mode) {
   process.stdout.write(`  → ${path.replace(root + "/", "")}\n`);
 }
 
-async function fetchXray(triple) {
+// Build the same pinned Go module as Android so the macOS sidecar can
+// schedule streams inside the selected outbound. No extra local proxy.
+function buildMacCore(triple) {
+  const arch = { "aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "amd64" }[triple];
+  if (!arch) throw new Error(`Unsupported macOS target: ${triple}`);
+  const dir = join(tauri, "binaries");
+  mkdirSync(dir, { recursive: true });
+  console.log(`Building the Umbra Xray sidecar for ${triple}`);
+  execFileSync("go", [
+    "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=",
+    "-o", join(dir, `xray-${triple}`), "./cmd/umbra-xray",
+  ], {
+    cwd: join(root, "native", "xraybridge"),
+    env: { ...process.env, GOOS: "darwin", GOARCH: arch, CGO_ENABLED: "0" },
+    stdio: "inherit",
+  });
+}
+
+async function fetchXray(triple, rulesOnly = false) {
   const asset = ASSETS[triple];
   if (!asset) throw new Error(`No Xray build for ${triple}. Known: ${Object.keys(ASSETS).join(", ")}`);
   const base = `https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}`;
@@ -133,12 +151,12 @@ async function fetchXray(triple) {
   const win = triple.includes("windows");
   const bin = files.get(win ? "xray.exe" : "xray");
   if (!bin) throw new Error(`xray binary not found in ${asset}`);
-  write(join(tauri, "binaries", `xray-${triple}${win ? ".exe" : ""}`), bin, 0o755);
+  if (!rulesOnly) write(join(tauri, "binaries", `xray-${triple}${win ? ".exe" : ""}`), bin, 0o755);
   // Fallback rule files in case the Loyalsoldier download fails
   return { geoip: files.get("geoip.dat"), geosite: files.get("geosite.dat") };
 }
 
-async function fetchGeo(fallback) {
+async function fetchGeo(fallback, macTarget) {
   console.log("\nRouting rules (Loyalsoldier/v2ray-rules-dat – better China lists)");
   const out = {};
   for (const name of ["geoip.dat", "geosite.dat"]) {
@@ -147,6 +165,7 @@ async function fetchGeo(fallback) {
       verify(dat, sum.toString("utf8").trim().split(/\s+/)[0], name);
       out[name] = dat;
     } catch (e) {
+      if (!fallback && macTarget) fallback = await fetchXray(macTarget, true);
       const fb = fallback?.[name.replace(".dat", "")];
       if (!fb) throw e;
       console.warn(`  ! ${e.message} – using the copy bundled with Xray`);
@@ -172,12 +191,14 @@ async function fetchWintun(triple) {
 async function main() {
   const triple = opt("--target") ?? process.env.TAURI_ENV_TARGET_TRIPLE ?? hostTriple();
   if (!triple) throw new Error("Couldn't detect the target platform – pass --target <rust-triple>");
+  const macTarget = triple.endsWith("-apple-darwin") && !flag("--geo-only") ? triple : undefined;
   let fallback;
   if (!flag("--geo-only")) {
-    fallback = await fetchXray(triple);
+    if (macTarget) buildMacCore(macTarget);
+    else fallback = await fetchXray(triple);
     if (triple.includes("windows")) await fetchWintun(triple);
   }
-  await fetchGeo(fallback);
+  await fetchGeo(fallback, macTarget);
   // Make sure the folders Tauri expects exist even when nothing else was fetched
   for (const d of [join(tauri, "binaries"), join(tauri, "resources", "core")]) if (!existsSync(d)) mkdirSync(d, { recursive: true });
   console.log("\nDone. You can now run `pnpm tauri dev` or `pnpm tauri build`.\n");

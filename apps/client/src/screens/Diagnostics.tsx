@@ -90,7 +90,7 @@ export function DiagnosticsRow({ caps }: { caps: EngineCapabilities }) {
       <Sheet open={open} onClose={() => { request.current++; setOpen(false); setConfirm(false); setPreview(""); }} title={title}>
         <div className="diagnostics">
           <strong>{start ? hint : "Find out when your VPN slows down or drops"}</strong>
-          <p>Records existing latency checks, network changes and reconnects for 24 hours. No websites, IP addresses, server names or credentials. The report stays here until you clear it. Nothing is sent automatically.</p>
+          <p>Records existing latency checks, whether the VPN was busy, connection mode, network changes and reconnects for 24 hours. No websites, IP addresses, server names or credentials. The report stays here until you clear it. Nothing is sent automatically.</p>
           {!start ? (
             <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void change(Date.now())}>Start 24-hour recording</button>
           ) : (

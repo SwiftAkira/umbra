@@ -97,6 +97,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: apps/client/native/xraybridge/go.mod
+          cache-dependency-path: apps/client/native/xraybridge/go.sum
       - name: Linux system libraries
         if: runner.os == 'Linux'
         run: |
@@ -117,7 +122,7 @@ jobs:
         run: cargo test --locked --manifest-path apps/client/src-tauri/Cargo.toml -p tauri-plugin-vpn
 
   go:
-    name: Mobile bridge · Go
+    name: Mobile bridge and Mac sidecar · Go
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -131,4 +136,4 @@ jobs:
           go-version-file: apps/client/native/xraybridge/go.mod
           cache-dependency-path: apps/client/native/xraybridge/go.sum
       - run: go vet ./...
-      - run: go test ./...
+      - run: go test -race ./...

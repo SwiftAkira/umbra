@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseShareLink } from "@umbra/xray-config";
-import { causeCode, DAY, readReport, record, recording, routeCode, setRecording } from "./diagnostics";
+import { causeCode, DAY, readReport, record, recording, routeCode, setRecording, transferInProgress } from "./diagnostics";
 import { serviceDiagnostics } from "./engine/tauri";
 import type { EngineCapabilities } from "./engine/types";
 
@@ -88,4 +88,52 @@ it("caps noisy histories and warns when native data or local storage is unavaila
   expect(report.length).toBeLessThan(5000);
   vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw Error("full"); });
   expect(record("UP")).toBe(false);
+});
+
+it("only marks transfers from a recent VPN sample, in either direction", () => {
+  const sample = { t: start, up: 65536, down: 0 };
+  expect(transferInProgress()).toBe(false);
+  expect(transferInProgress(sample)).toBe(true);
+  expect(transferInProgress({ ...sample, up: 0, down: 65536 })).toBe(true);
+  expect(transferInProgress({ ...sample, up: 65535 })).toBe(false);
+  expect(transferInProgress({ ...sample, t: start + 1 })).toBe(false);
+  vi.setSystemTime(start + 2000);
+  expect(transferInProgress(sample)).toBe(false);
+});
+
+it("compares the same workload on both settings without counting any probe twice", async () => {
+  await setRecording(mac, start);
+  record("ROUTE", 2);
+  record("CHECK", 30);
+  record("BUSY_CHECK", 1000);
+  record("BUSY_CHECK", -1);
+  record("ADAPTIVE");
+  record("BUSY_CHECK", 200);
+  record("BUSY_BACKUP", 150);
+  record("CHECK", 40);
+  const report = await readReport(mac);
+  expect(report).toContain("6 checks, 1 failed, 1 saved by backup");
+  expect(report).toContain("App / Stealth+ — 3 checks");
+  expect(report).toContain("App / Stealth+ (adaptive) — 3 checks");
+  expect(report).toContain("At ≥64 KiB/s before check — 2 checks, 1 failed, 0 saved by backup, primary ms p50/p95/max 1000/1000/1000");
+  expect(report).toContain("At ≥64 KiB/s before check — 2 checks, 0 failed, 1 saved by backup, primary ms p50/p95/max 200/200/200");
+});
+
+it("separates checks on adaptive and fallback routes, with no free-form traffic metadata", async () => {
+  await setRecording(mac, start);
+  record("ROUTE", 2);
+  record("ADAPTIVE");
+  record("RESERVE_USED");
+  record("CHECK", 400);
+  record("COOLDOWN", 2);
+  record("FALLBACK");
+  record("CHECK", 500);
+  record("UP", 1500);
+  record("CHECK", 600);
+  const report = await readReport(mac);
+  expect(report).toContain("App / Stealth+ (adaptive) — 1 check");
+  expect(report).toContain("App / Stealth+ (standard after fallback) — 1 check");
+  expect(report).toContain("App / Stealth+ — 1 check");
+  expect(report).toContain("RESERVE_USED=1");
+  expect(report).toContain("COOLDOWN 2");
 });

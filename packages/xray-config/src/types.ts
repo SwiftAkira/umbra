@@ -107,6 +107,8 @@ export interface BuildOptions {
   target: ConfigTarget;
   /** Lets the builder use OS-specific TUN options (Windows leak protection, Linux DNS) */
   platform?: ClientPlatform;
+  /** Opt in to Umbra's native Stealth+ connection scheduler on supported clients. */
+  adaptiveConnections?: boolean;
   routing: RoutingMode;
   blockAds: boolean;
   ports: LocalPorts;

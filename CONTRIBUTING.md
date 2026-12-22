@@ -10,7 +10,7 @@ Thanks for helping! Bug reports, docs fixes, translations and code are all welco
 
 ## Set up
 
-You need Node 22, pnpm 10 and Rust (stable). Go 1.26+ only for the mobile bridge.
+You need Node 22, pnpm 10 and Rust (stable). Go 1.27+ builds the mobile bridge and the macOS sidecar.
 
 ```bash
 pnpm install
@@ -29,6 +29,7 @@ XRAY_BIN=apps/client/src-tauri/binaries/xray-<your-triple> \
 XRAY_LOCATION_ASSET=apps/client/src-tauri/resources/core pnpm test   # configs checked by real Xray
 apps/server/test/e2e.sh                                              # if you touched the server or config builder
 (cd apps/client/src-tauri && cargo check)                            # if you touched Rust
+(cd apps/client/native/xraybridge && go test -race ./...)             # mobile and macOS transport
 ```
 
 CI runs all of this plus builds every app (macOS, Windows, Linux, Android, iOS) on every push, so

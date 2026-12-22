@@ -167,6 +167,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: apps/client/native/xraybridge/go.mod
+          cache-dependency-path: apps/client/native/xraybridge/go.sum
       - name: Linux system libraries
         if: runner.os == 'Linux'
         run: |

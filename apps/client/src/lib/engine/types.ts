@@ -62,6 +62,14 @@ export interface TrafficCounter {
   downlink: number;
 }
 
+/** Per-server decisions, separate from byte counters. No individual traffic records. */
+export interface AdaptiveCounters {
+  shared: number;
+  reserved: number;
+  cooldowns: number;
+  fallback: number;
+}
+
 export interface ObservatoryEntry {
   alive: boolean;
   delay: number;
@@ -73,6 +81,7 @@ export interface XrayMetrics {
   stats?: {
     inbound?: Record<string, TrafficCounter>;
     outbound?: Record<string, TrafficCounter>;
+    adaptive?: Record<string, AdaptiveCounters>;
   };
   observatory?: Record<string, ObservatoryEntry>;
 }

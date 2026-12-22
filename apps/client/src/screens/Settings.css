@@ -17,6 +17,30 @@
   margin-left: 50px;
 }
 
+.adaptive-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.adaptive-apply.btn {
+  display: flex;
+  margin-top: 9px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  padding-inline: 10px;
+}
+
+.adaptive-counts {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Keep the small button aligned with the switch and give it a full touch target. */
 .haptic-preview { position: relative; }
 .haptic-preview::before { content: ""; position: absolute; inset: -7px 0; }

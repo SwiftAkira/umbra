@@ -30,6 +30,18 @@ pub fn checked_config(config: &str, mode: TunnelMode) -> Result<String, String> 
         }
     }
 
+    // A reference to an existing Stealth+ proxy, never another config or
+    // handler. Match in builder order so duplicate tags cannot be supplied.
+    if let Some(plan) = named(obj, "umbraAdaptive") {
+        let mut proxies = sections(obj, "outbounds").enumerate();
+        let tags = plan.as_array().ok_or("Invalid adaptive connection selection")?;
+        if tags.is_empty() || !tags.iter().all(|tag| {
+            proxies.any(|(i, o)| tag == &o["tag"] && o["tag"] == format!("proxy-{i}") && supports_adaptive(o))
+        }) {
+            return Err("Invalid adaptive connection selection".into());
+        }
+    }
+
     // Logs go to the app (stdout), never to a file: only the level is taken from the config
     let level = named(obj, "log")
         .and_then(|l| l.as_object())
@@ -71,6 +83,19 @@ pub fn checked_config(config: &str, mode: TunnelMode) -> Result<String, String> 
     }
 
     serde_json::to_string(&root).map_err(|e| e.to_string())
+}
+
+fn supports_adaptive(proxy: &Value) -> bool {
+    let stream = &proxy["streamSettings"];
+    let xhttp = &stream["xhttpSettings"];
+    proxy["protocol"] == "vless"
+        && proxy["settings"]["encryption"] == "none"
+        && stream["network"] == "xhttp"
+        && stream["security"] == "reality"
+        && xhttp.is_object()
+        && xhttp.get("extra").is_none()
+        && xhttp.get("downloadSettings").is_none()
+        && xhttp.get("mode").map_or(true, |m| m == "auto" || m == "stream-one")
 }
 
 /// A setting by name the way Xray finds it: without regard to case
@@ -154,6 +179,29 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_connections_can_only_reference_an_existing_standard_stealth_plus_proxy() {
+        let mut cfg = base(TunnelMode::Tun);
+        cfg["outbounds"][0]["settings"]["encryption"] = json!("none");
+        cfg["umbraAdaptive"] = json!(["proxy-0"]);
+        assert!(check(&cfg, TunnelMode::Tun).is_err()); // custom XHTTP extra
+        for mode in ["packet-up", "stream-up", "other"] {
+            cfg["outbounds"][0]["streamSettings"]["xhttpSettings"] = json!({"mode":mode});
+            assert!(check(&cfg, TunnelMode::Tun).is_err());
+        }
+        for mode in ["auto", "stream-one"] {
+            cfg["outbounds"][0]["streamSettings"]["xhttpSettings"] = json!({"mode":mode});
+            assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        }
+        cfg["outbounds"][0]["streamSettings"]["xhttpSettings"] = json!({"path":"/p"});
+        assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        for plan in [json!({}), json!([]), json!(["direct"]), json!(["proxy-9"]),
+                     json!(["proxy-0","proxy-0"]), json!([{"tag":"proxy-0"}])] {
+            cfg["umbraAdaptive"] = plan;
+            assert!(check(&cfg, TunnelMode::Tun).is_err());
+        }
+    }
+
+    #[test]
     fn the_apps_own_configs_pass_unchanged_but_for_the_log() {
         for mode in [TunnelMode::Proxy, TunnelMode::Tun] {
             let cfg = base(mode);
@@ -176,7 +224,7 @@ mod tests {
             let cfg = &entry["config"];
             let out = check(cfg, mode).unwrap_or_else(|e| panic!("config {i} was refused: {e}"));
             // Nothing but the log section is touched
-            for section in ["dns", "inbounds", "outbounds", "routing", "stats", "policy", "metrics", "observatory"] {
+            for section in ["dns", "inbounds", "outbounds", "routing", "stats", "policy", "metrics", "observatory", "umbraAdaptive"] {
                 assert_eq!(out.get(section), cfg.get(section), "config {i}, {section}");
             }
             assert_eq!(out["log"]["loglevel"], cfg["log"]["loglevel"]);

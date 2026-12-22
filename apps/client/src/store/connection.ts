@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import { causeCode, record, recording, routeCode } from "../lib/diagnostics";
+import { causeCode, record, recording, routeCode, transferInProgress } from "../lib/diagnostics";
 import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
-import { engine, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
+import { engine, type AdaptiveCounters, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
 import { onboardingServers } from "../lib/account/onboarding";
 import { crackdownOn, noneAlive, stealthiest } from "../lib/account/crackdown";
@@ -48,6 +48,9 @@ interface ConnectionState {
   /** In automatic mode: which server Xray is currently using */
   activeTag: string | null;
   sessionServers: SessionServer[];
+  /** The live core can differ from the switch until the next connection. */
+  adaptive: "off" | "checking" | "ready" | "active" | "fallback" | null;
+  adaptiveCounters: AdaptiveCounters | null;
   /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
   purpose: "normal" | "onboarding";
   /** Crackdown mode left the less stealthy ways in out of this connection (see lib/account/crackdown) */
@@ -81,6 +84,8 @@ const initialLive = {
   exit: null,
   exitLoading: false,
   activeTag: null,
+  adaptive: null,
+  adaptiveCounters: null,
 };
 
 export const useConnection = create<ConnectionState>()(() => ({
@@ -112,6 +117,15 @@ function recordMode() {
   record(st.routing === "smart" ? "SMART" : "GLOBAL");
   record(get().caps?.mobile || st.tunnelMode === "tun" ? "TUN" : "PROXY");
   recordRoute();
+  recordAdaptive();
+}
+
+function recordAdaptive() {
+  const { adaptive, adaptiveCounters } = get();
+  if (adaptive === "active" || adaptive === "fallback" || adaptive === "ready") {
+    record(adaptive === "active" ? "ADAPTIVE" : adaptive === "fallback" ? "FALLBACK" : "STANDBY");
+    if (adaptive === "active" && adaptiveCounters?.reserved) record("RESERVE_USED");
+  }
 }
 
 /** Also works when recording starts in the middle of a long session. */
@@ -206,6 +220,29 @@ function pickActive(m: XrayMetrics | null): string | null {
   return best?.tag ?? null;
 }
 
+// Android can reattach to a service that kept running while the UI was gone.
+// Read the applied mode from the same metrics as traffic, never from the saved switch.
+function updateAdaptive(stats: NonNullable<XrayMetrics["stats"]>) {
+  const s = get();
+  if (s.caps?.platform !== "android" && s.caps?.platform !== "macos") return;
+  const tag = s.sessionServers.length === 1 ? s.sessionServers[0]?.tag : s.activeTag;
+  const current = tag ? stats.adaptive?.[tag] : undefined;
+  const previous = s.adaptiveCounters;
+  if (current && ![current.shared, current.reserved, current.cooldowns, current.fallback]
+    .every((n) => Number.isSafeInteger(n) && n >= 0)) return;
+
+  let mode: ConnectionState["adaptive"] = "off";
+  if (current) mode = current.fallback ? "fallback" : "active";
+  else if (stats.adaptive && Object.keys(stats.adaptive).length) mode = "ready";
+  else if (s.adaptive && s.adaptive !== "off") mode = "fallback";
+  if (s.adaptive === mode && previous?.shared === current?.shared && previous?.reserved === current?.reserved
+    && previous?.cooldowns === current?.cooldowns) return;
+  set({ adaptive: mode, adaptiveCounters: current ?? null });
+  if (mode !== s.adaptive) recordAdaptive();
+  else if (current?.reserved && !previous?.reserved) record("RESERVE_USED");
+  if (current?.cooldowns && current.cooldowns !== previous?.cooldowns) record("COOLDOWN", current.cooldowns);
+}
+
 async function statsTick() {
   if (statsBusy) return;
   const id = generation;
@@ -280,6 +317,7 @@ async function sampleStats(id: number) {
     }
   }
   if (!m?.stats?.outbound || !Object.keys(m.stats.outbound).some((tag) => tag.startsWith(TAGS.proxyPrefix))) return;
+  updateAdaptive(m.stats);
   const now = performance.now();
   const cur = sumProxy(m);
   if (last && !m.stats.outbound[TAGS.direct]) cur.direct = last.direct;
@@ -332,6 +370,7 @@ async function pingTick() {
   const id = generation;
   pinging = true;
   const tag = get().activeTag;
+  const busy = transferInProgress(get().samples.at(-1));
   let ms: number;
   let backup = false;
   try {
@@ -352,7 +391,8 @@ async function pingTick() {
   if (id !== generation) return;
   const s = get();
   if (s.state !== "connected" || tag !== s.activeTag) return;
-  record(backup ? "BACKUP" : "CHECK", ms);
+  const check = backup ? "BACKUP" : "CHECK";
+  record(busy ? `BUSY_${check}` : check, ms);
   const latencyHistory = [...s.latencyHistory, ms].slice(-30);
   if (ms >= 0) {
     pingFails = repairs = 0;
@@ -616,23 +656,25 @@ async function startConnection(opts: ConnectOptions) {
   const attempt = performance.now();
   record(opts.wide ? "WIDEN" : opts.recovery ? "REPAIR" : s.state === "connected" ? "REPLACE" : "START");
   let config: string;
+  let adaptive: boolean;
   try {
-    config = JSON.stringify(
-      buildClientConfig({
-        profiles: list.map((x) => x.profile),
-        target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
-        platform: s.caps?.platform,
-        routing: st.routing,
-        directSites: texts(st.directSites),
-        proxySites: texts(st.proxySites),
-        blockAds: st.blockAds,
-        ports: st.ports,
-        allowLan: st.allowLan,
-        remoteDns: st.remoteDns,
-        domesticDns: st.domesticDns,
-        logLevel: st.logLevel,
-      }),
-    );
+    const built = buildClientConfig({
+      profiles: list.map((x) => x.profile),
+      target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
+      platform: s.caps?.platform,
+      adaptiveConnections: purpose === "normal" && st.adaptiveConnections,
+      routing: st.routing,
+      directSites: texts(st.directSites),
+      proxySites: texts(st.proxySites),
+      blockAds: st.blockAds,
+      ports: st.ports,
+      allowLan: st.allowLan,
+      remoteDns: st.remoteDns,
+      domesticDns: st.domesticDns,
+      logLevel: st.logLevel,
+    });
+    adaptive = !!built.umbraAdaptive;
+    config = JSON.stringify(built);
   } catch (e) {
     record("FAIL", causeCode(e));
     if (s.state === "connecting" && applyPending) await disconnect();
@@ -655,6 +697,7 @@ async function startConnection(opts: ConnectOptions) {
     since: null,
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
     purpose,
+    adaptive: adaptive ? "checking" : "off",
     narrowed: list.length < chosen.length,
     attemptAt: Date.now(),
   });

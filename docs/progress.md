@@ -3,7 +3,7 @@
 Working notes for turning Umbra into a paid service. Read this first when picking the work back
 up; update it whenever something is done or decided. Newest status at the top of each list.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
 ## The goal
 
@@ -49,6 +49,22 @@ Sell Umbra while keeping what makes it work: it gets through the Great Firewall.
 | Routing lists (geodata) | The apps bundle a **pinned** Loyalsoldier release (`GEO_RELEASE` in fetch-core.mjs), checked by its published SHA-256, not `latest`. Move on by comparing `geosite:cn` of the new release with the pinned one | `latest` broke on 17 December 2026: `geosite:cn` lost ~690 China CDN entries (App Store, Steam…) |
 
 ## Done
+
+- **Adaptive connections** (22 December 2026, experimental). Off by default under
+  Settings → Connection on Android and macOS in both Simple and Expert. A change
+  waits for the next connection unless the user chooses **Reconnect now**.
+  - On compatible Stealth+ profiles, schedule new streams across three shared
+    pools and a fourth for likely small requests under load. Keep the original
+    Xray handler for automatic fallback. Leave automatic route selection, site
+    rules, app exclusions and other transports intact. No server update.
+  - The Mac sidecar now builds with Go from the mobile bridge's pinned Xray
+    dependency. See [the bridge notes](../apps/client/native/xraybridge/README.md)
+    for thresholds, local counters, limitations and the loopback tests.
+  - The opt-in report separates app checks by mode and shows the subset
+    taken during VPN transfers of at least 64 KiB/s. It adds no network probes.
+  - Before release, compare on and off on real hardware. Check uploads on slow
+    Wi-Fi, network changes with Android locked, Mac approval and sleep/wake.
+    Confirm the reserve is used and that disabling restores standard behavior.
 
 - **Connection diagnostics** (21 December 2026). In Settings → About, choose Connection
   diagnostics → Start 24-hour recording. Works in either mode, even mid-session. Mark a

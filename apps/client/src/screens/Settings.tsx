@@ -1,4 +1,4 @@
-import { validDns } from "@umbra/xray-config";
+import { supportsAdaptiveConnections, validDns } from "@umbra/xray-config";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Ban,
@@ -16,10 +16,11 @@ import {
   Scale,
   ScrollText,
   Vibrate,
+  Waypoints,
   Wifi,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Card, Row, Segmented, Sheet, Toggle } from "../components/ui";
+import { Card, Pill, Row, Segmented, Sheet, Toggle } from "../components/ui";
 import { engine } from "../lib/engine";
 import { reconnectIfConnected, useConnection } from "../store/connection";
 import { DEFAULT_API, setApiAddress, useAccount, validApiAddress } from "../store/account";
@@ -31,6 +32,7 @@ import { relativeTime } from "../lib/format";
 import { PUBLIC_REPO } from "../lib/publicRepo";
 import { DEFAULT_SETTINGS, useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
+import { activeServers, useServers } from "../store/servers";
 import "./Settings.css";
 import { haptic, hapticsAvailable } from "../lib/haptics";
 
@@ -119,6 +121,57 @@ function NumberField({ value, onCommit, label }: { value: number; onCommit: (v: 
         else setV(String(value));
       }}
     />
+  );
+}
+
+function AdaptiveConnectionsRow() {
+  const enabled = useSettings((s) => s.adaptiveConnections === true);
+  const expert = useSettings((s) => s.expert);
+  const connected = useConnection((s) => s.state === "connected" && s.purpose === "normal");
+  const mode = useConnection((s) => s.adaptive);
+  const counters = useConnection((s) => s.adaptiveCounters);
+  const compatible = useServers((s) => activeServers(s.servers, s.selected).some(({ profile }) => supportsAdaptiveConnections(profile)));
+  const applied = mode !== null && mode !== "off";
+  const pending = connected && mode !== null && (enabled ? compatible && !applied : applied);
+  const total = counters ? counters.shared + counters.reserved : 0;
+
+  let hint = "Try up to four Stealth+ connections to reduce delays during transfers.";
+  if (pending) {
+    hint = `Turns ${enabled ? "on" : "off"} next time you connect. Reconnecting now briefly interrupts the VPN.`;
+  } else if (enabled) {
+    if (connected && (mode === "checking" || !mode)) hint = "Checking the current connection…";
+    else if (connected && mode === "fallback") hint = "Using standard connections for this session. Umbra will try again next time.";
+    else if (connected && mode === "active") hint = "Active on Stealth+. One connection is reserved for small requests under load.";
+    else if (connected && mode === "ready") hint = "Ready when Umbra selects a compatible Stealth+ server.";
+    else if (!compatible) hint = "Saved for Stealth+. Your current selection uses standard connections.";
+    else hint = "Ready for Stealth+. Umbra will use up to four connections as needed.";
+  }
+
+  return (
+    <Row
+      icon={<Waypoints size={17} />}
+      title={<span className="adaptive-title">Adaptive connections <Pill>Experimental</Pill></span>}
+      hint={
+        <>
+          <span id="adaptive-hint" aria-live="polite">{hint}</span>
+          {pending && (
+            <button type="button" className="btn btn--ghost btn--sm adaptive-apply"
+              onClick={() => { haptic("selection"); void reconnectIfConnected(); }}>
+              <RefreshCw size={14} aria-hidden /> Reconnect now
+            </button>
+          )}
+          {expert && !pending && connected && counters && total > 0 && (
+            <span className="adaptive-counts">
+              {counters.reserved} of {total} streams used the reserve
+              {counters.cooldowns > 0 && ` · ${counters.cooldowns} cooldown${counters.cooldowns === 1 ? "" : "s"}`}
+            </span>
+          )}
+        </>
+      }
+    >
+      <Toggle label="Adaptive connections (experimental)" describedBy="adaptive-hint" checked={enabled}
+        onChange={(adaptiveConnections) => useSettings.getState().set({ adaptiveConnections })} />
+    </Row>
   );
 }
 
@@ -211,6 +264,7 @@ export function Settings() {
         <Row icon={<Ban size={17} />} title="Block ads & trackers">
           <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
         </Row>
+        {(caps?.platform === "android" || caps?.platform === "macos") && <AdaptiveConnectionsRow />}
         <Row icon={<Power size={17} />} title="Connect on startup">
           <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
         </Row>

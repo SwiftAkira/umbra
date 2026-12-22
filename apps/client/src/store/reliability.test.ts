@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LINKS } from "../../../../packages/xray-config/test/fixtures";
 import { engine, type HttpResult } from "../lib/engine";
 import { DEMO_LINKS } from "../lib/engine/mock";
 import * as feedback from "../lib/haptics";
@@ -45,6 +46,79 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   Reflect.deleteProperty(globalThis, "window");
+});
+
+it("stages the opt-in without disconnecting, preserves exclusions and restores the original config", async () => {
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  servers().select(added[0]!.id);
+  useSettings.getState().set({ excludedApps: ["com.tencent.mm"], directSites: ["direct.example"] });
+  expect(useSettings.getState().adaptiveConnections).toBe(false);
+  await connect();
+  const baseline = vi.mocked(engine.connect).mock.calls[0]![0];
+  expect(JSON.parse(baseline.config)).not.toHaveProperty("umbraAdaptive");
+  useSettings.getState().set({ adaptiveConnections: true });
+  expect(state().adaptive).toBe("off");
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  await reconnectIfConnected();
+  const next = vi.mocked(engine.connect).mock.calls[1]![0];
+  expect(next.excludedApps).toEqual(["com.tencent.mm"]);
+  expect(JSON.parse(next.config)).toEqual({ ...JSON.parse(baseline.config), umbraAdaptive: ["proxy-0"] });
+  expect(state().adaptive).toBe("checking");
+  useSettings.getState().set({ adaptiveConnections: false });
+  await reconnectIfConnected();
+  expect(vi.mocked(engine.connect).mock.calls[2]![0]).toEqual(baseline);
+  expect(engine.disconnect).not.toHaveBeenCalled();
+  useSettings.getState().set({ adaptiveConnections: true });
+  useSettings.getState().reset();
+  expect(useSettings.getState().adaptiveConnections).toBe(false);
+});
+
+it("tracks the selected Mac route and the native fallback without counting stream decisions as traffic", async () => {
+  mac();
+  servers().addFromText(LINKS.xhttpReality);
+  servers().select("auto");
+  useSettings.getState().set({ adaptiveConnections: true });
+  await connect();
+  const request = vi.mocked(engine.connect).mock.calls[0]![0];
+  expect(request).toMatchObject({ mode: "tun", macSession: true });
+  const cfg = JSON.parse(request.config);
+  const [tag] = cfg.umbraAdaptive;
+  const other = cfg.outbounds.find((o: { tag: string }) => o.tag.startsWith("proxy-") && o.tag !== tag).tag;
+  const sample = (active: string, uplink: number, fallback = 0) => ({
+    observatory: { [active]: { alive: true, delay: 50 } },
+    stats: { outbound: { [tag]: { uplink, downlink: 300 } },
+      adaptive: { [tag]: { shared: 5, reserved: 2, cooldowns: 1, fallback } } },
+  });
+  vi.mocked(engine.metrics).mockResolvedValueOnce(sample(other, 100))
+    .mockResolvedValueOnce(sample(tag, 200)).mockResolvedValueOnce(null).mockResolvedValueOnce(sample(tag, 350, 1));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(state().adaptive).toBe("ready");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(state().adaptive).toBe("active");
+  expect(state().adaptiveCounters?.reserved).toBe(2);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(state().adaptive).toBe("fallback");
+  expect(state().session.up).toBe(250);
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+});
+
+it("reports the Android service's applied mode on reattach and skips the experiment during sign-up", async () => {
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  servers().select(added[0]!.id);
+  vi.spyOn(engine, "metrics").mockResolvedValue({ stats: {
+    outbound: { "proxy-0": { uplink: 200, downlink: 300 } },
+    adaptive: { "proxy-0": { shared: 1, reserved: 0, cooldowns: 0, fallback: 0 } },
+  } });
+  await initEngine();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(state().adaptive).toBe("active");
+  expect(useSettings.getState().adaptiveConnections).toBe(false);
+  expect(engine.connect).not.toHaveBeenCalled();
+  vi.mocked(engine.status).mockResolvedValue({ state: "disconnected" });
+  await disconnect();
+  useSettings.getState().set({ adaptiveConnections: true });
+  await connect({ servers: added, purpose: "onboarding" });
+  expect(JSON.parse(vi.mocked(engine.connect).mock.calls[0]![0].config)).not.toHaveProperty("umbraAdaptive");
 });
 
 it("applies the newest server and app list once when startup finishes", async () => {

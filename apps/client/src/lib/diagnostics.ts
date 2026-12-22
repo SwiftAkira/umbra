@@ -13,7 +13,8 @@ const causes = ["unknown", "permission", "timeout", "port busy", "missing core",
 const links = ["offline", "wifi", "cellular", "wifi+cellular", "other", "wifi+other", "cellular+other", "wifi+cellular+other"];
 const kinds = [
   "START", "REPLACE", "UP", "ATTACHED", "FAIL", "DROP", "STOP", "STOP_FAILED", "REPAIR", "WIDEN",
-  "MARK", "ONLINE", "OFFLINE", "RESUME", "ROUTE", "CHECK", "BACKUP", "CHECK_ERROR",
+  "ADAPTIVE", "STANDBY", "FALLBACK", "RESERVE_USED", "COOLDOWN",
+  "MARK", "ONLINE", "OFFLINE", "RESUME", "ROUTE", "CHECK", "BACKUP", "BUSY_CHECK", "BUSY_BACKUP", "CHECK_ERROR",
   "SMART", "GLOBAL", "PROXY", "TUN", "CONNECTED", "DISCONNECTED", "CONNECTING", "DISCONNECTING", "ERROR",
   "LINKS", "WATCH_FAILED", "SERVICE_RESUME", "SERVICE_UP", "SERVICE_FAILED", "REVOKED", "SERVICE_STOP",
   "NATIVE_CHECK", "NATIVE_BACKUP", "NATIVE_ERROR", "RESTART", "RESTARTED", "RESTART_FAILED",
@@ -121,8 +122,18 @@ export async function readReport(caps: EngineCapabilities) {
   return summarize(events.sort((a, b) => a.t - b.t), start, end, platform + (caps.mock ? " preview" : ""), partial);
 }
 
-const check = (k: Kind) => k === "CHECK" || k === "NATIVE_CHECK" || k === "BACKUP" || k === "NATIVE_BACKUP";
-const backup = (k: Kind) => k === "BACKUP" || k === "NATIVE_BACKUP";
+// Use the last raw VPN traffic sample at probe start. A binary flag lets us
+// compare like workloads without recording byte counts or adding probes.
+const TRANSFER_KIB = 64;
+export function transferInProgress(sample?: { t: number; up: number; down: number }) {
+  if (!sample) return false;
+  const age = Date.now() - sample.t;
+  return age >= 0 && age < 2000 && sample.up + sample.down >= TRANSFER_KIB * 1024;
+}
+
+const busy = (k: Kind) => k === "BUSY_CHECK" || k === "BUSY_BACKUP";
+const backup = (k: Kind) => k === "BACKUP" || k === "NATIVE_BACKUP" || k === "BUSY_BACKUP";
+const check = (k: Kind) => k === "CHECK" || k === "NATIVE_CHECK" || k === "BUSY_CHECK" || backup(k);
 const elapsed = (ms: number) => [HOUR, 60_000, 1000].map((unit, i) =>
   String(Math.floor(ms / unit) % (i ? 60 : 100)).padStart(2, "0")).join(":");
 
@@ -149,13 +160,14 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
   const timeline: string[] = [];
   const markers: string[] = [];
   let route = "unknown";
+  let adaptive = "";
   let missed: number | undefined;
   let previous: Entry | undefined;
   for (const e of rows) {
     const { kind, value, t } = e;
     const time = elapsed(t - start);
     if (check(kind)) {
-      const source = kind.startsWith("NATIVE") ? "Android service" : "App / " + route;
+      const source = kind.startsWith("NATIVE") ? "Android service" : "App / " + route + adaptive;
       if (!groups.has(source)) groups.set(source, []);
       groups.get(source)!.push(e);
       if (available) {
@@ -174,6 +186,10 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
     }
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
     let detail = "";
+    if (kind === "UP" || kind === "ATTACHED" || kind === "STANDBY") adaptive = "";
+    if (kind === "ADAPTIVE") adaptive = " (adaptive)";
+    if (kind === "FALLBACK") adaptive = " (standard after fallback)";
+    if (kind === "COOLDOWN") detail = " " + value;
     if (kind === "ROUTE") {
       route = routes[value] ?? "unknown";
       detail = " " + route;
@@ -197,7 +213,11 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
       timeline.push(time + " " + kind + detail);
     }
   }
-  for (const [source, probes] of groups) lines.push(source + " — " + distribution(probes));
+  for (const [source, probes] of groups) {
+    lines.push(source + " — " + distribution(probes));
+    const transfers = probes.filter(e => busy(e.kind));
+    if (transfers.length) lines.push(`  At ≥${TRANSFER_KIB} KiB/s before check — ` + distribution(transfers));
+  }
   for (const [link, probes] of byLink) lines.push("Available " + link + " — " + distribution(probes));
   if (counts.size) lines.push([...counts].map(([k, n]) => k + "=" + n).join(" "));
   if (markers.length) lines.push("Problem marks (latest 12)", ...markers.slice(-12));

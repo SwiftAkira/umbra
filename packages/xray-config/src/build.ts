@@ -13,6 +13,14 @@ export class ConfigError extends Error {
 
 export const proxyTag = (i: number) => `${TAGS.proxyPrefix}-${i}`;
 
+/** Only the stock single-stream Stealth+ transport has been tested with independent pools. */
+export function supportsAdaptiveConnections(p: ProxyProfile) {
+  const t = p.transport;
+  return p.protocol === "vless" && p.security.type === "reality" && t.network === "xhttp"
+    && (!t.mode || t.mode === "auto" || t.mode === "stream-one") && !t.extra
+    && (!p.encryption || p.encryption === "none");
+}
+
 /**
  * XHTTP multiplexing (client side only, so it works with any server):
  * many connections share a few HTTP/2 connections, which blurs the
@@ -438,6 +446,13 @@ export function buildClientConfig(o: BuildOptions): Json {
   };
   // Desktop reads counters over HTTP; on phones the native bridge reads them in-process.
   if (o.target !== "mobile") config.metrics = { tag: "metrics", listen: `127.0.0.1:${o.ports.metrics}` };
+
+  // Keep the original handlers and routing intact. Only Umbra's native wrapper reads
+  // this list, after Xray has picked a server. Stock Xray safely ignores the marker.
+  if (o.adaptiveConnections === true && (o.platform === "android" || o.platform === "macos")) {
+    const tags = o.profiles.flatMap((p, i) => supportsAdaptiveConnections(p) ? [proxyTag(i)] : []);
+    if (tags.length) config.umbraAdaptive = tags;
+  }
 
   if (auto) {
     routing.balancers = [

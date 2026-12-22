@@ -234,6 +234,7 @@ pub(super) fn checked_tunnel(raw: &str) -> Result<String> {
         "policy",
         "metrics",
         "observatory",
+        "umbraAdaptive",
     ];
     if !v
         .as_object()

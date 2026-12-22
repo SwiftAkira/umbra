@@ -16,6 +16,8 @@ export interface SettingsState {
   /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
   tunnelMode: TunnelMode;
   macSession: boolean;
+  /** Experimental Stealth+ scheduling. Applies on the next connection. */
+  adaptiveConnections: boolean;
   blockAds: boolean;
   autoConnect: boolean;
   allowLan: boolean;
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   excludedApps: [] as string[],
   tunnelMode: "proxy" as TunnelMode,
   macSession: true,
+  adaptiveConnections: false,
   blockAds: true,
   autoConnect: false,
   allowLan: false,

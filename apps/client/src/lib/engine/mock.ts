@@ -34,11 +34,13 @@ export class MockEngine implements VpnEngine {
   private lastTick = 0;
   private burst = 0;
   private rate = 0;
+  private adaptiveTags: string[] = [];
   private outboundTags: string[] = ["proxy-0"];
   /** ?blocked: pretend this network blocks Umbra Cloud (only reachable through the tunnel) */
   private blocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("blocked");
   /** ?android: pretend to be the Android app (e.g. to choose apps that skip the VPN) */
   private android = typeof location !== "undefined" && new URLSearchParams(location.search).has("android");
+  private macos = typeof location !== "undefined" && new URLSearchParams(location.search).has("macos");
   /** For the browser tests: the apps the last connect let skip the VPN */
   lastExcludedApps: string[] = [];
 
@@ -46,7 +48,7 @@ export class MockEngine implements VpnEngine {
     const ua = navigator.userAgent.toLowerCase();
     const mobile = this.android || /android|iphone|ipad/.test(ua);
     return {
-      platform: this.android ? "android" : "web",
+      platform: this.android ? "android" : this.macos ? "macos" : "web",
       mobile,
       modes: mobile ? ["tun"] : ["proxy", "tun"],
       coreVersion: "26.11.9 (preview)",
@@ -60,9 +62,12 @@ export class MockEngine implements VpnEngine {
     document.documentElement.dataset.previewExcludedApps = this.lastExcludedApps.join(" ");
     try {
       const cfg = JSON.parse(req.config) as {
+        umbraAdaptive?: string[];
         outbounds?: { tag?: string; protocol?: string }[];
         routing?: { rules?: { domain?: string[]; outboundTag?: string; balancerTag?: string }[] };
       };
+      this.adaptiveTags = cfg.umbraAdaptive ?? [];
+      document.documentElement.dataset.previewAdaptive = this.adaptiveTags.join(" ");
       const proxies = (cfg.outbounds ?? []).filter((o) => (o.tag ?? "").startsWith("proxy"));
       const tags = proxies.map((o) => o.tag!);
       if (tags.length) this.outboundTags = tags;
@@ -124,7 +129,10 @@ export class MockEngine implements VpnEngine {
     this.outboundTags.forEach((tag, i) => {
       observatory[tag] = { alive: true, delay: Math.round(rand(70, 140) + i * 40), outbound_tag: tag };
     });
-    return { stats: { outbound }, observatory };
+    const adaptive = Object.fromEntries(this.adaptiveTags.map((tag) => [
+      tag, { shared: 0, reserved: 0, cooldowns: 0, fallback: 0 },
+    ]));
+    return { stats: { outbound, adaptive }, observatory };
   }
 
   async measureDelay() {
