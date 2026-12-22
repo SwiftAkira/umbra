@@ -1,9 +1,8 @@
-import { MotionConfig, motion } from "motion/react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { MotionConfig } from "motion/react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Aurora } from "./components/Aurora";
 import { Logo, Nav, UpdateBanner } from "./components/Nav";
 import { Toasts } from "./components/ui";
-import { useDitherReveal } from "./lib/dissolve";
 import { DEMO_LINKS, demoUsageDays } from "./lib/engine/mock";
 import { isTauri } from "./lib/engine/tauri";
 import { Home } from "./screens/Home";
@@ -26,6 +25,10 @@ export function App() {
   const screen = useUi((s) => s.screen);
   const state = useConnection((s) => s.state);
   const Screen = SCREENS[screen];
+  const main = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    main.current?.scrollTo({ top: 0, behavior: "auto" });
+  }, [screen]);
   const accent = useSettings((s) => s.accent);
 
   useEffect(() => {
@@ -61,13 +64,13 @@ export function App() {
         <Aurora state={state} />
         <div className="shell">
           <Nav />
-          <main className="main">
+          <main ref={main} className="main" id="main">
             <header className="mobile-top">
               <Logo />
             </header>
-            <ScreenView key={screen}>
+            <div className="screen" key={screen}>
               <Screen />
-            </ScreenView>
+            </div>
           </main>
         </div>
         <AddServerSheet />
@@ -76,25 +79,5 @@ export function App() {
         <Toasts />
       </div>
     </MotionConfig>
-  );
-}
-
-/**
- * Screens switch straight away: the new one rises a few pixels while its
- * content develops in through an ordered-dither pattern (~0.3 s).
- */
-function ScreenView({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useDitherReveal(ref);
-  return (
-    <motion.div
-      ref={ref}
-      className="screen"
-      initial={{ y: 6 }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-    >
-      {children}
-    </motion.div>
   );
 }

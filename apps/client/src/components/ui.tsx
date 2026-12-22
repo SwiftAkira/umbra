@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useDragControls, type PanInfo } from "motion/react";
-import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, Info, X } from "lucide-react";
 // Square flags, drawn for round crops (the 3:2 ones lose their edges in a circle)
 import * as Flags from "country-flag-icons/react/1x1";
 import { useEffect, useId, useRef, type ReactNode } from "react";
@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { useToasts } from "../store/toast";
 import "./ui.css";
 import { haptic } from "../lib/haptics";
+import { useMedia } from "../lib/media";
 import { closeOnBack } from "../lib/back";
 
 export const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
@@ -30,9 +31,9 @@ export function Card({
   return (
     <motion.section
       className={`card glass ${className}`}
-      initial={{ opacity: 0, y: 8 }}
+      initial={{ opacity: 0.5, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, delay: Math.min(delay, 0.3) * 0.35, ease: EASE_OUT }}
+      transition={{ duration: 0.22, delay: Math.min(delay, 0.3) * 0.3, ease: EASE_OUT }}
     >
       {(title || action) && (
         <header className="card__head">
@@ -67,11 +68,12 @@ export function Toggle({
       disabled={disabled}
       className={`toggle ${checked ? "toggle--on" : ""}`}
       onClick={() => {
-        haptic("light");
         onChange(!checked);
+        // Read the new preference so turning feedback on previews it, and off is silent.
+        haptic(checked ? "toggleOff" : "toggleOn");
       }}
     >
-      <motion.span className="toggle__knob" layout transition={SPRING} />
+      <span className="toggle__knob" />
     </button>
   );
 }
@@ -121,13 +123,17 @@ export function Sheet({
   onClose,
   title,
   children,
+  fullHeight = false,
 }: {
+  fullHeight?: boolean;
   open: boolean;
   onClose: () => void;
   title: ReactNode;
   children: ReactNode;
 }) {
   const drag = useDragControls();
+  const wide = useMedia("(min-width: 720px)");
+  const heading = useId();
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -140,9 +146,32 @@ export function Sheet({
   };
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeByKey();
+    const sheet = root.current;
+    if (!sheet) return;
+    const previous = document.activeElement;
+    if (!sheet.contains(previous)) sheet.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll(".sheet-root");
+      if (sheet !== dialogs[dialogs.length - 1]) return;
+      if (e.key === "Escape") closeByKey();
+      if (e.key !== "Tab") return;
+      const targets = Array.from(sheet.querySelectorAll<HTMLElement>(
+        "button:enabled, input:enabled, textarea:enabled, select:enabled, summary, a[href], [tabindex='0']",
+      )).filter(el => el.getClientRects().length);
+      const first = targets[0], last = targets.at(-1);
+      const current = document.activeElement;
+      if (current === sheet || !sheet.contains(current) || current === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (previous instanceof HTMLElement && (document.activeElement === document.body || sheet.contains(document.activeElement))) {
+        previous.focus({ preventScroll: true });
+      }
+    };
   }, [open]);
   useEffect(() => (open ? closeOnBack(closeByKey) : undefined), [open]);
 
@@ -155,32 +184,33 @@ export function Sheet({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <div ref={root} className="sheet-root" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+        <div ref={root} className="sheet-root" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={heading}>
           <motion.div
             className="sheet-scrim"
+            transition={{ duration: .18 }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
           />
           <motion.div
-            className="sheet glass"
-            initial={{ y: "100%", opacity: 0.6 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: "100%", opacity: 0.6 }}
-            transition={{ type: "spring", stiffness: 380, damping: 38 }}
-            drag="y"
+            className={`sheet glass ${fullHeight ? "sheet--full" : ""}`}
+            initial={wide ? { y: 12, scale: 0.97, opacity: 0 } : { y: "100%" }}
+            animate={{ y: 0, scale: 1, opacity: 1 }}
+            exit={wide
+              ? { y: 6, scale: 0.985, opacity: 0, transition: { duration: .14 } }
+              : { y: "100%", transition: { duration: .21, ease: [0.4, 0, 0.8, 0.3] } }}
+            transition={wide ? { duration: .24, ease: EASE_OUT } : { type: "spring", stiffness: 470, damping: 42 }}
+            drag={wide ? false : "y"}
             dragControls={drag}
             dragListener={false}
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0, bottom: 0.6 }}
             onDragEnd={onDragEnd}
           >
-            <div className="sheet__grab" onPointerDown={(e) => drag.start(e)}>
-              <span />
-            </div>
+            {!wide && <div className="sheet__grab" onPointerDown={(e) => drag.start(e)}><span /></div>}
             <header className="sheet__head">
-              <h2>{title}</h2>
+              <h2 id={heading}>{title}</h2>
               <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
                 <X size={18} />
               </button>
@@ -266,6 +296,7 @@ export function Row({
         <span className="row__title">{title}</span>
         {hint && <span className="row__hint">{hint}</span>}
       </span>
+      {onClick && !children && <ChevronRight className="row__more" size={17} aria-hidden />}
       {children && <span className="row__end">{children}</span>}
     </Tag>
   );

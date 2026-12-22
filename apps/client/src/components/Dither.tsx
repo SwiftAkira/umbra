@@ -1,9 +1,12 @@
+import type { MotionValue } from "motion/react";
 import { useEffect, useRef, type CSSProperties } from "react";
-import { register, type DitherTarget, type Field } from "../lib/dither";
+import { invalidate, register, type DitherTarget, type Field } from "../lib/dither";
 import "./Dither.css";
 
 interface CanvasProps {
   field: Field;
+  /** A direct manipulation can update faster than the idle frame rate. */
+  watch?: MotionValue<number>;
   cell?: number;
   colorVar?: string;
   alpha?: number;
@@ -15,6 +18,7 @@ interface CanvasProps {
 /** A canvas painted by an ordered-dither field. */
 export function DitherCanvas({
   field,
+  watch,
   cell = 3,
   colorVar = "--oat-rgb",
   alpha = 1,
@@ -36,7 +40,6 @@ export function DitherCanvas({
       alpha,
       fps,
       last: 0,
-      color: [236, 231, 220],
       colorAt: -1e9,
       visible: true,
     };
@@ -44,6 +47,10 @@ export function DitherCanvas({
     return register(tg);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => watch?.on("change", () => {
+    if (target.current) invalidate(target.current);
+  }), [watch]);
 
   // Live-update without re-registering
   useEffect(() => {
@@ -57,7 +64,7 @@ export function DitherCanvas({
       tg.colorVar = colorVar;
       tg.colorAt = -1e9;
     }
-    tg.last = 0;
+    invalidate(tg);
   }, [field, alpha, fps, cell, colorVar]);
 
   return <canvas ref={ref} className={`dither ${className}`} style={style} aria-hidden />;
@@ -68,11 +75,13 @@ export function DitherCanvas({
 /**
  * Skeleton loader: a soft band of dithered "ink" sweeps across the shape.
  */
-const skeletonField: Field = (x, y, t, aspect) => {
+const skeletonField: Field = (t, aspect) => {
   const phase = ((t * 0.55) % 1.7) - 0.35;
-  const dx = (x - phase) * Math.min(aspect, 6);
-  const band = Math.exp(-(dx * dx) / 0.6);
-  return 0.14 + 0.5 * band + 0.06 * Math.sin(y * 6 + x * 3);
+  return (x, y) => {
+    const dx = (x - phase) * Math.min(aspect, 6);
+    const band = Math.exp(-(dx * dx) / 0.6);
+    return 0.14 + 0.5 * band + 0.06 * Math.sin(y * 6 + x * 3);
+  };
 };
 
 export function DitherSkeleton({

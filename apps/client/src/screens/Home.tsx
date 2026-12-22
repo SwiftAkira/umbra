@@ -1,15 +1,15 @@
-import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, ShieldHalf, Sparkles, Timer } from "lucide-react";
+import { motion } from "motion/react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Clock, Eye, EyeOff, Gauge, Layers, ShieldHalf, Signal, SignalHigh, SignalLow, SignalMedium, Sparkles, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { describeProfile, stripFlag } from "@umbra/xray-config";
-import { AnimatedValue } from "../components/AnimatedValue";
+import { AnimatedAmount, AnimatedValue } from "../components/AnimatedValue";
 import { ThroughputChart } from "../components/Charts";
 import { DitherSkeleton } from "../components/Dither";
 import { Eclipse, type EclipseView } from "../components/Eclipse";
-import { Card, EASE_OUT, Flag, Pill } from "../components/ui";
+import { Card, Flag, Pill } from "../components/ui";
 import { readClipboard } from "../lib/clipboard";
-import { formatBytes, formatDuration, gradeLatency, LATENCY_LABEL, maskIp, splitBytes, splitSpeed } from "../lib/format";
-import { haptic } from "../lib/haptics";
+import { formatBytes, formatDuration, formatDurationWords, gradeLatency, LATENCY_LABEL, maskIp } from "../lib/format";
+import { scrollBehavior, useMedia } from "../lib/media";
 import type { ExitInfo } from "../lib/exitInfo";
 import { crackdownOn, crackdownSentence } from "../lib/account/crackdown";
 import { useCrackdown } from "../store/crackdown";
@@ -36,6 +36,7 @@ function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!active) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [active]);
@@ -63,20 +64,9 @@ function Hero() {
   const title = view === "empty" && cloud ? "Get started" : view === "connected" && signup ? "Sign-up connection" : TITLE[view];
   return (
     <div className={`hero hero--${view}`}>
-      <Eclipse view={view} onConnect={() => void connect()} onDisconnect={() => void disconnect()} />
-      <div className="hero__status">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.h1
-            key={title}
-            className={`hero__title hero__title--${view}`}
-            initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -10, filter: "blur(6px)" }}
-            transition={{ duration: 0.32, ease: EASE_OUT }}
-          >
-            {title}
-          </motion.h1>
-        </AnimatePresence>
+      <Eclipse view={view} onConnect={() => void connect({ feedback: true })} onDisconnect={() => void disconnect()} />
+      <div className="hero__status" aria-live="polite" aria-atomic="true">
+        <h1 key={title} className={`hero__title hero__title--${view}`}>{title}</h1>
         <Whereabouts view={view} />
       </div>
       {view === "empty" ? (
@@ -105,13 +95,14 @@ function CrackdownNote() {
   );
 }
 
-const place = (x: ExitInfo) => [x.city, x.country].filter(Boolean).join(", ") || x.ip;
+const place = (x: ExitInfo, hide: boolean) => [x.city, x.country].filter(Boolean).join(", ") || (hide ? maskIp(x.ip) : x.ip);
 
 /** Where websites think you are: your real place when unprotected, the server's when protected */
 function Whereabouts({ view }: { view: EclipseView }) {
   const exit = useConnection((s) => s.exit);
   const here = useConnection((s) => s.here);
   const loading = useConnection((s) => s.exitLoading);
+  const hide = useSettings((s) => s.hideIp);
   const error = useConnection((s) => s.error);
   const cloud = useAccount((s) => s.apiUrl.trim() !== "");
   const signup = useConnection((s) => s.purpose === "onboarding");
@@ -137,44 +128,38 @@ function Whereabouts({ view }: { view: EclipseView }) {
     );
   } else if (view === "unreachable") {
     key = "unreachable";
-    content = <span className="where__note where__note--bad">Nothing gets through the VPN. Is the server on, and can this network reach it?</span>;
+    content = <span className="where__note where__note--bad">No traffic is getting through. Umbra is trying again.</span>;
   } else if (view === "error") {
     key = `error-${error}`;
     content = <span className="where__note where__note--bad">{error ?? "Something went wrong."}</span>;
   } else {
     const protectedNow = view === "connected";
-    const info = protectedNow ? exit : view === "connecting" ? null : here;
+    const busy = view === "connecting" || view === "disconnecting";
+    const info = protectedNow ? exit : busy ? null : here;
     key = info ? `${protectedNow ? "out" : "here"}-${info.ip}` : protectedNow && loading ? "loading" : view;
+    const checking = protectedNow && loading && !info;
+    const label = view === "connecting" ? "Contacting your server…"
+      : view === "disconnecting" ? "Closing the connection…"
+      : checking || info?.city || info?.country ? "Websites see you in"
+      : info ? "The address websites see"
+      : protectedNow ? "Websites see your VPN address" : "Websites see your real address";
     content = (
       <span className={`where ${protectedNow ? "where--safe" : "where--exposed"}`}>
-        <span className="where__label">{view === "connecting" ? "Moving you to your server…" : "Websites see you in"}</span>
-        {view === "connecting" ? null : info ? (
+        <span className="where__label">{label}</span>
+        {info && (
           <span className="where__place">
-            <Flag code={info.countryCode} size={18} />
-            {place(info)}
+            {info.countryCode && <Flag code={info.countryCode} size={19} />}
+            {place(info, hide)}
           </span>
-        ) : protectedNow && loading ? (
-          <DitherSkeleton width={140} height={16} radius={5} />
-        ) : (
-          <span className="where__place where__place--unknown">{protectedNow ? "your server's location" : "your real location"}</span>
         )}
+        {checking && <DitherSkeleton width={140} height={16} radius={5} />}
       </span>
     );
   }
 
   return (
     <div className="hero__where">
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={key}
-          initial={{ opacity: 0, y: 6, filter: "blur(4px)" }}
-          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-          exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
-          transition={{ duration: 0.3, ease: EASE_OUT }}
-        >
-          {content}
-        </motion.div>
-      </AnimatePresence>
+      <div className="where-content" key={key}>{content}</div>
     </div>
   );
 }
@@ -188,72 +173,35 @@ function Vitals({ view }: { view: EclipseView }) {
   // Unreachable: nothing really moves, so no speeds; it switches back by itself
   const on = view === "connected";
   const now = useNow(on && expert);
-  // Simple: no numbers at all, just a word on what to do (nothing, once connected)
-  if (!expert) {
-    const hint =
-      view === "connecting"
-        ? "Connecting…"
-        : view === "unreachable"
-          ? "Trying again by itself"
-          : view === "disconnected" || view === "error"
-            ? "Tap to connect"
-            : null;
+  const click = useMedia("(hover: hover) and (pointer: fine)") ? "Click" : "Tap";
+  if (!on || !expert) {
+    const hint = view === "connecting" ? `${click} to cancel`
+      : view === "disconnecting" ? null
+      : view === "unreachable" ? "Choose another server below"
+      : on ? `${click} to disconnect`
+      : view === "error" ? `${click} to try again`
+      : expert ? `${click} the sun or slide the moon across it` : `${click} to connect`;
     return (
-      <div className="vitals-wrap vitals-wrap--simple">
-        <AnimatePresence mode="wait" initial={false}>
-          {hint && (
-            <motion.p key={hint} className="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
-              {hint}
-            </motion.p>
-          )}
-        </AnimatePresence>
+      <div className={`vitals-wrap ${expert ? "" : "vitals-wrap--simple"}`}>
+        {hint && (view === "unreachable"
+          ? <p className="hint">{hint}</p>
+          : <label key={hint} className="hint" htmlFor="connection-toggle">{hint}</label>)}
       </div>
     );
   }
-
   return (
     <div className="vitals-wrap">
-      <AnimatePresence mode="wait" initial={false}>
-        {on ? (
-          <motion.div
-            key="on"
-            className="vitals"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.35, ease: EASE_OUT }}
-          >
-            <Vital icon={<ArrowDown size={14} strokeWidth={2.4} />} label="Download" tone="down">
-              <AnimatedValue className="vital__num" value={down} format={(v) => splitSpeed(v).value} />
-              <AnimatedValue className="vital__unit" value={down} format={(v) => splitSpeed(v).unit} stiffness={400} />
-            </Vital>
-            <Vital icon={<ArrowUp size={14} strokeWidth={2.4} />} label="Upload" tone="up">
-              <AnimatedValue className="vital__num" value={up} format={(v) => splitSpeed(v).value} />
-              <AnimatedValue className="vital__unit" value={up} format={(v) => splitSpeed(v).unit} stiffness={400} />
-            </Vital>
-            <Vital icon={<Timer size={14} strokeWidth={2.2} />} label="Protected for" tone="time">
-              <span className="vital__num vital__num--time">{since ? formatDuration(now - since) : "00:00"}</span>
-            </Vital>
-          </motion.div>
-        ) : (
-          <motion.p
-            key={view}
-            className="hint"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
-          >
-            {view === "connecting"
-              ? "Finding the fastest way through"
-              : view === "disconnecting"
-                ? "Stepping out of the shadow"
-                : view === "unreachable"
-                  ? "Umbra keeps trying, and picks up again by itself"
-                  : "Tap the sun, or slide the moon across it"}
-          </motion.p>
-        )}
-      </AnimatePresence>
+      <div className="vitals">
+        <Vital icon={<ArrowDown size={15} strokeWidth={2.2} />} label="Download" tone="down">
+          <AnimatedAmount value={down} rate className="vital__num" unitClassName="vital__unit" />
+        </Vital>
+        <Vital icon={<ArrowUp size={15} strokeWidth={2.2} />} label="Upload" tone="up">
+          <AnimatedAmount value={up} rate className="vital__num" unitClassName="vital__unit" />
+        </Vital>
+        <Vital icon={<Timer size={14} />} label="Duration" tone="time">
+          <span className="vital__num vital__num--time">{since ? formatDuration(now - since) : "00:00"}</span>
+        </Vital>
+      </div>
     </div>
   );
 }
@@ -290,52 +238,58 @@ function Route({ view }: { view: EclipseView }) {
   const current = active ? servers.find((s) => s.id === active.serverId) : list[0];
   if (!current) return null;
   const disguise = describeProfile(current.profile).label;
-  const showCurrent = !auto || (on && activeTag);
+  const showCurrent = !auto || !!active;
+  const fullName = stripFlag(current.profile.name);
+  const suffix = " · " + disguise;
+  const name = expert ? (fullName.endsWith(suffix) ? fullName.slice(0, -suffix.length) : fullName) : baseName(fullName);
+  const city = current.city && !name.includes(current.city) ? current.city : null;
   const locations = groupServers(servers).length;
-  const quality = on && latency != null ? LATENCY_LABEL[gradeLatency(latency)] : null;
+  const grade = on && latency != null ? gradeLatency(latency) : null;
+  const Strength = grade === "poor" ? SignalLow : grade === "fair" ? SignalMedium : grade === "good" ? SignalHigh : Signal;
 
   return (
     <motion.button
       type="button"
       className="route"
-      onClick={() => {
-        haptic("selection");
-        go("servers");
-      }}
+      onClick={() => go("servers")}
       whileTap={{ scale: 0.97 }}
-      layout
       transition={{ type: "spring", stiffness: 400, damping: 32 }}
     >
       {showCurrent ? (
-        <Flag code={current.countryCode} size={24} />
+        <Flag code={current.countryCode} size={32} />
       ) : (
         <span className="route__auto">
-          <Sparkles size={15} />
+          <Sparkles size={17} />
         </span>
       )}
-      <span className="route__text">
-        <span className="route__name">{showCurrent ? (expert ? stripFlag(current.profile.name) : baseName(current.profile.name)) : "Automatic"}</span>
+      <span className="route__text" key={showCurrent ? current.id : "auto"}>
+        <span className="route__name">{showCurrent ? name : "Automatic"}</span>
         <span className="route__meta">
           {expert ? (
             showCurrent ? (
               <>
                 {auto ? "Automatic · " : ""}
                 <span className="route__disguise">{disguise}</span>
-                {on && latency != null && latency >= 0 ? ` · ${Math.round(latency)} ms` : current.city ? ` · ${current.city}` : ""}
+                {!auto && city ? ` · ${city}` : ""}
               </>
             ) : (
               `Picks the fastest of your ${list.length} servers`
             )
           ) : // Simple: where, in plain words; speed only when it's a problem
-          quality === "Slow" || quality === "Unreachable" ? (
-            "Slow right now: tap to choose another"
+          grade === "poor" || grade === "down" ? (
+            "Slow connection · Choose another"
           ) : auto ? (
-            locations > 1 ? "Fastest location" : "Your location"
+            locations > 1 ? "Fastest location" : city ?? "Selected location"
           ) : (
-            "Your location"
+            city ?? "Selected location"
           )}
         </span>
       </span>
+      {expert && view === "connected" && latency != null && latency >= 0 && (
+        <span className={`route__latency route__latency--${grade}`} title="Latency">
+          <Strength aria-hidden size={16} />{Math.round(latency)} ms
+        </span>
+      )}
       <ChevronRight size={18} className="route__chev" />
     </motion.button>
   );
@@ -369,7 +323,6 @@ function FirstRun() {
       toast({ kind: "error", title: "Couldn't add that", body: errors[0] ?? "Paste it into the box instead." });
       return;
     }
-    haptic("success");
     toast({
       kind: "success",
       title: added.length === 1 ? "Server added" : `${added.length} servers added`,
@@ -461,9 +414,12 @@ function LatencyBars({ values }: { values: number[] }) {
 }
 
 function Details() {
-  const expert = useSettings((s) => s.expert);
+  const tall = useMedia("(max-width: 899px) and (min-height: 840px)");
   const samples = useConnection((s) => s.samples);
-  const live = useConnection((s) => s.state === "connected");
+  const state = useConnection((s) => s.state);
+  const live = state === "connected";
+  const pending = state === "connecting" || state === "disconnecting";
+  const checking = useConnection((s) => s.exitLoading);
   const session = useConnection((s) => s.session);
   const latency = useConnection((s) => s.latency);
   const history = useConnection((s) => s.latencyHistory);
@@ -475,7 +431,7 @@ function Details() {
   const today = sumDays(days, lastDays(1));
   const grade = gradeLatency(live ? latency : null);
   const total = session.up + session.down;
-  const addr = live ? exit : here;
+  const addr = pending ? null : live ? exit : here;
 
   return (
     <div className="details">
@@ -494,7 +450,7 @@ function Details() {
           </span>
         }
       >
-        <ThroughputChart samples={samples} seconds={HISTORY_SECONDS} live={live} />
+        <ThroughputChart samples={samples} seconds={HISTORY_SECONDS} live={live} height={tall ? 274 : 200} />
       </Card>
 
       <Card className="facts" delay={0.14}>
@@ -507,24 +463,21 @@ function Details() {
             </>
           }
         >
-          <AnimatedValue className="num" value={total} format={(v) => splitBytes(v).value} />
-          <span className="tile__unit">{splitBytes(total).unit}</span>
+          <AnimatedAmount value={total} unitClassName="tile__unit" />
         </Tile>
         <Tile
           icon={<Gauge size={15} />}
-          label={expert ? "Latency" : "Connection"}
+          label="Latency"
           foot={
-            !expert && live && latency != null ? (
-              <span className="faint">{latency < 0 ? "Not answering" : "Response time"}</span>
-            ) : live && latency != null ? (
+            live && latency != null ? (
               <Pill tone={grade === "excellent" || grade === "good" ? "accent" : grade === "fair" ? "warn" : "danger"}>{LATENCY_LABEL[grade]}</Pill>
             ) : (
               <span className="faint">{live ? "Measuring…" : "Not connected"}</span>
             )
           }
         >
-          {live && latency != null && !expert ? (
-            <span className={`num tile__word tile__word--${grade}`}>{LATENCY_LABEL[grade]}</span>
+          {live && latency != null && latency < 0 ? (
+            <span className="num faint">–</span>
           ) : live && latency != null ? (
             <>
               <AnimatedValue className="num" value={latency} format={(v) => Math.round(v).toString()} />
@@ -537,31 +490,37 @@ function Details() {
           )}
           <LatencyBars values={history} />
         </Tile>
-        <Tile icon={<Clock size={15} />} label="Today" foot={<span className="faint">{Math.round(today.seconds / 60)} min protected</span>}>
-          <AnimatedValue className="num" value={today.up + today.down} format={(v) => splitBytes(v).value} />
-          <span className="tile__unit">{splitBytes(today.up + today.down).unit}</span>
+        <Tile icon={<Clock size={15} />} label="Today" foot={<span className="faint">{today.seconds ? formatDurationWords(today.seconds * 1000) : "0 min"} protected</span>}>
+          <AnimatedAmount value={today.up + today.down} unitClassName="tile__unit" />
         </Tile>
       </Card>
 
-      {addr && (
-        <Card className="addr" delay={0.2}>
-          <div className="addr__text">
-            <span className="eyebrow">{live ? "The address websites see" : "Your real address"}</span>
-            <span className="addr__ip mono">
-              {hideIp ? maskIp(addr.ip) : addr.ip}
-              {addr.isp ? <span className="faint"> · {addr.isp}</span> : null}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={hideIp ? "Show IP address" : "Hide IP address"}
-            onClick={() => set({ hideIp: !hideIp })}
-          >
-            {hideIp ? <Eye size={17} /> : <EyeOff size={17} />}
-          </button>
-        </Card>
-      )}
+      <Card className="addr" delay={0.2}>
+        <div className="addr__text">
+          <span className="eyebrow">{live || pending ? "The address websites see" : "Your real address"}</span>
+          <span className="addr__ip mono">
+            {addr ? (
+              <>
+                {hideIp ? maskIp(addr.ip) : addr.ip}
+                {addr.isp && <span className="faint"> · {addr.isp}</span>}
+              </>
+            ) : pending || checking ? (
+              <DitherSkeleton width={132} height={14} radius={4} />
+            ) : (
+              <span className="faint">Unavailable</span>
+            )}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          disabled={!addr}
+          aria-label={hideIp ? "Show IP address" : "Hide IP address"}
+          onClick={() => set({ hideIp: !hideIp })}
+        >
+          {hideIp ? <Eye size={17} /> : <EyeOff size={17} />}
+        </button>
+      </Card>
     </div>
   );
 }
@@ -573,9 +532,26 @@ export function Home() {
     <div className={`home ${hasServers ? "" : "home--empty"} ${expert ? "" : "home--simple"}`}>
       <section className="home__hero">
         <Hero />
+        {hasServers && expert && (
+          <button type="button" className="details-link" aria-controls="details" id="show-details" onClick={() => {
+            document.getElementById("back-to-connection")?.focus({ preventScroll: true });
+            document.getElementById("details")?.scrollIntoView({ behavior: scrollBehavior() });
+          }}>
+            Details <ChevronDown size={15} aria-hidden />
+          </button>
+        )}
       </section>
       {hasServers && expert && (
-        <section className="home__details" aria-label="Details">
+        <section id="details" className="home__details" aria-label="Details">
+          <header className="details-head">
+            <h2>Connection details</h2>
+            <button type="button" className="icon-btn" id="back-to-connection" aria-label="Back to connection" onClick={() => {
+              document.getElementById("show-details")?.focus({ preventScroll: true });
+              document.getElementById("main")?.scrollTo({ top: 0, behavior: scrollBehavior() });
+            }}>
+              <ArrowUp size={19} />
+            </button>
+          </header>
           <Details />
         </section>
       )}

@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { ArrowUpCircle, ChartColumn, Server, SlidersHorizontal } from "lucide-react";
 import { useId, type ReactNode } from "react";
+import { scrollBehavior } from "../lib/media";
 import { useConnection } from "../store/connection";
 import { useUi, type Screen } from "../store/ui";
 import { installNow, useUpdates } from "../store/updates";
@@ -174,11 +175,14 @@ export function Nav() {
               <button
                 type="button"
                 className={`nav__item ${active ? "nav__item--on" : ""}`}
-                onClick={() => go(it.id)}
+                onClick={() => {
+                  if (!active) go(it.id);
+                  else document.getElementById("main")?.scrollTo({ top: 0, behavior: scrollBehavior() });
+                }}
                 aria-current={active ? "page" : undefined}
               >
                 {active && <motion.span layoutId="nav-pill" className="nav__pill" transition={SPRING} />}
-                <span className="nav__icon">{it.icon}</span>
+                <span className="nav__icon" aria-hidden>{it.icon}</span>
                 <span className="nav__label">{it.label}</span>
               </button>
             </li>
@@ -188,20 +192,16 @@ export function Nav() {
       <div className="nav__bottom">
         <UpdatePill />
         <div className="nav__foot">
-        <span className={`nav__status nav__status--${unreachable ? "error" : state}`} />
-        <span>
-          {unreachable
-            ? "Server not answering"
-            : state === "connected" && signup
-            ? "Sign-up connection"
-            : state === "connected"
-            ? "Protected"
-            : state === "connecting"
-              ? "Connecting…"
-              : state === "error"
-                ? "Not connected"
-                : "Not protected"}
-        </span>
+          <span className={`nav__status nav__status--${unreachable ? "error" : state}`} />
+          <span>
+            {unreachable
+              ? "Server not answering"
+              : signup && state === "connected" ? "Sign-up connection"
+              : state === "connected" ? "Protected"
+              : state === "connecting" ? "Connecting…"
+              : state === "disconnecting" ? "Disconnecting…"
+              : state === "error" ? "Not connected" : "Not protected"}
+          </span>
         </div>
       </div>
     </nav>

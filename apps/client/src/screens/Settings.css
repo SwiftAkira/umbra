@@ -17,6 +17,10 @@
   margin-left: 50px;
 }
 
+/* Keep the small button aligned with the switch and give it a full touch target. */
+.haptic-preview { position: relative; }
+.haptic-preview::before { content: ""; position: absolute; inset: -7px 0; }
+
 @media (max-width: 480px) {
   .setting .seg {
     margin-left: 0;
@@ -46,6 +50,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 46px;
   padding: 10px 0;
   color: var(--text-3);
 }
@@ -180,7 +185,7 @@
   flex-direction: column;
   min-width: 0;
 }
-.routing__app-text .routing__hint {
+.routing__app-text > .routing__hint {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -197,8 +202,41 @@
   background: rgba(255, 255, 255, 0.05);
   font-size: 13.5px;
 }
+.routing__empty {
+  padding: 18px 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.routing__apps .routing__app:last-child { border-bottom: 0; }
+.routing__help {
+  margin-top: -10px;
+  color: var(--text-2);
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.routing__help summary { cursor: pointer; color: var(--accent); padding-block: 9px; }
+.routing__help p { margin: 6px 0; }
 .routing__search {
-  color: var(--text-3, rgba(255, 255, 255, 0.5));
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--char-850);
+  color: var(--text-3);
+  padding: 6px 0;
+  margin-bottom: 10px;
+}
+.routing__search > svg, .routing__search .icon-btn { position: absolute; }
+.routing__search > svg { left: 14px; pointer-events: none; }
+.routing__search .icon-btn { right: 4px; }
+.routing__search .field { padding-inline: 42px; min-height: 46px; border-radius: var(--r-pill); }
+.routing__app-text { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .setting { padding-inline: 0; }
+  .setting__top { gap: 11px; }
+  .routing__suggest { flex-wrap: wrap; }
+  .routing__suggest > span { flex: 1; min-width: 140px; }
+  .routing__suggest .btn { flex: none; }
 }
 
 .diagnostics {

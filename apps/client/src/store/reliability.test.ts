@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { engine, type HttpResult } from "../lib/engine";
 import { DEMO_LINKS } from "../lib/engine/mock";
+import * as feedback from "../lib/haptics";
 import { refreshAccount, refreshServers, signOut, useAccount } from "./account";
 import { connect, disconnect, initEngine, reconnectIfConnected, useConnection } from "./connection";
 import { useServers } from "./servers";
@@ -47,12 +48,14 @@ afterEach(async () => {
 });
 
 it("applies the newest server and app list once when startup finishes", async () => {
+  const pulse = vi.spyOn(feedback, "haptic");
   const start = deferred<void>();
   vi.mocked(engine.connect).mockReturnValueOnce(start.promise);
   const [first, second] = servers().servers;
   servers().select(first!.id);
   useSettings.getState().set({ excludedApps: ["com.tencent.mm"] });
-  const pending = connect();
+  const pending = connect({ feedback: true });
+  expect(pulse).not.toHaveBeenCalled();
   servers().select(second!.id);
   await reconnectIfConnected();
   useSettings.getState().reset();
@@ -63,13 +66,17 @@ it("applies the newest server and app list once when startup finishes", async ()
   expect(engine.connect).toHaveBeenLastCalledWith(expect.objectContaining({ excludedApps: [], mode: "tun" }));
   expect(state().sessionServers.map((s) => s.serverId)).toEqual([second!.id]);
   expect(engine.disconnect).not.toHaveBeenCalled();
+  expect(pulse).toHaveBeenCalledExactlyOnceWith("success");
+  await reconnectIfConnected();
+  expect(pulse).toHaveBeenCalledTimes(1);
 });
 
 it("cancellation wins over a late startup and a pending settings change", async () => {
+  const pulse = vi.spyOn(feedback, "haptic");
   const start = deferred<void>();
   vi.mocked(engine.connect).mockReturnValueOnce(start.promise);
   vi.mocked(engine.status).mockResolvedValue({ state: "disconnected" });
-  const pending = connect();
+  const pending = connect({ feedback: true });
   await reconnectIfConnected();
   const stopped = disconnect();
   start.resolve();
@@ -77,6 +84,34 @@ it("cancellation wins over a late startup and a pending settings change", async 
   expect(engine.connect).toHaveBeenCalledTimes(1);
   expect(engine.disconnect).toHaveBeenCalledTimes(1);
   expect(state().state).toBe("disconnected");
+  expect(pulse).not.toHaveBeenCalled();
+});
+
+it("reports a failed manual connection once without a success pulse", async () => {
+  const pulse = vi.spyOn(feedback, "haptic");
+  vi.mocked(engine.connect).mockRejectedValueOnce(new Error("unavailable"));
+  await connect({ feedback: true });
+  expect(state().state).toBe("error");
+  expect(pulse).toHaveBeenCalledExactlyOnceWith("error");
+});
+
+it("also gives a single rejection when a saved setting prevents startup", async () => {
+  const pulse = vi.spyOn(feedback, "haptic");
+  useSettings.getState().set({ domesticDns: "invalid" });
+  await connect({ feedback: true });
+  expect(engine.connect).not.toHaveBeenCalled();
+  expect(state().state).toBe("error");
+  expect(pulse).toHaveBeenCalledExactlyOnceWith("error");
+});
+
+it("starts silently on launch when auto-connect is enabled", async () => {
+  const pulse = vi.spyOn(feedback, "haptic");
+  useSettings.getState().set({ autoConnect: true });
+  vi.mocked(engine.status).mockResolvedValueOnce({ state: "disconnected" });
+  await initEngine();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state().state).toBe("connected");
+  expect(pulse).not.toHaveBeenCalled();
 });
 
 it("picks up a tunnel still starting when the app launches", async () => {

@@ -135,13 +135,12 @@ export function Settings() {
       <header className="page__head">
         <div>
           <h1 className="page__title">Settings</h1>
-          <p className="page__sub">Everything works fine with the defaults</p>
         </div>
       </header>
 
       <CloudCard />
 
-      <Card title={s.expert ? "Connection" : undefined}>
+      <Card title="Connection">
         {s.expert && (
           <div className="setting">
             <div className="setting__top">
@@ -152,10 +151,10 @@ export function Settings() {
                 <span className="row__title">What goes through the VPN</span>
                 <span className="row__hint">
                   {s.routing === "smart"
-                    ? "Chinese apps and sites connect directly (faster, and they keep working). Everything else is protected."
+                    ? "Sites in China connect directly by default. Other sites use the VPN."
                     : s.directSites.length || (caps?.platform === "android" && s.excludedApps.length)
-                      ? "Everything goes through your server, including Chinese sites, apart from the websites and apps you keep direct below."
-                      : "All traffic goes through your server, including Chinese sites."}
+                      ? "All sites use the VPN, except your direct connections."
+                      : "All sites use the VPN, including sites in China."}
                 </span>
               </span>
             </div>
@@ -209,10 +208,10 @@ export function Settings() {
             <Toggle label="Approve once per session" checked={s.macSession} onChange={(macSession) => apply({ macSession })} />
           </Row>
         )}
-        <Row icon={<Ban size={17} />} title="Block ads & trackers" hint="Fewer ads, less data, faster pages">
+        <Row icon={<Ban size={17} />} title="Block ads & trackers">
           <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
         </Row>
-        <Row icon={<Power size={17} />} title="Connect when the app opens">
+        <Row icon={<Power size={17} />} title="Connect on startup">
           <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
         </Row>
         {s.expert && (
@@ -220,8 +219,17 @@ export function Settings() {
             <Toggle label="Hide IP" checked={s.hideIp} onChange={(hideIp) => s.set({ hideIp })} />
           </Row>
         )}
-        {s.expert && hapticsAvailable() && (
-          <Row icon={<Vibrate size={17} />} title="Haptic feedback" hint="A gentle tap when you connect and switch">
+        {hapticsAvailable() && (
+          <Row icon={<Vibrate size={17} />} title="Haptic feedback" hint="Follows system settings">
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm haptic-preview"
+              disabled={!s.haptics}
+              aria-label="Try connection feedback"
+              onClick={() => haptic("success")}
+            >
+              Try
+            </button>
             <Toggle label="Haptic feedback" checked={s.haptics} onChange={(haptics) => s.set({ haptics })} />
           </Row>
         )}
@@ -300,7 +308,7 @@ export function Settings() {
         </Card>
       )}
 
-      <Card title="About">
+      <Card title="About & support">
         <Row
           icon={<Cpu size={17} />}
           title="Umbra"
@@ -324,10 +332,10 @@ export function Settings() {
           title="Expert mode"
           hint={
             s.expert
-              ? "Showing everything: connection types, response times and all settings"
+              ? "Latency, usage and routing controls are visible"
               : s.directSites.length || s.proxySites.length
                 ? "Shows technical settings. Your own websites keep applying while it's off"
-                : "Shows connection types, response times and technical settings"
+                : "Show latency, usage and routing controls"
           }
         >
           <Toggle label="Expert mode" checked={s.expert} onChange={(expert) => s.set({ expert })} />

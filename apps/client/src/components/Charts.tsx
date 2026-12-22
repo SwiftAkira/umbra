@@ -1,6 +1,7 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useInView } from "motion/react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { monotonePath, niceCeil } from "../lib/chart";
+import { useReducedMotion } from "../lib/media";
 import { formatSpeed } from "../lib/format";
 import type { SpeedSample } from "../store/connection";
 import "./Charts.css";
@@ -77,6 +78,8 @@ interface SparkProps {
 
 export function Sparkline({ values, points = 30, color, height = 44, active = true }: SparkProps) {
   const [ref, w] = useWidth<HTMLDivElement>();
+  const visible = useInView(ref);
+  const pathTransition = useReducedMotion() || !visible ? { duration: 0 } : PATH_TRANSITION;
   const gid = useId().replace(/[^a-zA-Z0-9-]/g, "");
   const { line, area } = useMemo(() => {
     if (!w) return { line: "", area: "" };
@@ -98,14 +101,14 @@ export function Sparkline({ values, points = 30, color, height = 44, active = tr
           <motion.path
             initial={false}
             animate={{ d: area }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill={`url(#${gid}-dots)`}
             mask={`url(#${gid}-mask)`}
           />
           <motion.path
             initial={false}
             animate={{ d: line }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill="none"
             stroke={color}
             strokeWidth="1.6"
@@ -130,6 +133,8 @@ const PAD = { top: 12, right: 8, bottom: 22, left: 8 };
 
 export function ThroughputChart({ samples, seconds, height = 200, live }: ThroughputProps) {
   const [ref, w] = useWidth<HTMLDivElement>();
+  const visible = useInView(ref);
+  const pathTransition = useReducedMotion() || !visible ? { duration: 0 } : PATH_TRANSITION;
   const [hover, setHover] = useState<number | null>(null);
   const gDown = useId().replace(/[^a-zA-Z0-9-]/g, "");
   const gUp = useId().replace(/[^a-zA-Z0-9-]/g, "");
@@ -215,14 +220,14 @@ export function ThroughputChart({ samples, seconds, height = 200, live }: Throug
           <motion.path
             initial={false}
             animate={{ d: model.upArea }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill={`url(#${gUp}-dots)`}
             mask={`url(#${gUp}-mask)`}
           />
           <motion.path
             initial={false}
             animate={{ d: model.upLine }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill="none"
             stroke="var(--series-up)"
             strokeWidth="1.5"
@@ -231,14 +236,14 @@ export function ThroughputChart({ samples, seconds, height = 200, live }: Throug
           <motion.path
             initial={false}
             animate={{ d: model.downArea }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill={`url(#${gDown}-dots)`}
             mask={`url(#${gDown}-mask)`}
           />
           <motion.path
             initial={false}
             animate={{ d: model.downLine }}
-            transition={PATH_TRANSITION}
+            transition={pathTransition}
             fill="none"
             stroke="var(--series-down)"
             strokeWidth="2"
@@ -251,7 +256,7 @@ export function ThroughputChart({ samples, seconds, height = 200, live }: Throug
               cx={w - PAD.right}
               initial={false}
               animate={{ cy: PAD.top + model.ih - ((model.down.at(-1) ?? 0) / model.max) * model.ih }}
-              transition={PATH_TRANSITION}
+              transition={pathTransition}
               className="tchart__dot"
             />
           )}

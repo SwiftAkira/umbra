@@ -3,7 +3,7 @@ const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 /** Splits a byte count into a display value and unit, e.g. 1536 -> { value: 1.5, unit: "KB" } */
 export function splitBytes(bytes: number, decimals?: number): { value: string; unit: string } {
   if (!Number.isFinite(bytes) || bytes <= 0) return { value: "0", unit: "B" };
-  const i = Math.min(BYTE_UNITS.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const i = Math.min(BYTE_UNITS.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))));
   const v = bytes / 1024 ** i;
   const d = decimals ?? (i === 0 ? 0 : v >= 100 ? 0 : v >= 10 ? 1 : 2);
   return { value: v.toFixed(d), unit: BYTE_UNITS[i] ?? "B" };

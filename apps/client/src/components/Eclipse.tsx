@@ -1,20 +1,14 @@
-import { animate, motion, useMotionValue, useReducedMotion, useTransform, type AnimationPlaybackControls } from "motion/react";
-import { useEffect, useMemo, useRef } from "react";
-import { clamp01, flow, type Field } from "../lib/dither";
+import { animate, motion, useMotionValue, useTransform } from "motion/react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { clamp01, type Field } from "../lib/dither";
+import { commitsDrag, DIR, eclipseLight, OFFSET, POSITION, RADIUS, SIZE, targetPosition, travel, type EclipseView } from "../lib/eclipse";
+import { useReducedMotion } from "../lib/media";
 import { haptic } from "../lib/haptics";
 import { useConnection } from "../store/connection";
 import { DitherCanvas } from "./Dither";
 import "./Eclipse.css";
 
-/** What the eclipse shows: the engine's state, plus "connected but nothing gets through" and "no servers yet" */
-export type EclipseView =
-  | "empty"
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "unreachable"
-  | "disconnecting"
-  | "error";
+export type { EclipseView } from "../lib/eclipse";
 
 interface Props {
   view: EclipseView;
@@ -22,235 +16,187 @@ interface Props {
   onDisconnect: () => void;
 }
 
-// Geometry in a 300×300 box. The sun sits in the middle; the moon rests up and to
-// the right, just biting into it, and slides over it to connect (total eclipse = protected).
-const VB = 300;
-const C = VB / 2;
-const R = 62;
-const MOON_R = R * 1.035;
-const DIR = { x: 0.8, y: -0.6 };
-const REST = R * 1.62;
+interface Drag {
+  id: number;
+  x: number;
+  y: number;
+  start: number;
+  scale: number;
+  moved: boolean;
+  armed: boolean;
+}
 
-/** How far the moon has travelled across the sun (0 = resting, 1 = totality) for each view */
-const POSITION: Record<EclipseView, number> = {
-  empty: -0.18,
-  disconnected: 0,
-  error: 0,
-  connecting: 0.84,
-  connected: 1,
-  unreachable: 1,
-  disconnecting: 0.3,
-};
+const CENTER = SIZE / 2;
+const MOON = RADIUS * 1.035;
+const SPRING = { type: "spring", stiffness: 190, damping: 24 } as const;
 
-const LIT = new Set<EclipseView>(["connecting", "connected", "unreachable"]);
-
-/** 0..1 from bytes/s on a log scale: ~10 KB/s → 0, ~30 MB/s → 1 */
-const level = (bps: number) => clamp01(Math.log10(1 + bps / 1e4) / Math.log10(1 + 3e7 / 1e4));
-
-/** Cheap per-cell hash for twinkles */
-const hash = (a: number, b: number, c: number) => {
-  const h = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
-  return h - Math.floor(h);
-};
-
-/**
- * The connect control. Unprotected, the sun stands in the open; slide the moon
- * across it (or tap) and it becomes a total eclipse: you're in the umbra. The
- * corona that rings the dark moon grows and brightens with your live traffic.
- */
 export function Eclipse({ view, onConnect, onDisconnect }: Props) {
-  const reduce = useReducedMotion();
-  const p = useMotionValue(POSITION[view]);
-  const cx = useTransform(p, (v) => C + DIR.x * REST * (1 - v));
-  const cy = useTransform(p, (v) => C + DIR.y * REST * (1 - v));
-
-  // Everything the light field needs, read every frame without re-rendering
-  const live = useRef({ view, p: POSITION[view], down: 0, up: 0, since: performance.now() / 1000 });
-  useEffect(() => {
-    live.current.view = view;
-    live.current.since = performance.now() / 1000;
-  }, [view]);
-  useEffect(() => p.on("change", (v) => void (live.current.p = v)), [p]);
-  useEffect(() => {
-    // Smooth the traffic level so the corona swells and settles instead of jumping
-    let raf = 0;
-    const loop = () => {
-      const { speed } = useConnection.getState();
-      const k = live.current;
-      k.down += (level(speed.down) - k.down) * 0.06;
-      k.up += (level(speed.up) - k.up) * 0.06;
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
-  // Glide the moon to where the current state says it belongs
-  const drag = useRef<{ x: number; y: number; p0: number; scale: number; moved: boolean; tick: number } | null>(null);
-  const anim = useRef<AnimationPlaybackControls | null>(null);
-  useEffect(() => {
-    if (drag.current?.moved) return;
-    anim.current?.stop();
-    const to = POSITION[view];
-    anim.current = reduce
-      ? animate(p, to, { duration: 0 })
-      : view === "connecting"
-        ? animate(p, to, { duration: 1.4, ease: [0.22, 1, 0.36, 1] })
-        : animate(p, to, { type: "spring", stiffness: view === "connected" ? 90 : 140, damping: view === "connected" ? 14 : 20 });
-  }, [view, p, reduce]);
-
-  const field = useMemo<Field>(() => makeField(live), []);
-  const lit = LIT.has(view);
-  const tone = view === "unreachable" || view === "error" ? "--danger-rgb" : lit ? "--accent-rgb" : "--oat-rgb";
+  const reduced = useReducedMotion();
+  const id = "eclipse" + useId().replace(/[^a-z0-9]/gi, "");
+  const position = useMotionValue(POSITION[view]);
+  const x = useTransform(position, v => DIR.x * OFFSET * (1 - v));
+  const y = useTransform(position, v => DIR.y * OFFSET * (1 - v));
+  const drag = useRef<Drag | null>(null);
+  const [armed, setArmed] = useState(false);
+  const suppressClick = useRef(false);
   const on = view === "connected" || view === "unreachable";
-  const busy = view === "connecting" || view === "disconnecting";
-  const label = on ? "Disconnect" : busy ? "Cancel" : "Connect";
+  const closing = on || view === "connecting";
+  const disabled = view === "empty" || view === "disconnecting";
+  const label = on ? "Disconnect" : view === "connecting" ? "Cancel" : view === "disconnecting" ? "Disconnecting" : "Connect";
+  const tone = view === "unreachable" || view === "error" ? "--danger-rgb" : closing ? "--accent-rgb" : "--oat-rgb";
+
+  const light = useMemo(eclipseLight, []);
+  // Only a real transition into totality gets a pulse, never returning to this tab.
+  const previous = useRef(view);
+  const start = useRef(-Infinity);
+  useLayoutEffect(() => {
+    const to = targetPosition(view, previous.current, position.get());
+    if (previous.current !== view) {
+      start.current = performance.now() / 1000;
+      previous.current = view;
+    }
+    if (drag.current) {
+      suppressClick.current = true;
+      drag.current = null;
+      setArmed(false);
+    }
+    if (reduced) position.jump(to);
+    else if (position.get() !== to) {
+      if (view === "connecting") animate(position, to, { duration: 0.92, ease: [0.26, 0.84, 0.32, 1] });
+      else animate(position, to, SPRING);
+    }
+    return () => position.stop();
+  }, [view, position, reduced]);
+
+  const field = useMemo<Field>(() => t => light(
+    t, position.get(), view, reduced ? Infinity : Math.max(0, t - start.current), useConnection.getState().speed,
+  ), [light, position, reduced, view]);
 
   const settle = () => {
-    anim.current?.stop();
-    anim.current = animate(p, POSITION[live.current.view], { type: "spring", stiffness: 160, damping: 20 });
+    if (reduced) position.jump(POSITION[view]);
+    else animate(position, POSITION[view], SPRING);
   };
 
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (view === "empty" || e.button !== 0) return;
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    anim.current?.stop();
-    drag.current = { x: e.clientX, y: e.clientY, p0: p.get(), scale: VB / box.width, moved: false, tick: Math.floor(p.get() * 5) };
+  const activate = (byDrag = false) => {
+    if (disabled) return;
+    // A slide already clicked at the exact point where lifting would commit.
+    if (!byDrag) haptic(closing ? "toggleOff" : "medium");
+    if (closing) onDisconnect();
+    else onConnect();
   };
-  const onPointerMove = (e: React.PointerEvent) => {
-    const d = drag.current;
-    if (!d) return;
+
+  // A drag may or may not generate a click on release. Suppress only that gesture.
+  // The next press can also arrive via the text label outside the button.
+  useEffect(() => {
+    const reset = (e: PointerEvent) => {
+      if (e.isPrimary && !drag.current) suppressClick.current = false;
+    };
+    window.addEventListener("pointerdown", reset, true);
+    return () => window.removeEventListener("pointerdown", reset, true);
+  }, []);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (disabled || !e.isPrimary || e.button !== 0 || drag.current) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = {
+      id: e.pointerId, x: e.clientX, y: e.clientY, scale: SIZE / e.currentTarget.getBoundingClientRect().width,
+      start: position.get(), moved: false, armed: false,
+    };
+  };
+
+  const updateDrag = (d: Drag, e: React.PointerEvent<HTMLButtonElement>) => {
     const dx = (e.clientX - d.x) * d.scale;
     const dy = (e.clientY - d.y) * d.scale;
-    if (!d.moved && Math.hypot(dx, dy) < 7) return;
     if (!d.moved) {
+      if (Math.hypot(dx, dy) < 7) return;
+      position.stop();
+      d.start = position.get();
       d.moved = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      suppressClick.current = true;
     }
-    // Only movement along the moon's path counts: towards the sun's centre is "more eclipse"
-    const along = -(dx * DIR.x + dy * DIR.y) / REST;
-    const next = Math.min(1.04, Math.max(-0.08, d.p0 + along));
-    p.set(next);
-    const tick = Math.floor(clamp01(next) * 5);
-    if (tick !== d.tick) {
-      d.tick = tick;
-      haptic("selection");
+    const next = clamp01(d.start + travel(dx, dy));
+    position.set(next);
+    const ready = commitsDrag(dx, dy, next, closing, d.armed);
+    if (ready !== d.armed) {
+      d.armed = ready;
+      setArmed(ready);
+      haptic(ready ? "thresholdOn" : "thresholdOff");
     }
   };
-  const onPointerUp = () => {
+
+  const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const d = drag.current;
+    if (d && e.pointerId === d.id) updateDrag(d, e);
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
     drag.current = null;
-    if (!d) return;
-    if (!d.moved) {
-      haptic("medium");
-      if (on || view === "connecting") onDisconnect();
-      else onConnect();
-      return;
-    }
-    const at = p.get();
-    if (!on && view !== "connecting" && at > 0.55) {
-      haptic("medium");
-      onConnect();
-    } else if ((on || view === "connecting") && at < 0.6) {
-      haptic("medium");
-      onDisconnect();
+    if (!d.moved) return; // Normal taps and keyboard/assistive clicks go through onClick.
+    // A quick flick can cross the threshold between the final move and release.
+    updateDrag(d, e);
+    setArmed(false);
+    if (d.armed) {
+      activate(true);
+      // A repeated validation error can leave the view unchanged, so there is
+      // no state transition to return the moon to its resting position.
+      if (view === "error" && useConnection.getState().state === "error") settle();
     } else settle();
   };
 
+  const cancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (drag.current?.id !== e.pointerId) return;
+    drag.current = null;
+    setArmed(false);
+    suppressClick.current = true;
+    settle();
+  };
+
   return (
-    <div
+    <button
+      type="button"
+      id="connection-toggle"
       className={`eclipse eclipse--${view}`}
-      role="button"
-      tabIndex={view === "empty" ? -1 : 0}
+      data-armed={armed || undefined}
       aria-label={label}
       aria-pressed={on}
-      aria-disabled={view === "empty"}
+      disabled={disabled}
+      onClick={e => { if (!suppressClick.current || e.detail === 0) activate(); }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => {
-        drag.current = null;
-        settle();
-      }}
-      onKeyDown={(e) => {
-        if (view === "empty" || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        haptic("medium");
-        if (on || view === "connecting") onDisconnect();
-        else onConnect();
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
     >
       <DitherCanvas
         className="eclipse__light"
         field={field}
+        watch={position}
         cell={3}
         colorVar={tone}
-        alpha={view === "empty" ? 0.5 : 0.92}
-        fps={reduce ? 0 : lit || busy ? 30 : 14}
+        alpha={view === "empty" ? 0.5 : 0.94}
+        fps={reduced ? 0 : view === "connecting" || view === "disconnecting" ? 30 : on ? 20 : 10}
       />
-      <svg className="eclipse__svg" viewBox={`0 0 ${VB} ${VB}`} aria-hidden>
+      <svg className="eclipse__svg" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden>
         <defs>
-          <radialGradient id="eclipse-moon" cx="40%" cy="38%" r="72%">
-            <stop offset="0%" stopColor="var(--char-850)" />
-            <stop offset="100%" stopColor="var(--char-1000)" />
+          <radialGradient id={id} cx="30%" cy="20%" r="80%">
+            <stop stopColor="var(--char-800)" />
+            <stop offset="1" stopColor="var(--char-1000)" />
           </radialGradient>
+          <linearGradient id={id + "rim"} x1="0" x2=".8" y1="0" y2="1">
+            <stop className="eclipse__glint" />
+            <stop offset=".42" className="eclipse__edge" />
+            <stop offset=".78" className="eclipse__edge" stopOpacity=".4" />
+            <stop offset="1" className="eclipse__glint" />
+          </linearGradient>
         </defs>
-        <motion.circle className="eclipse__moon" cx={cx} cy={cy} r={MOON_R} fill="url(#eclipse-moon)" />
-        <motion.circle className="eclipse__rim" cx={cx} cy={cy} r={MOON_R} fill="none" />
+        <motion.g style={{ x, y }}>
+          <circle className="eclipse__moon" cx={CENTER} cy={CENTER} r={MOON} fill={`url(#${id})`} />
+          <circle className="eclipse__rim" cx={CENTER} cy={CENTER} r={MOON} fill="none" stroke={`url(#${id}rim)`} />
+          {view === "connecting" && <circle className="eclipse__sweep" cx={CENTER} cy={CENTER} r={MOON} fill="none" />}
+        </motion.g>
       </svg>
-    </div>
+    </button>
   );
-}
-
-/** The light: a dithered sun in the open, or a corona around the moon */
-function makeField(live: React.RefObject<{ view: EclipseView; p: number; down: number; up: number; since: number }>): Field {
-  return (x, y, t) => {
-    const k = live.current!;
-    const px = x * VB - C;
-    const py = y * VB - C;
-    const r = Math.hypot(px, py) / R; // 1 = the sun's edge
-    if (r > 2.15) return 0;
-    const a = Math.atan2(py, px);
-    const p = clamp01(k.p);
-
-    switch (k.view) {
-      case "empty":
-      case "disconnected":
-      case "error":
-      case "disconnecting": {
-        // Daylight: a bright disc with a soft halo. Fades out as the moon covers it.
-        const n = flow(x * 2.2, y * 2.2, t * 0.25);
-        const disc = r < 1 ? (0.62 + 0.28 * (1 - r * r)) * (0.9 + 0.1 * n) : 0;
-        const halo = r >= 1 ? Math.exp(-(r - 1) * 4.2) * (0.42 + 0.12 * n) : 0;
-        const fade = k.view === "disconnecting" ? Math.max(0.35, 1 - p) : 1;
-        return (disc + halo) * fade;
-      }
-      case "connecting": {
-        // The corona gathers as the moon slides in, with a sweep running round it
-        const since = t - k.since;
-        const sweep = 0.5 + 0.5 * Math.sin(a * 2 - since * 4.5);
-        const ring = r >= 0.97 ? Math.exp(-(r - 1) * 5.5) : r > 0.9 ? 0.5 : 0;
-        return ring * (0.3 + 0.6 * sweep) * (0.35 + 0.65 * p) * (0.8 + 0.3 * flow(x * 3, y * 3, t));
-      }
-      case "connected":
-      case "unreachable": {
-        const dead = k.view === "unreachable";
-        const traffic = dead ? 0.05 : k.down;
-        // Thin bright chromosphere right at the moon's edge
-        const edge = r > 0.98 && r < 1.07 ? 0.95 : 0;
-        // Streamers: longer and brighter with more traffic, slowly turning
-        const reach = 0.2 + 0.34 * traffic;
-        const n = flow(Math.cos(a) * 1.4 + t * 0.05, Math.sin(a) * 1.4, t * 0.22);
-        const streak = 0.5 + 0.5 * Math.sin(a * 9 + n * 2.6 + t * 0.12);
-        const corona = r >= 1 ? Math.exp(-(r - 1) / reach) * (0.38 + 0.62 * streak) * (0.55 + 0.6 * traffic) : 0;
-        // Upload twinkles near the rim
-        const sparkle =
-          r > 1.05 && r < 1.55 && hash(Math.floor(px / 5), Math.floor(py / 5), Math.floor(t * 7)) < k.up * 0.07 ? 1 : 0;
-        let v = Math.max(edge, corona, sparkle) * (0.92 + 0.08 * Math.sin(t * 1.3));
-        if (dead) v *= Math.sin(t * 19 + a * 3) > 0.2 ? 0.75 : 0.15; // sputtering
-        // While the moon is still settling, the corona grows in with it
-        return v * (0.25 + 0.75 * p * p);
-      }
-    }
-  };
 }

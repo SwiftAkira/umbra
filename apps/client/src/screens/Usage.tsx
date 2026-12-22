@@ -1,68 +1,107 @@
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { ArrowDown, ArrowUp, Clock, History, Route, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
-import { AnimatedValue } from "../components/AnimatedValue";
+import { useMemo, useRef, useState } from "react";
+import { AnimatedAmount } from "../components/AnimatedValue";
 import { Card, Segmented } from "../components/ui";
-import { formatBytes, formatDurationWords, splitBytes } from "../lib/format";
+import { formatBytes, formatDurationWords } from "../lib/format";
+import { haptic } from "../lib/haptics";
+import { useReducedMotion } from "../lib/media";
 import { lastDays, monthDays, sumDays, useUsage } from "../store/usage";
 import "./Usage.css";
 
 type Range = "7" | "30" | "month";
 
-const shortDay = (key: string, n: number) => {
-  const [y, m, d] = key.split("-").map(Number);
-  const date = new Date(y!, m! - 1, d!);
-  return n <= 7 ? date.toLocaleDateString(undefined, { weekday: "short" }) : String(d);
-};
-
 function Bars({ keys }: { keys: string[] }) {
   const days = useUsage((s) => s.days);
+  const reduced = useReducedMotion();
   const [hover, setHover] = useState<number | null>(null);
-  const data = keys.map((k) => ({ key: k, down: days[k]?.down ?? 0, up: days[k]?.up ?? 0 }));
+  const scrub = useRef<{ id: number; x: number; y: number; day: number } | null>(null);
+  const dates = useMemo(() => keys.map((key, i) => {
+    // Day keys are local dates. Parsing a bare ISO date as UTC can shift it to yesterday.
+    const date = new Date(key + "T12:00:00");
+    const show = i === keys.length - 1 || (i % 5 === 0 && keys.length - i > 3);
+    return {
+      key,
+      name: date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+      label: keys.length <= 7 ? date.toLocaleDateString(undefined, { weekday: "short" }) : show ? date.getDate() : "",
+    };
+  }), [keys]);
+  const data = dates.map(d => ({ ...d, down: days[d.key]?.down ?? 0, up: days[d.key]?.up ?? 0 }));
   const max = Math.max(...data.map((d) => d.down + d.up), 1);
-  const showLabel = (i: number) => keys.length <= 7 || i % 5 === 0 || i === keys.length - 1;
   const h = hover != null ? data[hover] : null;
 
+  // Touch has implicit capture. Track the finger across the whole plot, including the gaps.
+  const inspect = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary) return;
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    const i = Math.floor((event.clientX - left) * keys.length / width);
+    const day = Math.min(keys.length - 1, Math.max(0, i));
+    setHover(day);
+    if (event.pointerType === "mouse") return;
+    if (event.type === "pointerdown") {
+      scrub.current = { id: event.pointerId, x: event.clientX, y: event.clientY, day };
+      return;
+    }
+    // Let a vertical swipe scroll in silence. Only tick on a change of day.
+    const from = scrub.current;
+    if (!from || event.pointerId !== from.id || from.day === day) return;
+    if (Math.abs(event.clientX - from.x) < Math.max(6, Math.abs(event.clientY - from.y))) return;
+    from.day = day;
+    haptic("tick");
+  };
+
   return (
-    <div className="bars" onPointerLeave={() => setHover(null)}>
+    <div className="bars">
       <div className="bars__tip">
-        <AnimatePresence mode="wait">
-          {h ? (
-            <motion.span key={h.key} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <strong>{new Date(h.key).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</strong> ·{" "}
-              <span className="dot dot--down" /> {formatBytes(h.down)} <span className="dot dot--up" /> {formatBytes(h.up)}
-            </motion.span>
-          ) : (
-            <motion.span key="hint" className="faint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              Touch a bar for details
-            </motion.span>
-          )}
-        </AnimatePresence>
+        {h ? (
+          <span>
+            <strong>{h.name}</strong>
+            <span className="dot dot--down" /> {formatBytes(h.down)} <span className="dot dot--up" /> {formatBytes(h.up)}
+          </span>
+        ) : (
+          <span className="faint">Select a day for details</span>
+        )}
       </div>
-      <div className="bars__plot" style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }}>
+      <div
+        className="bars__plot"
+        style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }}
+        onPointerMove={inspect}
+        onPointerDown={inspect}
+        onPointerLeave={e => { if (e.pointerType === "mouse") setHover(null); }}
+        onPointerUp={() => { scrub.current = null; }}
+        onPointerCancel={() => { scrub.current = null; setHover(null); }}
+      >
         {data.map((d, i) => {
           const total = d.down + d.up;
           const pct = (total / max) * 100;
           const upPct = total ? (d.up / total) * 100 : 0;
           return (
-            <div
+            <button
+              type="button"
               key={d.key}
               className={`bars__col ${hover === i ? "bars__col--on" : ""}`}
-              onPointerEnter={() => setHover(i)}
-              onPointerDown={() => setHover(i)}
+              aria-label={`${d.name}, ${formatBytes(d.down)} downloaded, ${formatBytes(d.up)} uploaded`}
+              tabIndex={(hover ?? data.length - 1) === i ? 0 : -1}
+              onClick={e => { if (!e.detail) setHover(i); }}
+              onFocus={() => setHover(i)}
+              onBlur={() => setHover(null)}
+              onKeyDown={e => {
+                if (e.key === "ArrowRight") (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                if (e.key === "ArrowLeft") (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+              }}
             >
-              <div className="bars__track">
-                <motion.div
+              <span className="bars__track">
+                <motion.span
                   className="bars__bar"
-                  initial={{ height: 0 }}
+                  initial={reduced ? false : { height: 0 }}
                   animate={{ height: `${Math.max(pct, total ? 3 : 1.5)}%` }}
-                  transition={{ type: "spring", stiffness: 220, damping: 26, delay: i * 0.008 }}
+                  transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 30, delay: i * 0.005 }}
                 >
                   <span className="bars__up" style={{ height: `${upPct}%` }} />
-                </motion.div>
-              </div>
-              <span className="bars__label">{showLabel(i) ? shortDay(d.key, keys.length) : ""}</span>
-            </div>
+                </motion.span>
+              </span>
+              <span className="bars__label">{d.label}</span>
+            </button>
           );
         })}
       </div>
@@ -80,14 +119,14 @@ export function Usage() {
   const keys = useMemo(() => (range === "month" ? monthDays() : lastDays(Number(range))), [range]);
   const sum = sumDays(days, keys);
   const total = sum.up + sum.down;
-  const vpnShare = total + sum.direct > 0 ? total / (total + sum.direct) : 1;
+  const vpnShare = total + sum.direct > 0 ? total / (total + sum.direct) : null;
 
   return (
     <div className="page">
       <header className="page__head">
         <div>
           <h1 className="page__title">Usage</h1>
-          <p className="page__sub">Data that went through your VPN</p>
+          <p className="page__sub">VPN traffic and time protected</p>
         </div>
         <Segmented
           size="sm"
@@ -103,10 +142,9 @@ export function Usage() {
 
       <div className="usage-top">
         <Card className="usage-total">
-          <span className="eyebrow">Total</span>
+          <span className="eyebrow">VPN data</span>
           <div className="usage-total__value">
-            <AnimatedValue className="num" value={total} format={(v) => splitBytes(v).value} />
-            <span>{splitBytes(total).unit}</span>
+            <AnimatedAmount value={total} />
           </div>
           <div className="usage-total__split">
             <span>
@@ -122,25 +160,25 @@ export function Usage() {
             <Clock size={17} />
           </span>
           <span className="eyebrow">Time protected</span>
-          <strong className="num">{formatDurationWords(sum.seconds * 1000)}</strong>
+          <strong className="num">{sum.seconds ? formatDurationWords(sum.seconds * 1000) : "0 min"}</strong>
         </Card>
         <Card className="usage-mini">
           <span className="usage-mini__icon">
             <Route size={17} />
           </span>
           <span className="eyebrow">Through VPN</span>
-          <strong className="num">{Math.round(vpnShare * 100)}%</strong>
+          <strong className="num">{vpnShare == null ? "—" : `${Math.round(vpnShare * 100)}%`}</strong>
           <span className="share">
-            <motion.span className="share__fill" initial={{ width: 0 }} animate={{ width: `${vpnShare * 100}%` }} />
+            <span className="share__fill" style={{ transform: `scaleX(${vpnShare ?? 0})` }} />
           </span>
           <span className="faint" style={{ fontSize: 11.5 }}>
-            {formatBytes(sum.direct)} went direct (China and your own sites)
+            {formatBytes(sum.direct)} direct
           </span>
         </Card>
       </div>
 
       <Card title="Per day">
-        <Bars keys={keys} />
+        <Bars key={range} keys={keys} />
       </Card>
 
       <Card
@@ -150,22 +188,28 @@ export function Usage() {
           </>
         }
         action={
-          sessions.length > 0 && (
+          (sessions.length > 0 || Object.keys(days).length > 0) && (
             <button
               type="button"
-              className={`btn ${confirm ? "btn--danger" : "btn--ghost"}`}
-              style={{ height: 32, fontSize: 12.5 }}
-              onClick={() => {
-                if (!confirm) return setConfirm(true);
-                clear();
-                setConfirm(false);
-              }}
+              className="btn btn--ghost btn--sm"
+              onClick={() => setConfirm(!confirm)}
             >
-              <Trash2 size={14} /> {confirm ? "Tap to confirm" : "Clear"}
+              {confirm ? "Cancel" : "Clear…"}
             </button>
           )
         }
       >
+        {confirm && (
+          <div className="sessions__confirm">
+            <span>Delete all usage data and session history on this device?</span>
+            <button type="button" className="btn btn--sm btn--danger" onClick={() => {
+              clear();
+              setConfirm(false);
+            }}>
+              <Trash2 size={14} /> Delete all
+            </button>
+          </div>
+        )}
         {sessions.length === 0 ? (
           <p className="faint" style={{ margin: "4px 0 8px", fontSize: 13.5 }}>
             Your connections will show up here.

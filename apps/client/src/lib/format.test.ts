@@ -5,6 +5,9 @@ import { formatBytes, formatDuration, formatMbps, gradeLatency, maskIp, splitSpe
 describe("format", () => {
   it("formats bytes with sensible precision", () => {
     expect(formatBytes(0)).toBe("0 B");
+    // Interpolated counters pass through fractional bytes on their way to 0.
+    expect(formatBytes(0.25)).toBe("0 B");
+    expect(splitSpeed(0.8)).toEqual({ value: "1", unit: "B/s" });
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.50 KB");
     expect(formatBytes(15 * 1024 * 1024)).toBe("15.0 MB");

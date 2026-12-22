@@ -3,67 +3,98 @@
   width: var(--eclipse-size, min(82vw, 330px));
   aspect-ratio: 1;
   border-radius: 50%;
-  outline: none;
   cursor: grab;
-  touch-action: none;
+  /* Vertical swipes still scroll to the details below Home. */
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  transition: transform 390ms var(--ease);
+  --light: var(--accent-rgb);
 }
-.eclipse:active {
+.eclipse--unreachable,
+.eclipse--error { --light: var(--danger-rgb); }
+.eclipse:disabled { cursor: default; }
+@media (hover: hover) {
+  .eclipse:enabled:hover { transform: scale(1.025); }
+}
+.eclipse:enabled:active {
+  transform: scale(.965);
   cursor: grabbing;
+  transition-duration: 110ms;
 }
-.eclipse:focus-visible::after {
+button.eclipse:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -6px;
+}
+
+/* Warm light under the ordered dots. No full-size blurred canvas. */
+.eclipse::before,
+.eclipse::after {
   content: "";
   position: absolute;
-  inset: 18%;
+  inset: -10%;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--accent);
+  pointer-events: none;
+  transition: opacity 540ms ease, transform 760ms var(--ease);
 }
-.eclipse--empty {
-  cursor: default;
+.eclipse::before {
+  background: radial-gradient(circle, rgb(var(--oat-rgb) / .16) 8%, rgb(var(--oat-rgb) / .065) 27%, transparent 58%);
 }
+.eclipse::after {
+  opacity: 0;
+  transform: scale(.76);
+  background: radial-gradient(circle, rgb(var(--light) / .54) 20%, rgb(var(--light) / .15) 31%, transparent 60%);
+}
+.eclipse--connecting::before, .eclipse--connected::before, .eclipse--unreachable::before { opacity: 0; }
+.eclipse--connecting::after { opacity: .48; transform: scale(.92); }
+.eclipse--connected::after { opacity: .82; transform: scale(1); }
+.eclipse--unreachable::after { opacity: .4; transform: scale(.93); }
+.eclipse--error::after { opacity: .32; transform: scale(.9); }
 
 .eclipse__light,
 .eclipse__svg {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
-}
-.eclipse__svg {
-  overflow: visible;
   pointer-events: none;
 }
-
+.eclipse__svg { overflow: visible; }
 .eclipse__moon {
-  filter: drop-shadow(0 14px 34px rgb(0 0 0 / 0.55));
+  filter: drop-shadow(0 10px 22px rgb(0 0 0 / .44));
 }
-.eclipse__rim {
-  stroke: rgb(var(--oat-rgb) / 0.16);
-  stroke-width: 1;
-  transition: stroke 0.9s var(--ease);
+.eclipse__glint, .eclipse__edge { transition: stop-color 340ms ease; }
+.eclipse__glint { stop-color: rgb(var(--oat-rgb) / .45); }
+.eclipse__edge { stop-color: rgb(var(--oat-rgb) / .12); }
+.eclipse__rim { stroke-width: 1.15; }
+.eclipse--connected .eclipse__edge, .eclipse--connecting .eclipse__edge, .eclipse--unreachable .eclipse__edge {
+  stop-color: rgb(var(--light) / .96);
 }
-.eclipse--connecting .eclipse__rim,
+.eclipse--connected .eclipse__glint, .eclipse--unreachable .eclipse__glint {
+  stop-color: var(--oat-50);
+}
 .eclipse--connected .eclipse__rim {
-  stroke: rgb(var(--accent-rgb) / 0.55);
+  stroke-width: 1.65;
+  filter: drop-shadow(0 0 4px var(--accent));
 }
-.eclipse--unreachable .eclipse__rim {
-  stroke: rgb(var(--danger-rgb) / 0.55);
+/* The same release point is visible with touch feedback turned off. */
+.eclipse[data-armed] .eclipse__rim {
+  stroke: var(--oat-50);
+  stroke-width: 1.9;
+  filter: drop-shadow(0 0 4px var(--oat-100));
 }
-
-.eclipse--error {
-  animation: eclipse-shake 0.5s var(--ease);
+.eclipse__sweep {
+  stroke: var(--oat-50);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 52 351;
+  animation: eclipse-sweep 1.3s linear infinite;
 }
-@keyframes eclipse-shake {
-  20% { translate: -8px 0; }
-  45% { translate: 7px 0; }
-  70% { translate: -4px 0; }
-  90% { translate: 2px 0; }
+@keyframes eclipse-sweep {
+  to { stroke-dashoffset: -403; }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .eclipse--error {
-    animation: none;
-  }
+  .eclipse:enabled:is(:hover, :active), .eclipse::after { transform: none; }
 }

@@ -434,11 +434,14 @@ function startLoops() {
   statsTimer = setInterval(statsTick, 1000);
   pingTimer = setInterval(pingTick, 15000);
   firstPing = setTimeout(pingTick, 1200);
+  // The UI can show one continuous loading state through the initial lookup delay.
+  if (!get().exit && get().purpose !== "onboarding") set({ exitLoading: true });
   firstExit = setTimeout(refreshExit, 900);
 }
 
 function stopLoops() {
   generation++;
+  if (get().exitLoading) set({ exitLoading: false });
   pinging = statsBusy = recoveringNetwork = false;
   probeTag = null;
   if (routeCheck) clearTimeout(routeCheck);
@@ -584,7 +587,14 @@ export async function connect(opts: ConnectOptions = {}) {
   await startConnection(opts);
 }
 
-type ConnectOptions = { servers?: Pick<ServerEntry, "id" | "profile">[]; purpose?: "normal" | "onboarding"; wide?: boolean; recovery?: boolean };
+type ConnectOptions = {
+  servers?: Pick<ServerEntry, "id" | "profile">[];
+  purpose?: "normal" | "onboarding";
+  wide?: boolean;
+  recovery?: boolean;
+  /** Confirm a deliberate Home gesture, never an automatic start or a settings refresh. */
+  feedback?: boolean;
+};
 
 // Every native engine supports replacing the current tunnel with one connect
 // call. Build first, so a bad setting never tears down a working connection.
@@ -627,7 +637,10 @@ async function startConnection(opts: ConnectOptions) {
     record("FAIL", causeCode(e));
     if (s.state === "connecting" && applyPending) await disconnect();
     if (s.state === "connected") toast({ kind: "error", title: "Couldn't apply changes", body: friendlyError(e) });
-    else set({ state: "error", error: friendlyError(e) });
+    else {
+      set({ state: "error", error: friendlyError(e) });
+      if (opts.feedback) haptic("error"); // An inline error has no toast of its own.
+    }
     return;
   }
 
@@ -680,7 +693,7 @@ async function startConnection(opts: ConnectOptions) {
   set({ state: "connected", since: Date.now() });
   record("UP", performance.now() - attempt);
   recordMode();
-  haptic("success");
+  if (opts.feedback) haptic("success");
   startLoops();
   notifyConnected();
 }

@@ -77,7 +77,6 @@ const PLATFORM_LABEL: Record<string, string> = {
 async function copy(text: string, what: string) {
   try {
     await writeClipboard(text);
-    haptic("light");
     toast({ kind: "success", title: `${what} copied` });
   } catch {
     toast({ kind: "error", title: "Couldn't copy", body: "Select it and copy it by hand." });
@@ -231,7 +230,6 @@ export function CloudSheet() {
       asked = true;
       const done = await changePlan(plan, billing);
       if (done) {
-        haptic("success");
         toast({ kind: "success", title: "Plan changed", body: `${PLANS.find((p) => p.id === plan)?.name}, billed ${BILLING_LABEL[billing]}` });
         close();
       } else {
@@ -458,7 +456,7 @@ export function CloudSheet() {
                     type="button"
                     className={`plan ${passDays === p.days ? "plan--on" : ""}`}
                     onClick={() => {
-                      haptic("selection");
+                      if (passDays !== p.days) haptic("selection");
                       setPassDays(p.days);
                     }}
                     aria-pressed={passDays === p.days}
@@ -530,7 +528,7 @@ export function CloudSheet() {
                     type="button"
                     className={`plan ${plan === p.id ? "plan--on" : ""} ${p.featured ? "plan--featured" : ""}`}
                     onClick={() => {
-                      haptic("selection");
+                      if (plan !== p.id) haptic("selection");
                       setPlan(p.id);
                     }}
                     aria-pressed={plan === p.id}
@@ -695,7 +693,6 @@ function Family({ onClose }: { onClose: () => void }) {
         .then((s) => {
           const added = s?.devices.find((d) => !before.has(d.id));
           if (!added) return;
-          haptic("success");
           toast({ kind: "success", title: `${added.name} is in`, body: "It has its own servers now." });
           setCode(null);
         })

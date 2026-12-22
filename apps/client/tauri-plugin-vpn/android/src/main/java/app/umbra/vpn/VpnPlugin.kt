@@ -8,9 +8,9 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.core.view.ViewCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -386,18 +386,14 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun haptic(invoke: Invoke) {
-        val args = invoke.parseArgs(HapticArgs::class.java)
-        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val effect = when (args.kind) {
-            "success" -> if (modern) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
-            "error", "warning" -> if (modern) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
-            "selection" -> HapticFeedbackConstants.CLOCK_TICK
-            "medium" -> HapticFeedbackConstants.VIRTUAL_KEY
-            "heavy" -> HapticFeedbackConstants.LONG_PRESS
-            else -> HapticFeedbackConstants.KEYBOARD_TAP
-        }
+        val effect = hapticEffect(invoke.parseArgs(HapticArgs::class.java).kind)
         activity.runOnUiThread {
-            activity.window?.decorView?.performHapticFeedback(effect)
+            // A response can arrive after the screen has locked or another app has focus.
+            val view = activity.window?.peekDecorView() ?: return@runOnUiThread
+            if (view.isShown && view.hasWindowFocus()) {
+                // No force flags, vibrator permission or second buzz if the OS declines.
+                runCatching { ViewCompat.performHapticFeedback(view, effect) }
+            }
         }
         invoke.resolve()
     }

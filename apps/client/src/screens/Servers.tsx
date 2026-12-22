@@ -93,6 +93,7 @@ export function Servers() {
   const openDetails = useUi((s) => s.openDetails);
   const expert = useSettings((s) => s.expert);
   const groups = groupServers(servers);
+  const selectedGroup = groups.find(g => "group:" + g.key === selected);
   const [testing, setTesting] = useState(false);
 
   const runTest = async () => {
@@ -118,12 +119,12 @@ export function Servers() {
               ? "Nothing here yet"
               : expert
                 ? `${servers.length} server${servers.length > 1 ? "s" : ""}`
-                : "Umbra picks the fastest one for you"}
+                : selected === "auto" ? "Umbra picks the fastest location" : "Choose where to connect"}
           </p>
         </div>
         <div className="page__actions">
           {servers.length > 0 && expert && (
-            <button type="button" className="btn btn--ghost" onClick={runTest} disabled={testing}>
+            <button type="button" className="btn btn--ghost" aria-label="Test servers" onClick={runTest} disabled={testing}>
               <motion.span
                 animate={testing ? { rotate: 360 } : { rotate: 0 }}
                 transition={testing ? { repeat: Infinity, duration: 0.9, ease: "linear" } : { duration: 0 }}
@@ -150,6 +151,7 @@ export function Servers() {
             <motion.button
               type="button"
               className={`auto glass ${selected === "auto" ? "auto--on" : ""}`}
+              aria-pressed={selected === "auto"}
               onClick={() => select("auto")}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -163,14 +165,17 @@ export function Servers() {
                 <span className="auto__title">Automatic</span>
                 <span className="auto__hint">
                   {expert
-                    ? "Uses the fastest server that works and switches by itself if one gets blocked."
-                    : "Recommended. Always the fastest location that works."}
+                    ? "Uses the fastest server and switches if it stops responding."
+                    : "Switches to another location if needed."}
                 </span>
               </span>
               <Radio on={selected === "auto"} />
             </motion.button>
           )}
 
+          {expert && selectedGroup && selectedGroup.entries.length > 1 && (
+            <p className="page__sub">Using {selectedGroup.name} with automatic connection selection.</p>
+          )}
           {!expert ? (
             <SimpleList groups={groups} selected={selected} testing={testing} />
           ) : (
@@ -179,12 +184,15 @@ export function Servers() {
                 className="slist"
                 initial="hidden"
                 animate="show"
-                variants={{ show: { transition: { staggerChildren: 0.025 } } }}
+                variants={{ show: { transition: { staggerChildren: 0.015 } } }}
               >
                 <AnimatePresence initial={false}>
                   {servers.map((s) => {
                     const d = describeProfile(s.profile);
-                    const on = selected === s.id;
+                    const name = stripFlag(s.profile.name);
+                    const suffix = " · " + d.label;
+                    const on = selected === s.id || servers.length === 1 ||
+                      (selectedGroup?.entries.length === 1 && selectedGroup.entries[0]!.id === s.id);
                     return (
                       <motion.li
                         key={s.id}
@@ -193,16 +201,16 @@ export function Servers() {
                         exit={{ opacity: 0, x: -30, transition: { duration: 0.2 } }}
                         className={`srow ${on ? "srow--on" : ""}`}
                       >
-                        <button type="button" className="srow__main" onClick={() => select(s.id)}>
+                        <button type="button" className="srow__main" aria-pressed={on} onClick={() => select(s.id)}>
                           <Flag code={s.countryCode} size={34} />
                           <span className="srow__text">
-                            <span className="srow__name">{stripFlag(s.profile.name)}</span>
+                            <span className="srow__name">{name.endsWith(suffix) ? name.slice(0, -suffix.length) : name}</span>
                             <span className="srow__meta">
                               <Pill tone={d.label === "Turbo" ? "warn" : d.label.startsWith("Stealth") ? "accent" : "neutral"}>
                                 {d.label}
                               </Pill>
                               {s.subscriptionId === CLOUD && <Pill>Cloud</Pill>}
-                              {s.city && <span className="faint">{s.city}</span>}
+                              {s.city && !name.includes(s.city) && <span className="faint">{s.city}</span>}
                             </span>
                           </span>
                           {testing ? <DitherSkeleton width={52} height={14} radius={4} /> : <LatencyBadge ms={s.latency?.ms} />}
@@ -242,11 +250,11 @@ function SimpleList({ groups, selected, testing }: { groups: ServerGroup[]; sele
   const openDetails = useUi((s) => s.openDetails);
   return (
     <Card className="list">
-      <motion.ul className="slist" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.025 } } }}>
+      <motion.ul className="slist" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.015 } } }}>
         <AnimatePresence initial={false}>
           {groups.map((g) => {
             const id = `group:${g.key}`;
-            const on = selected === id;
+            const on = selected === id || (groups.length === 1 && selected === "auto") || g.entries.some(s => s.id === selected);
             return (
               <motion.li
                 key={g.key}
@@ -255,10 +263,11 @@ function SimpleList({ groups, selected, testing }: { groups: ServerGroup[]; sele
                 exit={{ opacity: 0, x: -30, transition: { duration: 0.2 } }}
                 className={`srow ${on ? "srow--on" : ""}`}
               >
-                <button type="button" className="srow__main" onClick={() => select(id)}>
+                <button type="button" className="srow__main" aria-pressed={on} onClick={() => select(id)}>
                   <Flag code={g.countryCode} size={34} />
                   <span className="srow__text">
                     <span className="srow__name">{g.name}</span>
+                    {g.city && !g.name.includes(g.city) && <span className="srow__meta faint">{g.city}</span>}
                   </span>
                   {/* Only mention speed when it's a problem */}
                   {!testing && g.latency !== undefined && (g.latency < 0 || gradeLatency(g.latency) === "poor") && (

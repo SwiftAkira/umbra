@@ -218,10 +218,88 @@ try {
   await modes.page.getByText("Advanced").waitFor();
   await modes.page.getByRole("button", { name: "Servers" }).first().click();
   await modes.page.getByRole("heading", { name: "Servers" }).waitFor();
-  await modes.page.getByRole("button", { name: "Usage" }).first().waitFor();
+  await modes.page.getByRole("button", { name: "Usage" }).first().click();
+  await modes.page.getByRole("tab", { name: "30 days" }).click();
+  const bars = modes.page.locator(".bars__col");
+  expect(await bars.count() === 30, "Usage did not switch ranges");
+  await bars.last().press("ArrowLeft");
+  expect(await bars.nth(28).evaluate(el => el === document.activeElement), "keyboard inspection skipped a day");
+  await modes.page.getByRole("button", { name: "Clear…", exact: true }).click();
+  await modes.page.getByRole("button", { name: "Delete all", exact: true }).click();
+  await modes.page.locator(".usage-total__value .num", { hasText: /^0$/ }).waitFor({ timeout: 1000 });
+  expect(await modes.page.locator(".usage-mini strong").last().innerText() === "—", "empty usage claimed a VPN share");
   noErrors(modes.page, "modes");
   await modes.ctx.close();
   ok("Simple: three tabs, locations, no advanced settings; Expert brings back everything");
+
+  step("compact Home, gestures, keyboard and reduced motion");
+  const compact = await newPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  const handset = compact.page;
+  await handset.goto(`${APP}/?demo&android`);
+  const sun = handset.getByRole("button", { name: "Connect", exact: true });
+  await sun.waitFor();
+  expect(await handset.locator(".main").evaluate(el => el.scrollHeight <= el.clientHeight + 1), "simple Home scrolls on a phone");
+  await sun.tap();
+  await handset.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await handset.locator(".hero--disconnected").waitFor();
+  // Capture the real haptics bridge calls after the browser engine has loaded.
+  await handset.evaluate(() => {
+    window.pulses = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
+      if (cmd === "plugin:vpn|haptic") window.pulses.push(args.options.kind);
+    } };
+  });
+  const checkPulses = async (expected) => {
+    const seen = await handset.evaluate(() => window.pulses.splice(0).join(","));
+    expect(seen === expected, `expected haptics "${expected}", saw "${seen}"`);
+  };
+  await handset.emulateMedia({ reducedMotion: "reduce" });
+  await sun.press("Enter");
+  await handset.locator(".hero--connected").waitFor();
+  await checkPulses("medium,success");
+  const box = await handset.locator(".eclipse").boundingBox();
+  const slide = async (dx, dy, armed) => {
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await handset.mouse.move(x, y);
+    await handset.mouse.down();
+    await handset.mouse.move(x + dx, y + dy, { steps: 6 });
+    await handset.locator(".eclipse[data-armed]").waitFor({ state: armed ? "attached" : "detached", timeout: 1500 });
+    await handset.mouse.up();
+  };
+  await slide(0, -108, false);
+  expect(await handset.locator(".hero--connected").isVisible(), "vertical scroll disconnected the VPN");
+  await checkPulses("");
+  await slide(72, -54, true);
+  await handset.locator(".hero--disconnected").waitFor();
+  await checkPulses("thresholdOn");
+  // Drag suppression ends with that gesture, including for taps on the text label.
+  await handset.getByText("Tap to connect", { exact: true }).tap();
+  await handset.getByText("Tap to cancel", { exact: true }).tap();
+  await handset.locator(".hero--disconnected").waitFor();
+  await checkPulses("medium,toggleOff");
+  await handset.emulateMedia({ reducedMotion: "no-preference" });
+  await slide(-72, 54, true);
+  await handset.locator(".hero--connected").waitFor();
+  await checkPulses("thresholdOn,success");
+  await handset.getByRole("button", { name: "Disconnect", exact: true }).press("Space");
+  await handset.locator(".hero--disconnected").waitFor();
+  await checkPulses("toggleOff");
+  await handset.getByRole("button", { name: "Settings", exact: true }).tap();
+  const feedback = handset.getByRole("switch", { name: "Haptic feedback" });
+  const preview = handset.getByRole("button", { name: "Try connection feedback" });
+  await preview.tap();
+  await checkPulses("selection,success");
+  await feedback.tap();
+  expect(await preview.isDisabled(), "haptics preview still enabled after switching off");
+  await handset.getByRole("switch", { name: "Auto-connect" }).tap();
+  await checkPulses("");
+  await feedback.tap();
+  await checkPulses("toggleOn");
+  await handset.getByRole("switch", { name: "Auto-connect" }).tap();
+  await checkPulses("toggleOff");
+  noErrors(handset, "compact Home");
+  await compact.ctx.close();
+  ok("Home fits, tap cancels, slides toggle once, haptic feedback follows gestures and settings");
 
   /* 5c ----------------------------------------------------------------- */
   step("your own websites, and apps that skip the VPN (Android)");
@@ -235,7 +313,14 @@ try {
   await routes.page.keyboard.press("Escape");
   // Android app exclusions are available in Simple mode, even before the first connection.
   await routes.page.getByRole("button", { name: /Apps that skip the VPN/ }).click();
-  await routes.page.getByPlaceholder("Search apps").fill("WeChat");
+  const search = routes.page.getByPlaceholder("Search apps");
+  await search.click(); // wait for the sheet to settle before measuring the search field
+  const start = await search.boundingBox();
+  await search.fill("WeChat");
+  expect(Math.abs((await search.boundingBox()).y - start.y) < 1, "filtering moved the app search field");
+  await routes.page.getByRole("button", { name: "Clear app search" }).click();
+  expect((await search.inputValue()) === "" && await search.evaluate(el => el === document.activeElement), "clear lost the search field");
+  await search.fill("WeChat");
   await routes.page.getByRole("switch", { name: "WeChat skips the VPN" }).click();
   await routes.page.keyboard.press("Escape");
   await routes.page.getByRole("button", { name: /Apps that skip the VPN.*WeChat/ }).waitFor();

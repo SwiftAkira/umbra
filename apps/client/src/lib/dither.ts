@@ -14,7 +14,9 @@ const BAYER8_RAW = [
 ];
 export const BAYER8 = Float32Array.from(BAYER8_RAW, (v) => (v + 0.5) / 64);
 
-export type Field = (x: number, y: number, t: number, aspect: number) => number;
+/** Prepare time-dependent values once per frame, then sample each cell. */
+export type Field = (time: number, aspect: number) => (x: number, y: number) => number;
+type RGB = [number, number, number];
 
 export interface DitherTarget {
   canvas: HTMLCanvasElement;
@@ -26,7 +28,9 @@ export interface DitherTarget {
   /** Lower = cheaper. 0 = draw once. */
   fps: number;
   last: number;
-  color: [number, number, number];
+  color?: RGB;
+  previousColor?: RGB;
+  paintedColor?: RGB;
   colorAt: number;
   visible: boolean;
   image?: ImageData;
@@ -34,10 +38,9 @@ export interface DitherTarget {
 
 const targets = new Set<DitherTarget>();
 let raf = 0;
-const reduceMotion = () =>
-  typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)");
 
-function readColor(el: HTMLElement, cssVar: string): [number, number, number] {
+function readColor(el: HTMLElement, cssVar: string): RGB {
   const raw = getComputedStyle(el).getPropertyValue(cssVar).trim();
   const parts = raw.split(/[\s,]+/).map(Number);
   return parts.length >= 3 && parts.every((n) => Number.isFinite(n))
@@ -60,21 +63,27 @@ export function draw(tg: DitherTarget, now: number) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   if (!tg.image) tg.image = ctx.createImageData(cols, rows);
-  if (now - tg.colorAt > 1000) {
+  if (!tg.color || now - tg.colorAt > 1000) {
+    // A quick cancellation can interrupt another blend. Resume from what is on screen.
+    tg.previousColor = tg.paintedColor;
     tg.color = readColor(canvas, tg.colorVar);
     tg.colorAt = now;
   }
   const data = tg.image.data;
-  const [r, g, b] = tg.color;
+  // Shift from oat to clay along with the moon instead of flashing a new hue.
+  const blend = tg.fps && !(reduced && reduced.matches) ? clamp01((now - tg.colorAt) / 320) : 1;
+  const before = tg.previousColor;
+  tg.paintedColor = !before || blend === 1 ? tg.color :
+    tg.color.map((v, i) => v + (before[i]! - v) * (1 - blend) ** 2) as RGB;
+  const [r, g, b] = tg.paintedColor;
   const a = Math.round(255 * tg.alpha);
-  const t = now / 1000;
-  const aspect = cols / rows;
+  const sample = tg.field(now / 1000, cols / rows);
   let i = 0;
   for (let y = 0; y < rows; y++) {
     const ny = (y + 0.5) / rows;
     const by = (y & 7) << 3;
     for (let x = 0; x < cols; x++) {
-      const v = tg.field((x + 0.5) / cols, ny, t, aspect);
+      const v = sample((x + 0.5) / cols, ny);
       const on = v > BAYER8[by | (x & 7)]!;
       data[i] = r;
       data[i + 1] = g;
@@ -88,41 +97,58 @@ export function draw(tg: DitherTarget, now: number) {
 
 function loop(now: number) {
   raf = 0;
-  const still = reduceMotion();
+  if (document.hidden) return;
+  let moving = false;
   for (const tg of targets) {
     if (!tg.visible) continue;
-    if (tg.fps === 0 || still) {
-      if (tg.last === 0) {
-        draw(tg, now);
-        tg.last = now;
-      }
-      continue;
-    }
-    if (now - tg.last >= 1000 / tg.fps) {
+    const animate = tg.fps > 0 && !(reduced && reduced.matches);
+    if (animate) moving = true;
+    if (!tg.last || (animate && now - tg.last >= 1000 / tg.fps - 0.5)) {
       draw(tg, now);
       tg.last = now;
     }
   }
-  if (targets.size && !document.hidden) raf = requestAnimationFrame(loop);
+  if (moving) kick();
 }
 
 function kick() {
   if (!raf && targets.size && !document.hidden) raf = requestAnimationFrame(loop);
 }
 
-if (typeof document !== "undefined") document.addEventListener("visibilitychange", kick);
+/** A paused canvas still needs to repaint after a resize or state change. */
+export function invalidate(tg: DitherTarget) {
+  tg.last = 0;
+  kick();
+}
+
+function refresh() {
+  for (const tg of targets) invalidate(tg);
+}
 
 export function register(tg: DitherTarget): () => void {
+  if (!targets.size) {
+    document.addEventListener("visibilitychange", refresh);
+    if (reduced) reduced.addEventListener("change", refresh);
+  }
   targets.add(tg);
   const io = new IntersectionObserver(([e]) => {
     tg.visible = !!e?.isIntersecting;
-    if (tg.visible) kick();
+    if (tg.visible) invalidate(tg);
   });
+  const resize = new ResizeObserver(() => invalidate(tg));
+  resize.observe(tg.canvas);
   io.observe(tg.canvas);
   kick();
   return () => {
     io.disconnect();
+    resize.disconnect();
     targets.delete(tg);
+    if (!targets.size) {
+      document.removeEventListener("visibilitychange", refresh);
+      if (reduced) reduced.removeEventListener("change", refresh);
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
   };
 }
 

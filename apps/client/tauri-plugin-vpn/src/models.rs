@@ -164,7 +164,7 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Haptic feedback on phones: light, medium, heavy, selection, success, warning, error
+/// Touch or result to convey. The native plugin chooses the device's system haptic.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HapticOptions {

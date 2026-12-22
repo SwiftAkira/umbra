@@ -2,6 +2,7 @@ import { AppWindow, Globe, Plus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Row, Sheet, Toggle } from "../components/ui";
 import { engine, type InstalledApp } from "../lib/engine";
+import { haptic } from "../lib/haptics";
 import { addSites, appsSummary, CHINESE_APPS, removeSite, sitesSummary, type SiteList } from "../lib/routing";
 import { useSettings, type SettingsState } from "../store/settings";
 
@@ -257,16 +258,8 @@ export function AppsRow({ apply }: { apply: Apply }) {
           commit.closed();
         }}
         title="Apps that skip the VPN"
+        fullHeight
       >
-        <p className="routing__intro">
-          Turn on a switch to send that app’s traffic directly, outside the VPN. This includes Mini Programs
-          running inside WeChat. Links opened in another app follow that app’s settings. Close this list to apply changes.
-        </p>
-        <p className="routing__hint">
-          Keep your browser on the VPN: Umbra's own pages open in it. If Android's "Block connections without VPN" is
-          on, the apps here can't connect at all. In China, set Android's Private DNS to Automatic: a provider such as
-          dns.google is blocked there, and the apps here couldn't look anything up.
-        </p>
         {failed ? (
           <p className="routing__error" role="alert">
             Couldn't list the apps on this phone. Close this and try again.
@@ -292,6 +285,11 @@ export function AppsRow({ apply }: { apply: Apply }) {
 function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[] }) {
   const save = useSettings((s) => s.set);
   const [query, setQuery] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const search = (value: string) => {
+    setQuery(value);
+    input.current?.closest(".sheet__body")?.scrollTo({ top: 0, behavior: "auto" });
+  };
   const set = new Set(excluded);
   // Apps chosen before the sheet opened are listed first; switching one on or off doesn't move it,
   // so the next tap lands where the finger expects
@@ -299,44 +297,67 @@ function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[
   const toggle = (id: string, on: boolean) =>
     save({ excludedApps: on ? [...excluded.filter((x) => x !== id), id] : excluded.filter((x) => x !== id) });
 
-  const installed = new Set(apps.map((a) => a.id));
+  const installed = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
+  const ordered = useMemo(() => apps.slice().sort((a, b) =>
+    Number(first.has(b.id)) - Number(first.has(a.id)) || a.name.localeCompare(b.name)
+  ), [apps, first]);
   const suggested = apps.filter((a) => CHINESE_APPS[a.id] && !set.has(a.id));
   // Chosen earlier but not on the phone any more: still listed, so they can be taken off
-  const missing = excluded.filter((id) => !installed.has(id));
   const q = query.trim().toLowerCase();
-  const shown = (q ? apps.filter((a) => a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || CHINESE_APPS[a.id]?.toLowerCase().includes(q)) : apps)
-    .slice()
-    .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)) || a.name.localeCompare(b.name));
+  const missing = excluded.filter(id => !installed.has(id) &&
+    (!q || id.toLowerCase().includes(q) || CHINESE_APPS[id]?.toLowerCase().includes(q)));
+  const shown = q ? ordered.filter(a => a.name.toLowerCase().includes(q)
+    || a.id.toLowerCase().includes(q) || CHINESE_APPS[a.id]?.toLowerCase().includes(q)) : ordered;
 
   return (
     <>
+      {apps.length > 0 && (
+        <div className="routing__search">
+          <Search size={18} aria-hidden />
+          <input
+            className="field"
+            ref={input}
+            value={query}
+            placeholder="Search apps"
+            aria-label="Search apps"
+            onChange={(e) => search(e.target.value)}
+            spellCheck={false}
+            autoCapitalize="off"
+          />
+          {query && (
+            <button type="button" className="icon-btn" aria-label="Clear app search"
+              onClick={() => { search(""); input.current?.focus(); }}>
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      )}
+      {!q && (
+        <>
+          <p className="routing__intro">Switch on an app to let it connect directly. Changes apply when you close this list.</p>
+          <details className="routing__help">
+            <summary>Links, Android settings and DNS</summary>
+            <p>Links follow the app they open in. Keep your browser on the VPN for Umbra’s own pages.</p>
+            <p>Android’s “Block connections without VPN” blocks apps on this list. In China, use Automatic for Private DNS so apps can look up addresses.</p>
+          </details>
+        </>
+      )}
       {suggested.length > 0 && !q && (
         <div className="routing__suggest">
           <span>
-            Chinese apps on this phone: {suggested.slice(0, 3).map((a) => a.name).join(", ")}
+            Chinese apps on this phone include {suggested.slice(0, 3).map((a) => a.name).join(", ")}
             {suggested.length > 3 ? ` and ${suggested.length - 3} more` : ""}
           </span>
           <button
             type="button"
             className="btn btn--sm btn--primary"
-            onClick={() => save({ excludedApps: [...excluded, ...suggested.map((a) => a.id)] })}
+            onClick={() => {
+              save({ excludedApps: [...excluded, ...suggested.map((a) => a.id)] });
+              haptic("toggleOn");
+            }}
           >
             Let them skip it
           </button>
-        </div>
-      )}
-      {apps.length > 0 && (
-        <div className="routing__search">
-          <Search size={15} />
-          <input
-            className="field field--sm"
-            value={query}
-            placeholder="Search apps"
-            aria-label="Search apps"
-            onChange={(e) => setQuery(e.target.value)}
-            spellCheck={false}
-            autoCapitalize="off"
-          />
         </div>
       )}
       <ul className="routing__apps">
@@ -352,13 +373,13 @@ function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[
         {shown.map((a) => (
           <li key={a.id} className="routing__app">
             <span className="routing__app-text">
-              <span>{a.name}</span>
+              <span>{a.name}{a.id === "com.tencent.mm" && <span className="routing__hint"> · Includes Mini Programs</span>}</span>
               <span className="routing__hint mono">{a.id}</span>
             </span>
             <Toggle label={`${a.name} skips the VPN`} checked={set.has(a.id)} onChange={(on) => toggle(a.id, on)} />
           </li>
         ))}
-        {shown.length === 0 && apps.length > 0 && <li className="routing__hint">No app matches "{query}"</li>}
+        {shown.length === 0 && missing.length === 0 && apps.length > 0 && <li className="routing__empty" role="status">No apps match “{query}”</li>}
       </ul>
     </>
   );
