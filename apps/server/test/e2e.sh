@@ -25,6 +25,39 @@ UMBRA_HOP_PORTS=$HOP_FIRST-$HOP_LAST \
 etc="$work/root/usr/local/etc/umbra"; lib="$work/root/usr/local/lib/umbra"
 test -s "$etc/links/me.txt" || { cat "$work/install.log"; echo "no links written"; exit 1; }
 echo "✓ installer finished, $(wc -l < "$etc/links/me.txt") links"
+# Confirm the default and
+# verify that disabling it survives configuration regeneration.
+queue_command() {
+  UMBRA_PREFIX="$work/root" UMBRA_NO_SYSTEM=1 UMBRA_NONINTERACTIVE=1 \
+    UMBRA_TARGET_ADDR=127.0.0.1:29443 UMBRA_LISTEN=127.0.0.1 UMBRA_XHTTP_SOCKET=@umbra-e2e-$$ \
+    bash "$here/../install.sh" "$@"
+}
+check_queue() {
+  python3 - "$etc/config.json" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    inbounds = json.load(f)["inbounds"]
+found = [(i["tag"], opt) for i in inbounds
+         for opt in i.get("streamSettings", {}).get("sockopt", {}).get("customSockopt", [])]
+queue = dict(system="linux", network="tcp", level="6", opt="25", type="int", value="65536")
+assert found == ([("stealth", queue)] if sys.argv[2] == "on" else []), found
+PY
+}
+if [[ -e /proc/sys/net/ipv4/tcp_notsent_lowat ]]; then
+  check_queue on
+  cp "$etc/users" "$work/users.orig"
+  cp "$etc/links/me.txt" "$work/links.orig"
+  queue_command latency off >/dev/null
+  check_queue off
+  queue_command repair >/dev/null
+  check_queue off
+  queue_command latency on >/dev/null
+  check_queue on
+  cmp "$work/users.orig" "$etc/users"
+  cmp "$work/links.orig" "$etc/links/me.txt"
+  echo "✓ TCP queue threshold applies only to the outer listener and survives repair"
+fi
+
 
 # The installer only accepts the Xray download whose SHA-256 is written in it. This machine's
 # was just checked by installing; the others (Raspberry Pi) are compared with the release here,

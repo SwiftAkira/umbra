@@ -38,9 +38,33 @@ sudo umbra hop on|off       port hopping for Turbo (forward UDP 20000-20255 too)
 sudo umbra cdn on|off       a relay through Cloudflare (docs/server-setup.md, "a relay through Cloudflare")
 sudo umbra logs             live log
 sudo umbra update           update Xray + this tool
+sudo umbra latency status   show the listener's configured TCP unsent threshold
+sudo umbra latency off      revert to the system default and restart
+sudo umbra latency on       re-enable the 64 KiB threshold and restart
+sudo umbra latency watch    sample queues, RTT and CPU for ten minutes
 sudo umbra repair           rebuild config, restart
 sudo umbra uninstall        remove everything
 ```
+
+## Server update and latency
+
+Run `sudo umbra update` over a management connection that survives a VPN restart.
+The command fetches the published tool and pinned Xray release, keeps device
+credentials and restarts Umbra. If the restart or listener checks fail, it
+attempts to restore the previous engine and configuration. The management
+script itself stays updated. Check with `sudo umbra version` and `sudo umbra status`.
+
+On supported Linux kernels the shared Stealth and Stealth+ TCP listener defaults
+to a 64 KiB TCP_NOTSENT_LOWAT threshold. It limits queued unsent bytes during
+bulk downloads. It leaves congestion control, the system-wide queue settings,
+Relay and Turbo unchanged. This can improve interactive requests sharing a
+busy connection. It cannot prevent client-side or upstream congestion.
+The off setting persists across updates and repairs.
+
+The optional monitor uses Python 3 and iproute2. It prints aggregate statistics
+for the configured TCP port every two seconds. No client addresses or traffic
+contents are printed. RTT is the kernel's estimate to the immediate TCP peer.
+RTO is a retransmission timer. The app's HTTPS checks include more of the path.
 
 ## Options
 
