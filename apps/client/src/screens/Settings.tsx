@@ -32,7 +32,7 @@ import { relativeTime } from "../lib/format";
 import { PUBLIC_REPO } from "../lib/publicRepo";
 import { DEFAULT_SETTINGS, useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
-import { activeServers, useServers } from "../store/servers";
+import { activeServers, baseName, useServers } from "../store/servers";
 import "./Settings.css";
 import { haptic, hapticsAvailable } from "../lib/haptics";
 
@@ -124,6 +124,42 @@ function NumberField({ value, onCommit, label }: { value: number; onCommit: (v: 
   );
 }
 
+function BondingRow() {
+  const entry = useServers((s) => s.servers.find((e) => e.id === s.selected));
+  const saved = useSettings((s) => s.bondServerId);
+  const supported = !!entry && !entry.cloudServerId && !entry.profile.flow && supportsAdaptiveConnections(entry.profile);
+  const enabled = supported && saved === entry.id;
+  const connected = useConnection((s) => s.state === "connected" && s.purpose === "normal");
+  const counters = useConnection((s) => s.adaptiveCounters);
+  const applied = useConnection((s) => s.bondRequested) || counters?.bonded !== undefined;
+  const pending = connected && enabled !== applied;
+  const name = supported ? baseName(entry.profile.name) : "";
+  let hint = "Select a personal Stealth+ server in Expert mode to try three tunnels on one TCP transfer.";
+  if (pending) hint = "Reconnect to apply this change. Your VPN will pause briefly.";
+  else if (supported) {
+    hint = "Split one TCP transfer across three tunnels on " + name + ". Run sudo umbra bond on there first. This can add latency.";
+    if (enabled && connected) {
+      if (counters?.misses || counters?.fallback) hint = "Bonding unavailable. New connections use regular Stealth+ until you reconnect.";
+      else if (counters?.bonded) hint = name + " · " + counters.bonded + " bonded so far · " + (counters.drops ?? 0) + " tunnel drops";
+      else hint = "Waiting for a TCP transfer on " + name + " to confirm bonding…";
+    }
+  }
+  return (
+    <Row icon={<Network size={17} />}
+      title={<span className="adaptive-title">Multi-tunnel bonding <Pill>Experimental</Pill></span>}
+      hint={<>
+        <span id="bond-hint" aria-live="polite">{hint}</span>
+        {pending && <button type="button" className="btn btn--ghost btn--sm adaptive-apply"
+          onClick={() => { haptic("selection"); void reconnectIfConnected(); }}>
+          <RefreshCw size={14} aria-hidden /> Reconnect now
+        </button>}
+      </>}>
+      <Toggle label="Multi-tunnel bonding (experimental)" describedBy="bond-hint" disabled={!supported}
+        checked={enabled} onChange={(on) => useSettings.getState().set({ bondServerId: on && entry ? entry.id : null })} />
+    </Row>
+  );
+}
+
 function AdaptiveConnectionsRow() {
   const enabled = useSettings((s) => s.adaptiveConnections === true);
   const expert = useSettings((s) => s.expert);
@@ -131,12 +167,15 @@ function AdaptiveConnectionsRow() {
   const mode = useConnection((s) => s.adaptive);
   const counters = useConnection((s) => s.adaptiveCounters);
   const compatible = useServers((s) => activeServers(s.servers, s.selected).some(({ profile }) => supportsAdaptiveConnections(profile)));
+  const bonding = useConnection((s) => s.bondRequested) || counters?.bonded !== undefined;
   const applied = mode !== null && mode !== "off";
-  const pending = connected && mode !== null && (enabled ? compatible && !applied : applied);
+  const pending = !bonding && connected && mode !== null && (enabled ? compatible && !applied : applied);
   const total = counters ? counters.shared + counters.reserved : 0;
 
   let hint = "Try up to four Stealth+ connections to reduce delays during transfers.";
-  if (pending) {
+  if (bonding) {
+    hint = "Paused while multi-tunnel bonding is selected. Your preference is saved.";
+  } else if (pending) {
     hint = `Turns ${enabled ? "on" : "off"} next time you connect. Reconnecting now briefly interrupts the VPN.`;
   } else if (enabled) {
     if (connected && (mode === "checking" || !mode)) hint = "Checking the current connection…";
@@ -169,7 +208,7 @@ function AdaptiveConnectionsRow() {
         </>
       }
     >
-      <Toggle label="Adaptive connections (experimental)" describedBy="adaptive-hint" checked={enabled}
+      <Toggle label="Adaptive connections (experimental)" describedBy="adaptive-hint" disabled={bonding} checked={enabled}
         onChange={(adaptiveConnections) => useSettings.getState().set({ adaptiveConnections })} />
     </Row>
   );
@@ -264,7 +303,7 @@ export function Settings() {
         <Row icon={<Ban size={17} />} title="Block ads & trackers">
           <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
         </Row>
-        {(caps?.platform === "android" || caps?.platform === "macos") && <AdaptiveConnectionsRow />}
+        {(caps?.platform === "android" || caps?.platform === "macos") && <><AdaptiveConnectionsRow /><BondingRow /></>}
         <Row icon={<Power size={17} />} title="Connect on startup">
           <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
         </Row>

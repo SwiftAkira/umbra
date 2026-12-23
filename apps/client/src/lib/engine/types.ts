@@ -67,6 +67,9 @@ export interface AdaptiveCounters {
   shared: number;
   reserved: number;
   cooldowns: number;
+  bonded?: number;
+  drops?: number;
+  misses?: number;
   fallback: number;
 }
 

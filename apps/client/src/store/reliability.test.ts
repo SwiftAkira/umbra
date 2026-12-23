@@ -361,3 +361,27 @@ it("batches usage writes while keeping live samples and clear immediately visibl
   expect(writes).toHaveBeenCalledTimes(2);
   expect(JSON.parse(writes.mock.lastCall![1]).state.days).toEqual({});
 });
+
+it.each(["macos", "android"])("only bonds the chosen personal Stealth+ entry on %s", async (platform) => {
+  if (platform === "macos") mac();
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  const id = added[0]!.id;
+  servers().select(id);
+  const config = () => JSON.parse(vi.mocked(engine.connect).mock.calls.at(-1)![0].config);
+  await connect();
+  const original = config();
+  expect(original).not.toHaveProperty("umbraBond");
+  useSettings.getState().set({ bondServerId: id });
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  await reconnectIfConnected();
+  expect(config()).toEqual({ ...original, umbraAdaptive: ["proxy-0"], umbraBond: true });
+  expect(state().bondRequested).toBe(true);
+  servers().select("auto");
+  await reconnectIfConnected();
+  expect(config()).not.toHaveProperty("umbraBond");
+  expect(state().bondRequested).toBe(false);
+  servers().select(id);
+  useSettings.getState().set({ bondServerId: null });
+  await reconnectIfConnected();
+  expect(config()).toEqual(original);
+});

@@ -21,6 +21,12 @@ func (h *handler) Dispatch(ctx context.Context, link *buf.Link) {
 	in := session.InboundFromContext(ctx)
 	dns := target.Port == 53 || (in != nil && in.Tag == "dns-internal")
 	tcp := target.Network == net.Network_TCP
+	if h.bond != nil {
+		if !tcp || dns || !h.tryBond(ctx, link, target) {
+			h.Handler.Dispatch(ctx, link)
+		}
+		return
+	}
 	i := h.acquire(time.Now(), tcp, dns)
 	if i == standard {
 		h.Handler.Dispatch(ctx, link)

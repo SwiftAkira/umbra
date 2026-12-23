@@ -80,3 +80,30 @@ always takes the fastest working server and fails over automatically.
 - **Motion:** slow, soft easing (`cubic-bezier(0.16, 1, 0.3, 1)`), an organic "breathing"
   connect button, and an ordered-dither (8×8 Bayer) light field and skeleton loaders
   (`src/lib/dither.ts`, `src/components/Dither.tsx`). Respects *reduce motion*.
+
+## Multi-tunnel bonding (experimental)
+
+Opt in on a personal server first (see the server README). On macOS or Android,
+select an individual Stealth+ profile in Expert mode. In Settings → Connection,
+enable Multi-tunnel bonding and reconnect. Start a TCP download and check the
+bonded count. This setting applies to one saved entry. Adaptive scheduling is
+paused for it. To revert, switch bonding off and reconnect.
+
+The first eligible stream probes three XHTTP pools. Before all three have joined,
+other streams continue normally. An unsupported peer or a failed join sends new
+streams through regular Stealth+ until reconnect. Up to eight TCP sessions can
+use the experiment at once. DNS on port 53 and UDP stay on their original path.
+
+UB01 uses a random 32-byte session identifier and a lane index within each
+encrypted stream. The peer sends UBOK on all three before the client consumes
+application data. Each direction has its own 32-frame window, 16 KiB maximum
+payload and big-endian uint32 sequence and length. Length zero is ordered FIN.
+Length 0xffffffff acknowledges all frames before the specified sequence. The
+first upload frame carries the VLESS port and address. A closed lane triggers
+resending outstanding frames within the same session, with receiver deduplication.
+A slow lane can still hold up delivery. Loss of all lanes ends the connection.
+The client never retries an already submitted request as a new transfer.
+
+Extra handshakes, data and battery use are possible. Three TCP connections
+share the same physical network. The diagnostics label describes the session,
+not the transport of every individual probe.

@@ -130,10 +130,15 @@ it("separates checks on adaptive and fallback routes, with no free-form traffic 
   record("CHECK", 500);
   record("UP", 1500);
   record("CHECK", 600);
+  record("BONDED");
+  record("BOND_DROP", 1);
+  record("CHECK", 250);
   const report = await readReport(mac);
   expect(report).toContain("App / Stealth+ (adaptive) — 1 check");
   expect(report).toContain("App / Stealth+ (standard after fallback) — 1 check");
   expect(report).toContain("App / Stealth+ — 1 check");
   expect(report).toContain("RESERVE_USED=1");
   expect(report).toContain("COOLDOWN 2");
+  expect(report).toContain("App / Stealth+ (bonding session) — 1 check");
+  expect(report).toContain("BOND_DROP 1");
 });

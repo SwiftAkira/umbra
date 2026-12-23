@@ -109,6 +109,7 @@ export interface BuildOptions {
   platform?: ClientPlatform;
   /** Opt in to Umbra's native Stealth+ connection scheduler on supported clients. */
   adaptiveConnections?: boolean;
+  bondTransfers?: boolean;
   routing: RoutingMode;
   blockAds: boolean;
   ports: LocalPorts;

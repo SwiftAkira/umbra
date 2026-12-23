@@ -230,7 +230,7 @@ func splitCounterName(name string) (kind, tag, dir string, ok bool) {
 	parts := strings.Split(name, ">>>")
 	if len(parts) == 4 && parts[0] == "adaptive" && parts[2] == "streams" {
 		switch parts[3] {
-		case "shared", "reserved", "cooldowns", "fallback":
+		case "shared", "reserved", "cooldowns", "fallback", "bonded", "misses", "drops":
 			return parts[0], parts[1], parts[3], true
 		}
 	}

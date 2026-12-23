@@ -13,7 +13,7 @@ const causes = ["unknown", "permission", "timeout", "port busy", "missing core",
 const links = ["offline", "wifi", "cellular", "wifi+cellular", "other", "wifi+other", "cellular+other", "wifi+cellular+other"];
 const kinds = [
   "START", "REPLACE", "UP", "ATTACHED", "FAIL", "DROP", "STOP", "STOP_FAILED", "REPAIR", "WIDEN",
-  "ADAPTIVE", "STANDBY", "FALLBACK", "RESERVE_USED", "COOLDOWN",
+  "BONDING", "BONDED", "BOND_DROP", "ADAPTIVE", "STANDBY", "FALLBACK", "RESERVE_USED", "COOLDOWN",
   "MARK", "ONLINE", "OFFLINE", "RESUME", "ROUTE", "CHECK", "BACKUP", "BUSY_CHECK", "BUSY_BACKUP", "CHECK_ERROR",
   "SMART", "GLOBAL", "PROXY", "TUN", "CONNECTED", "DISCONNECTED", "CONNECTING", "DISCONNECTING", "ERROR",
   "LINKS", "WATCH_FAILED", "SERVICE_RESUME", "SERVICE_UP", "SERVICE_FAILED", "REVOKED", "SERVICE_STOP",
@@ -187,6 +187,9 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
     let detail = "";
     if (kind === "UP" || kind === "ATTACHED" || kind === "STANDBY") adaptive = "";
+    if (kind === "BONDING") adaptive = " (bonding pending)";
+    if (kind === "BONDED") adaptive = " (bonding session)";
+    if (kind === "BOND_DROP") detail = " " + value;
     if (kind === "ADAPTIVE") adaptive = " (adaptive)";
     if (kind === "FALLBACK") adaptive = " (standard after fallback)";
     if (kind === "COOLDOWN") detail = " " + value;

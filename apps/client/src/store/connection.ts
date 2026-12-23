@@ -51,6 +51,7 @@ interface ConnectionState {
   sessionMode: TunnelMode | null;
   /** The live core can differ from the switch until the next connection. */
   adaptive: "off" | "checking" | "ready" | "active" | "fallback" | null;
+  bondRequested: boolean;
   adaptiveCounters: AdaptiveCounters | null;
   /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
   purpose: "normal" | "onboarding";
@@ -87,6 +88,7 @@ const initialLive = {
   activeTag: null,
   sessionMode: null,
   adaptive: null,
+  bondRequested: false,
   adaptiveCounters: null,
 };
 
@@ -123,7 +125,12 @@ function recordMode() {
 }
 
 function recordAdaptive() {
-  const { adaptive, adaptiveCounters } = get();
+  const { adaptive, adaptiveCounters, bondRequested } = get();
+  if (bondRequested || adaptiveCounters?.bonded !== undefined) {
+    if (adaptive === "fallback" || adaptiveCounters?.misses) record("FALLBACK");
+    else record(adaptiveCounters?.bonded ? "BONDED" : "BONDING");
+    return;
+  }
   if (adaptive === "active" || adaptive === "fallback" || adaptive === "ready") {
     record(adaptive === "active" ? "ADAPTIVE" : adaptive === "fallback" ? "FALLBACK" : "STANDBY");
     if (adaptive === "active" && adaptiveCounters?.reserved) record("RESERVE_USED");
@@ -230,7 +237,8 @@ function updateAdaptive(stats: NonNullable<XrayMetrics["stats"]>) {
   const tag = s.sessionServers.length === 1 ? s.sessionServers[0]?.tag : s.activeTag;
   const current = tag ? stats.adaptive?.[tag] : undefined;
   const previous = s.adaptiveCounters;
-  if (current && ![current.shared, current.reserved, current.cooldowns, current.fallback]
+  if (current && ![current.shared, current.reserved, current.cooldowns, current.fallback,
+    current.bonded ?? 0, current.drops ?? 0, current.misses ?? 0]
     .every((n) => Number.isSafeInteger(n) && n >= 0)) return;
 
   let mode: ConnectionState["adaptive"] = "off";
@@ -238,10 +246,12 @@ function updateAdaptive(stats: NonNullable<XrayMetrics["stats"]>) {
   else if (stats.adaptive && Object.keys(stats.adaptive).length) mode = "ready";
   else if (s.adaptive && s.adaptive !== "off") mode = "fallback";
   if (s.adaptive === mode && previous?.shared === current?.shared && previous?.reserved === current?.reserved
-    && previous?.cooldowns === current?.cooldowns) return;
+    && previous?.cooldowns === current?.cooldowns && previous?.bonded === current?.bonded
+    && previous?.misses === current?.misses && previous?.drops === current?.drops) return;
   set({ adaptive: mode, adaptiveCounters: current ?? null });
-  if (mode !== s.adaptive) recordAdaptive();
-  else if (current?.reserved && !previous?.reserved) record("RESERVE_USED");
+  if (mode !== s.adaptive || !!previous?.bonded !== !!current?.bonded || !!previous?.misses !== !!current?.misses) recordAdaptive();
+  if (current?.drops && current.drops !== previous?.drops) record("BOND_DROP", current.drops);
+  if (mode === s.adaptive && current?.reserved && !previous?.reserved) record("RESERVE_USED");
   if (current?.cooldowns && current.cooldowns !== previous?.cooldowns) record("COOLDOWN", current.cooldowns);
 }
 
@@ -659,12 +669,15 @@ async function startConnection(opts: ConnectOptions) {
   record(opts.wide ? "WIDEN" : opts.recovery ? "REPAIR" : s.state === "connected" ? "REPLACE" : "START");
   let config: string;
   let adaptive: boolean;
+  let bondRequested: boolean;
   try {
     const built = buildClientConfig({
       profiles: list.map((x) => x.profile),
       target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
       platform: s.caps?.platform,
       adaptiveConnections: purpose === "normal" && st.adaptiveConnections,
+      bondTransfers: purpose === "normal" && !opts.servers && list.length === 1
+        && selected === st.bondServerId && list[0]?.id === selected && servers.some((e) => e.id === selected && !e.cloudServerId),
       routing: st.routing,
       directSites: texts(st.directSites),
       proxySites: texts(st.proxySites),
@@ -676,6 +689,7 @@ async function startConnection(opts: ConnectOptions) {
       logLevel: st.logLevel,
     });
     adaptive = !!built.umbraAdaptive;
+    bondRequested = !!built.umbraBond;
     config = JSON.stringify(built);
   } catch (e) {
     record("FAIL", causeCode(e));
@@ -701,6 +715,7 @@ async function startConnection(opts: ConnectOptions) {
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
     purpose,
     adaptive: adaptive ? "checking" : "off",
+    bondRequested,
     narrowed: list.length < chosen.length,
     attemptAt: Date.now(),
   });

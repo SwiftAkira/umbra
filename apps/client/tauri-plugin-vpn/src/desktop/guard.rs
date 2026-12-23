@@ -42,6 +42,12 @@ pub fn checked_config(config: &str, mode: TunnelMode) -> Result<String, String> 
         }
     }
 
+    if let Some(bond) = named(obj, "umbraBond") {
+        if bond.as_bool() != Some(true) || named(obj, "umbraAdaptive") != Some(&serde_json::json!(["proxy-0"])) {
+            return Err("Invalid bonding selection".into());
+        }
+    }
+
     // Logs go to the app (stdout), never to a file: only the level is taken from the config
     let level = named(obj, "log")
         .and_then(|l| l.as_object())
@@ -194,6 +200,11 @@ mod tests {
         }
         cfg["outbounds"][0]["streamSettings"]["xhttpSettings"] = json!({"path":"/p"});
         assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        cfg["umbraBond"] = json!(true);
+        assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        cfg["umbraBond"] = json!({"port": 42});
+        assert!(check(&cfg, TunnelMode::Tun).is_err());
+        cfg.as_object_mut().unwrap().remove("umbraBond");
         for plan in [json!({}), json!([]), json!(["direct"]), json!(["proxy-9"]),
                      json!(["proxy-0","proxy-0"]), json!([{"tag":"proxy-0"}])] {
             cfg["umbraAdaptive"] = plan;

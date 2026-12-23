@@ -23,6 +23,7 @@ func Install(inst *core.Instance, raw []byte) error {
 	}
 	var plan struct {
 		Tags      []string          `json:"umbraAdaptive"`
+		Bond      bool              `json:"umbraBond"`
 		Outbounds []json.RawMessage `json:"outbounds"`
 	}
 	if json.Unmarshal(raw, &plan) != nil || len(plan.Tags) == 0 {
@@ -48,6 +49,9 @@ func Install(inst *core.Instance, raw []byte) error {
 			continue
 		}
 		h := &handler{Handler: original}
+		if plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
+			h.bond = &bonding{}
+		}
 		if !h.prepare(inst, config, counters) {
 			h.closePools()
 			continue
@@ -105,6 +109,7 @@ type handler struct {
 	outbound.Handler // The unmodified, ordinary Xray handler for fallback.
 	scheduler
 	members [poolCount]outbound.Handler
+	bond    *bonding
 }
 
 // Xray creates network connections lazily on Dispatch. Private handlers use
