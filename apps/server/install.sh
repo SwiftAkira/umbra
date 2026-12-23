@@ -48,6 +48,10 @@ BIN="$PREFIX/usr/local/bin/umbra"
 XRAY="$LIB/xray"
 STATE="$ETC/server.env"
 LOW_LATENCY=on
+BOND=off
+BOND_IN=""
+BOND_OUT=""
+BOND_UNIT="$PREFIX/etc/systemd/system/umbra-bond.service"
 USERS="$ETC/users"
 CONFIG="$ETC/config.json"
 UNIT="$PREFIX/etc/systemd/system/umbra.service"
@@ -496,7 +500,7 @@ save_state() {
   # The values sit between single quotes and are read back by the shell (as root): none of
   # them may hold a quote or a line break
   local v
-  for v in LOW_LATENCY SERVER_NAME ADDRESS PORT TARGET PRIVATE_KEY PUBLIC_KEY XHTTP_PATH HY2_OBFS HY2_PIN HOP_PORTS FLEET_API \
+  for v in BOND BOND_IN BOND_OUT LOW_LATENCY SERVER_NAME ADDRESS PORT TARGET PRIVATE_KEY PUBLIC_KEY XHTTP_PATH HY2_OBFS HY2_PIN HOP_PORTS FLEET_API \
     FLEET_SERVER FLEET_SID XRAY_API ONBOARDING_HOSTS ONBOARDING_PORTS CDN_PORT CDN_PATH CDN_HOST; do
     if [[ "${!v}" == *"'"* || "${!v}" == *$'\n'* ]]; then die "$v can't contain a quote or a line break."; fi
   done
@@ -505,6 +509,9 @@ save_state() {
   cat > "$STATE" <<EOF
 # Umbra server state, keep this file private.
 LOW_LATENCY='$LOW_LATENCY'
+BOND='$BOND'
+BOND_IN='$BOND_IN'
+BOND_OUT='$BOND_OUT'
 SERVER_NAME='$SERVER_NAME'
 ADDRESS='$ADDRESS'
 PORT='$PORT'
@@ -756,11 +763,28 @@ render_config() {
     }"
   fi
 
+  local bond_in="" bond_out="" bond_rule=""
+  if [[ "$BOND" == on ]]; then
+    [[ -z "$FLEET_API$ONBOARDING_HOSTS" ]] || die "Disable bonding before enabling managed modes."
+    bond_in="$(cat <<EOF
+    { "tag":"bond-egress", "listen":"127.0.0.1", "port":48572, "protocol":"vless",
+      "settings":{"clients":[{"id":"$BOND_OUT"}],"decryption":"none"},
+      "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true} },
+EOF
+)"
+    bond_out="$(cat <<EOF
+    { "tag":"bond", "protocol":"vless",
+      "settings":{"address":"127.0.0.1","port":48571,"id":"$BOND_IN","encryption":"none"} },
+EOF
+)"
+    bond_rule='{ "inboundTag":["stealth-http"], "network":"tcp", "ip":["127.0.0.1/32"], "port":48571, "outboundTag":"bond" },'
+  fi
   cat > "$ETC/config.next.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
   $fleet_api
   "inbounds": [
+    $bond_in
     {
       "tag": "stealth",
       "listen": "$LISTEN",
@@ -813,11 +837,13 @@ render_config() {
   ],
   "outbounds": [
     { "tag": "direct", "protocol": "freedom", "settings": { "finalRules": [$final_rules] }, "streamSettings": { "sockopt": { "domainStrategy": "UseIPv4v6" } } },
+    $bond_out
     { "tag": "block", "protocol": "blackhole", "settings": {} }
   ],
   "routing": {
     "domainStrategy": "IPIfNonMatch",
     "rules": [
+      $bond_rule
       { "ip": ["geoip:private"], "outboundTag": "block" },
       { "ip": ["geoip:cn"], "outboundTag": "block" },
       { "protocol": ["bittorrent"], "outboundTag": "block" }$onboarding_rules
@@ -1254,7 +1280,15 @@ apply_server_change() (
         fi
       done
       cp -p "$work/config.json" "$CONFIG" && cp -p "$work/server.env" "$STATE" || die "Recovery files remain in $work"
-      if [[ "$NO_SYSTEM" != 1 ]]; then systemctl restart umbra || die "Check sudo umbra logs"; fi
+      # Older server.env files predate the optional relay.
+      BOND=off
+      BOND_IN=""
+      BOND_OUT=""
+      load_state
+      if [[ "$NO_SYSTEM" != 1 ]]; then
+        systemctl restart umbra || die "Check sudo umbra logs"
+        if [[ "$action" == bond-* || "$BOND" == on ]]; then bond_service; fi
+      fi
       rc=1
     fi
     rm -rf -- "$work"
@@ -1275,11 +1309,20 @@ apply_server_change() (
     done
   else
     touch "$work/armed"
-    LOW_LATENCY="$action"
+    case "$action" in
+      bond-on)
+        BOND=on
+        BOND_IN="$("$XRAY" uuid)"
+        BOND_OUT="$("$XRAY" uuid)"
+        ;;
+      bond-off) BOND=off; BOND_IN=""; BOND_OUT="" ;;
+      *) LOW_LATENCY="$action" ;;
+    esac
     save_state
   fi
   render_config
   fix_permissions
+  if [[ "$action" == bond-off ]]; then bond_service; fi
   restart_service
   if [[ "$NO_SYSTEM" != 1 ]]; then
     local pid
@@ -1287,6 +1330,12 @@ apply_server_change() (
     [[ "$pid" =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef "$XRAY" ]] || die "Unexpected engine process."
     ss -H -ltnp "sport = :$PORT" | grep -F "pid=$pid," >/dev/null || die "TCP listener not ready."
     ss -H -lunp "sport = :$PORT" | grep -F "pid=$pid," >/dev/null || die "UDP listener not ready."
+  fi
+  if [[ "$BOND" == on ]]; then
+    bond_service
+    if [[ "$NO_SYSTEM" != 1 ]]; then
+      ss -H -ltnp 'sport = :48572' | grep -F "pid=$pid," >/dev/null || die "Bonding egress not ready."
+    fi
   fi
   rm "$work/armed"
   queue_status
@@ -1351,6 +1400,285 @@ except KeyboardInterrupt:
 PYTHON
 }
 
+# The rendezvous runs as the existing unprivileged user. No new public
+# listener, firewall exception, downloaded dependency or client secret.
+bond_service() {
+  [[ "$NO_SYSTEM" == 1 ]] && return 0
+  if [[ "$BOND" != on ]]; then
+    if [[ -f "$BOND_UNIT" ]]; then
+      systemctl disable --now umbra-bond
+      rm -f "$BOND_UNIT"
+      systemctl daemon-reload
+    fi
+    return 0
+  fi
+  cat > "$BOND_UNIT" <<UNIT
+[Unit]
+Description=Umbra experimental Stealth+ bonding
+After=umbra.service
+PartOf=umbra.service
+[Service]
+User=umbra
+Group=umbra
+ExecStart=$BIN _bond
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=160M
+LimitNOFILE=512
+[Install]
+WantedBy=umbra.service
+UNIT
+  systemctl daemon-reload
+  systemctl enable umbra-bond
+  systemctl restart umbra-bond
+  sleep 1
+  local pid
+  pid="$(systemctl show umbra-bond -p MainPID --value)"
+  ss -H -ltnp 'sport = :48571' | grep -F "pid=$pid," >/dev/null || die "Bonding helper failed to start."
+}
+
+cmd_bond() {
+  need_root bond
+  load_state
+  case "$1" in
+    on)
+      [[ -z "$FLEET_API$ONBOARDING_HOSTS" ]] || die "Bonding is only available on a personal server."
+      /usr/bin/python3 -I -c 'import sys; sys.exit(sys.version_info < (3,9))' || die "Install Python 3.9 or newer first."
+      if [[ "$BOND" == off && "$NO_SYSTEM" != 1 ]]; then
+        [[ -z "$(ss -H -ltn '( sport = :48571 or sport = :48572 )')" ]] || die "Local bonding ports already in use."
+      fi
+      apply_server_change bond-on
+      ok "Experimental bonding enabled for Stealth+. Enable it in the app and reconnect."
+      ;;
+    off) apply_server_change bond-off; ok "Bonding disabled" ;;
+    status)
+      if [[ "$BOND" == on && "$NO_SYSTEM" != 1 ]]; then
+        systemctl is-active --quiet umbra-bond && systemctl is-active --quiet umbra || die "Bonding service down."
+      fi
+      info "Experimental Stealth+ bonding: $BOND"
+      ;;
+    *) die "Use sudo umbra bond on, off or status." ;;
+  esac
+}
+
+bond_relay() {
+  exec /usr/bin/python3 -I - "$CONFIG" <<'PY'
+"""UB01. Both ends are loopback-only VLESS. Only Xray resolves or dials a destination."""
+
+import asyncio as a
+import hmac
+import json
+import struct
+import sys
+import uuid
+
+ACK, WINDOW, CHUNK = 0xFFFFFFFF, 32, 16384
+FRAME = struct.Struct("!II")
+sessions = {}
+peers = 0
+
+
+def require(condition):
+    if not condition:
+        raise ValueError()
+
+
+def prefix(key):
+    return b"\x00" + uuid.UUID(key).bytes + b"\x00\x01"
+
+
+class Session:
+    def __init__(self):
+        self.started = False
+        self.lanes = {}
+        self.done = a.Event()
+        self.events = a.Queue(WINDOW)
+        self.pending = {}
+        self.cursor = self.control = self.sent = self.next = 0
+        self.room = a.Event()
+        self.room.set()
+
+    def send(self, packet, control=False):
+        writers = list(self.lanes.values())
+        require(writers)
+        if control:
+            writer = writers[self.control % len(writers)][1]
+            self.control += 1
+        else:
+            writer = writers[self.cursor % len(writers)][1]
+            self.cursor += 1
+        # The sliding window bounds normal buffering. Stop a stalled peer
+        # before its unconsumed acknowledgements can fill the machine.
+        require(writer.transport.get_write_buffer_size() < 2**21)
+        writer.write(packet)
+
+    def acknowledge(self):
+        self.send(FRAME.pack(self.next, ACK), True)
+
+    async def receive(self, index, reader):
+        try:
+            while True:
+                seq, length = FRAME.unpack(await reader.readexactly(8))
+                require(length == ACK or length <= CHUNK)
+                payload = None if length == ACK else await reader.readexactly(length)
+                await self.events.put((index, seq, payload))
+        except (OSError, EOFError, ValueError):
+            await self.events.put((index, None, None))
+
+    async def download(self, source):
+        require(await source.readexactly(2) == b"\0\0")
+        while True:
+            await self.room.wait()
+            block = await source.read(CHUNK)
+            require(self.sent < ACK)
+            packet = FRAME.pack(self.sent, len(block)) + block
+            self.pending[self.sent] = packet
+            self.sent += 1
+            if len(self.pending) == WINDOW:
+                self.room.clear()
+            self.send(packet)
+            if not block:
+                return
+
+    async def run(self, outbound):
+        tasks = []
+        upstream = None
+        try:
+            for index, (reader, writer) in self.lanes.items():
+                writer.write(b"UBOK")
+                tasks.append(a.create_task(self.receive(index, reader)))
+            buffered = {}
+            finished = False
+            while True:
+                index, seq, data = await a.wait_for(
+                    self.events.get(), 310 if upstream else 6
+                )
+                if seq is None:
+                    self.lanes.pop(index)[1].close()
+                    if not self.lanes:
+                        return
+                    self.acknowledge()
+                    for packet in self.pending.values():
+                        self.send(packet)
+                elif data is None:
+                    require(seq <= self.sent)
+                    for key in list(self.pending):
+                        if key < seq:
+                            del self.pending[key]
+                    if len(self.pending) < WINDOW:
+                        self.room.set()
+                else:
+                    if seq >= self.next:
+                        require(not finished and seq < min(self.next + WINDOW, ACK))
+                        buffered[seq] = data
+                    while self.next in buffered:
+                        payload = buffered.pop(self.next)
+                        require(not finished)
+                        if self.next == 0:
+                            # Exactly one VLESS TCP address. Cannot select a
+                            # different command or an internal Xray service.
+                            require(len(payload) >= 4 and payload[:2] != b"\0\0")
+                            size = {1: 7, 2: 4 + payload[3], 3: 19}.get(payload[2])
+                            require(
+                                len(payload) == size and (payload[2] != 2 or payload[3])
+                            )
+                            source, upstream = await a.wait_for(
+                                a.open_connection("127.0.0.1", 48572), 3
+                            )
+                            upstream.write(outbound + payload)
+                            download = a.create_task(self.download(source))
+                            download.add_done_callback(self.abort_on_error)
+                            tasks.append(download)
+                        elif not payload:
+                            finished = True
+                            upstream.write_eof()
+                        else:
+                            upstream.write(payload)
+                        await a.wait_for(upstream.drain(), 30)
+                        self.next += 1
+                    self.acknowledge()
+        finally:
+            if upstream:
+                upstream.close()
+            for task in tasks:
+                task.cancel()
+            await a.gather(*tasks, return_exceptions=True)
+
+    def abort_on_error(self, task):
+        if not task.cancelled() and task.exception() is not None:
+            self.done.set()
+
+
+async def handle(reader, writer):
+    global peers
+    peers += 1
+    key = group = task = None
+    joined = False
+    try:
+        require(peers <= 128)
+        header = await a.wait_for(reader.readexactly(len(inbound) + 37), 5)
+        require(
+            hmac.compare_digest(inbound, header[:-37]) and header[-37:-33] == b"UB01"
+        )
+        writer.write(b"\0\0")
+        index = header[-1]
+        require(index < 3)
+        key = header[-33:-1]
+        group = sessions.setdefault(key, Session())
+        require(index not in group.lanes and not group.started)
+        group.lanes[index] = (reader, writer)
+        joined = True
+        if len(group.lanes) == 3:
+            group.started = True
+            task = a.create_task(group.run(outbound))
+            task.add_done_callback(lambda _: group.done.set())
+        # A partial join expires even if the other two tunnels never reach us.
+        if not task:
+            try:
+                await a.wait_for(group.done.wait(), 5)
+            except a.TimeoutError:
+                if not group.started:
+                    return
+        await group.done.wait()
+    except (OSError, EOFError, ValueError, a.TimeoutError):
+        pass
+    finally:
+        if joined:
+            group.done.set()
+            sessions.pop(key, None)
+        if task:
+            task.cancel()
+            await a.gather(task, return_exceptions=True)
+        writer.close()
+        peers -= 1
+
+
+async def main():
+    global inbound, outbound
+    with open(sys.argv[1], encoding="utf-8") as file:
+        config = json.load(file)
+    route = next(o for o in config["outbounds"] if o["tag"] == "bond")
+    local = next(i for i in config["inbounds"] if i["tag"] == "bond-egress")
+    inbound = prefix(route["settings"]["id"]) + struct.pack(
+        "!HB4s", 48571, 1, b"\x7f\0\0\1"
+    )
+    outbound = prefix(local["settings"]["clients"][0]["id"])
+    server = await a.start_server(handle, "127.0.0.1", 48571, limit=65536)
+    async with server:
+        await server.serve_forever()
+
+
+a.run(main())
+PY
+}
+
 cmd_latency() {
   need_root latency
   load_state
@@ -1403,6 +1731,7 @@ cmd_repair() {
   restart_service
   hop_enable
   cdn_enable
+  if [[ "$BOND" == on ]]; then bond_service; fi
   ok "Config rebuilt and service restarted"
 }
 
@@ -1411,6 +1740,8 @@ cmd_uninstall() {
   confirm "Remove Umbra and all its keys from this computer? Existing links will stop working." n || { info "Nothing changed."; return; }
   hop_disable
   cdn_disable
+  BOND=off
+  bond_service
   if [[ "$NO_SYSTEM" != "1" ]]; then
     systemctl disable --now umbra-fleet.timer >/dev/null 2>&1 || true
     systemctl disable --now umbra >/dev/null 2>&1 || true
@@ -1535,6 +1866,7 @@ EOF
 fleet_enroll() {
   need_root fleet enroll
   load_state
+  [[ "$BOND" == off ]] || die "Run sudo umbra bond off first."
   need_jq
   # The token can also come in UMBRA_ENROLL_TOKEN, which keeps it off the command line
   local api="${1:-}" token="${2:-${UMBRA_ENROLL_TOKEN:-}}" info out code="" id agent
@@ -1761,6 +2093,7 @@ valid_host() { [[ "$1" =~ ^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.
 onboarding_on() {
   need_root onboarding on
   load_state
+  [[ "$BOND" == off ]] || die "Run sudo umbra bond off first."
   [[ -z "$FLEET_API" ]] || die "This is a fleet server for customers. Run \"sudo umbra fleet leave\" first."
   [[ $# -gt 0 ]] || die "Which hosts? e.g.:  sudo umbra onboarding on api.example.com swiftakira.github.io '*.paddle.com'"
   local h
@@ -2033,6 +2366,7 @@ cmd_help() {
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
     latency on|off     toggle the TCP unsent threshold (latency status to inspect)
+    bond on|off|status experimental three-tunnel Stealth+ (personal servers only)
     latency watch      sample TCP queues, RTT and CPU for 10 minutes
     update             update Xray and this tool
     repair             rebuild the config and restart
@@ -2068,6 +2402,8 @@ main() {
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;
+    bond) cmd_bond "${1:-status}" ;;
+    _bond) bond_relay ;;
     latency) cmd_latency "${1:-status}" ;;
     update | upgrade) cmd_update ;;
     repair) cmd_repair ;;

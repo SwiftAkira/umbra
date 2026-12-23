@@ -59,6 +59,42 @@ if [[ -e /proc/sys/net/ipv4/tcp_notsent_lowat ]]; then
 fi
 
 
+# The only way into the helper is an authenticated Stealth+ stream to
+# the exact reserved tuple. Reassembled traffic re-enters normal routing.
+cp "$etc/users" "$work/bond.users"
+cp "$etc/links/me.txt" "$work/bond.links"
+check_bond() {
+  python3 - "$etc/config.json" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    c = json.load(f)
+ins = [x for x in c["inbounds"] if x["tag"] == "bond-egress"]
+outs = [x for x in c["outbounds"] if x["tag"] == "bond"]
+rules = c["routing"]["rules"]
+assert c["outbounds"][0]["tag"] == "direct"
+if sys.argv[2] == "on":
+    assert len(ins) == len(outs) == 1
+    assert ins[0]["listen"] == outs[0]["settings"]["address"] == "127.0.0.1"
+    assert ins[0]["port"] == 48572 and outs[0]["settings"]["port"] == 48571
+    assert ins[0]["settings"]["clients"][0]["id"] != outs[0]["settings"]["id"]
+    assert rules.pop(0) == dict(inboundTag=["stealth-http"], ip=["127.0.0.1/32"],
+                                network="tcp", port=48571, outboundTag="bond")
+else:
+    assert not ins and not outs
+assert rules[0] == {"ip":["geoip:private"], "outboundTag":"block"}
+PY
+}
+check_bond off
+queue_command bond on >/dev/null
+check_bond on
+queue_command repair >/dev/null
+check_bond on
+queue_command bond off >/dev/null
+check_bond off
+cmp "$work/bond.users" "$etc/users"
+cmp "$work/bond.links" "$etc/links/me.txt"
+echo "✓ bonding is opt-in, loopback-only, reversible and preserves links"
+
 # The installer only accepts the Xray download whose SHA-256 is written in it. This machine's
 # was just checked by installing; the others (Raspberry Pi) are compared with the release here,
 # so a wrong one can't slip in when XRAY_VERSION changes.

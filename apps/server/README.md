@@ -93,3 +93,23 @@ links into client configs with the app's own code, and downloads a file through 
 ✓ Turbo: 3 MB through the tunnel
 ✓ automatic: 3 MB through the tunnel
 ```
+
+## Experimental Stealth+ bonding
+
+On a personal Linux server with Python 3.9+ run these from SSH. Both update and enable restart Umbra. Have an alternate connection available.
+
+~~~sh
+sudo umbra update
+sudo umbra bond on
+sudo umbra bond status
+~~~
+
+Existing Stealth+ links work unchanged. The optional helper runs as umbra under systemd.
+Keep TCP 48571 and 48572 local. Never forward them. A dedicated VLESS outbound
+authenticates the local handoff for Stealth+ only. After joining the three streams
+the helper sends the ordered stream into a separate authenticated VLESS inbound,
+so Xray still applies its normal egress policies. No direct destination dial by
+the helper. This mode is unavailable on fleet and onboarding servers.
+
+Turn off the switch on the device and reconnect, then run `sudo umbra bond off` to
+remove the helper and its local routes. The SSH service and keys are unchanged.
