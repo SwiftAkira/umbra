@@ -17,9 +17,10 @@ import { describeProfile, stripFlag } from "@umbra/xray-config";
 import { Card, EASE_OUT, Flag, Pill, Row, Segmented, Sheet } from "../components/ui";
 import { DitherSkeleton } from "../components/Dither";
 import { readClipboard, writeClipboard } from "../lib/clipboard";
-import { engine } from "../lib/engine";
+import { engine, type XrayMetrics } from "../lib/engine";
+import { acceptsTcp, checkMode, sessionChecks, tcpChecks, testEndpoints } from "../lib/serverChecks";
 import { gradeLatency, LATENCY_LABEL, relativeTime } from "../lib/format";
-import { reconnectIfConnected, useConnection } from "../store/connection";
+import { onMetrics, reconnectIfConnected, useConnection, type SessionServer } from "../store/connection";
 import { CLOUD, groupServers, useServers, type ServerEntry, type ServerGroup } from "../store/servers";
 import { useSettings } from "../store/settings";
 import { useAccount } from "../store/account";
@@ -36,7 +37,7 @@ function LatencyBadge({ ms, words = false }: { ms?: number; words?: boolean }) {
   return (
     <span className={`lat lat--${g}`}>
       <span className="lat__dot" />
-      {ms < 0 ? "Offline" : words ? LATENCY_LABEL[g] : `${ms} ms`}
+      {ms < 0 ? "No reply" : words ? LATENCY_LABEL[g] : ms === 0 ? "<1 ms" : `${ms} ms`}
     </span>
   );
 }
@@ -59,17 +60,43 @@ function Radio({ on }: { on: boolean }) {
   );
 }
 
-async function testAll(servers: ServerEntry[]) {
-  const setLatency = useServers.getState().setLatency;
-  await Promise.all(
-    servers.map(async (s) => {
-      try {
-        setLatency(s.id, await engine.tcpPing(s.profile.address, s.profile.port, 4000));
-      } catch {
-        setLatency(s.id, -1);
-      }
-    }),
-  );
+function useServerChecks(saved: ServerEntry[]) {
+  const mode = useConnection((s) => checkMode(s.state, s.caps?.mobile, s.sessionMode));
+  const session = useConnection((s) => s.sessionServers);
+  const home = useConnection((s) => s.purpose === "normal" ? s.latency : null);
+  const [sample, setSample] = useState<{ session: SessionServer[]; obs: XrayMetrics["observatory"] }>();
+  const [testing, setTesting] = useState(false);
+
+  const runTest = async () => {
+    if (mode !== "tcp") return;
+    setTesting(true);
+    try {
+      const results = await testEndpoints(useServers.getState().servers, engine);
+      const now = useConnection.getState();
+      if (now.sessionServers !== session || checkMode(now.state, now.caps?.mobile, now.sessionMode) !== "tcp") return;
+      for (const [id, ms] of results) useServers.getState().setTcpLatency(id, ms);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode === "live" && session.length > 1) {
+      return onMetrics((m, current) => {
+        if (session === current) setSample({ session, obs: m?.observatory });
+      });
+    }
+    // Older builds saved TCP timings even while a tunnel intercepted them.
+    if (mode === "tcp" && saved.some(s => acceptsTcp(s.profile) &&
+      (!s.tcpLatency || Date.now() - s.tcpLatency.at > 300_000))) void runTest();
+    // Refresh on entry or a change of network mode, not on every result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, session]);
+
+  const checks = mode === "live"
+    ? sessionChecks(session, home, sample?.session === session ? sample.obs : undefined)
+    : mode === "tcp" ? tcpChecks(saved) : new Map<string, number>();
+  return { checks, mode, testing: testing && mode === "tcp", runTest };
 }
 
 function select(id: string | "auto") {
@@ -87,27 +114,18 @@ function select(id: string | "auto") {
 
 export function Servers() {
   const servers = useServers((s) => s.servers);
+  const { checks, mode, testing, runTest } = useServerChecks(servers);
   const subs = useServers((s) => s.subscriptions);
   const selected = useServers((s) => s.selected);
   const openAdd = useUi((s) => s.openAdd);
   const openDetails = useUi((s) => s.openDetails);
   const expert = useSettings((s) => s.expert);
-  const groups = groupServers(servers);
+  const groups = groupServers(servers, checks);
   const selectedGroup = groups.find(g => "group:" + g.key === selected);
-  const [testing, setTesting] = useState(false);
-
-  const runTest = async () => {
-    setTesting(true);
-    await testAll(useServers.getState().servers);
-    setTesting(false);
-  };
-
-  // Refresh latencies that are missing or older than 5 minutes when the screen opens
-  useEffect(() => {
-    const stale = useServers.getState().servers.some((s) => !s.latency || Date.now() - s.latency.at > 5 * 60_000);
-    if (stale) void runTest();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const canTest = mode === "tcp" && servers.some(s => acceptsTcp(s.profile));
+  const checkHint = mode === "live"
+    ? "Live VPN checks for active routes"
+    : canTest ? "TCP connection time · UDP routes excluded" : "Server checks unavailable";
 
   return (
     <div className="page">
@@ -118,12 +136,12 @@ export function Servers() {
             {!servers.length
               ? "Nothing here yet"
               : expert
-                ? `${servers.length} server${servers.length > 1 ? "s" : ""}`
+                ? checkHint
                 : selected === "auto" ? "Umbra picks the fastest location" : "Choose where to connect"}
           </p>
         </div>
         <div className="page__actions">
-          {servers.length > 0 && expert && (
+          {canTest && expert && (
             <button type="button" className="btn btn--ghost" aria-label="Test servers" onClick={runTest} disabled={testing}>
               <motion.span
                 animate={testing ? { rotate: 360 } : { rotate: 0 }}
@@ -213,7 +231,7 @@ export function Servers() {
                               {s.city && !name.includes(s.city) && <span className="faint">{s.city}</span>}
                             </span>
                           </span>
-                          {testing ? <DitherSkeleton width={52} height={14} radius={4} /> : <LatencyBadge ms={s.latency?.ms} />}
+                          {testing ? <DitherSkeleton width={52} height={14} radius={4} /> : <LatencyBadge ms={checks.get(s.id)} />}
                           <Radio on={on} />
                         </button>
                         <button
@@ -318,7 +336,7 @@ function EmptyServers() {
       <p className="muted">
         {cloud
           ? "Get Umbra Cloud and your servers appear here by themselves. Or run the Umbra installer on your own computer or server and paste the link it shows."
-          : "Run the Umbra installer on your home computer or server. When it finishes it shows a link and a QR code — paste the link here."}
+          : "Paste the links from the Umbra server installer."}
       </p>
       <div className="empty__actions">
         {cloud && (

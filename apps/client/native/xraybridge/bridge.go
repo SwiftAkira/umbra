@@ -21,10 +21,9 @@ import (
 
 	"github.com/swiftakira/umbra/xraybridge/internal/clientcore"
 	"github.com/xtls/xray-core/app/observatory"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
-	"github.com/xtls/xray-core/features/stats"
 )
 
 var (
@@ -32,7 +31,7 @@ var (
 	instance *core.Instance
 )
 
-// Version returns the embedded Xray-core version, e.g. "26.11.9".
+// Version returns the embedded Xray-core version, e.g. "26.12.22".
 func Version() string {
 	return core.Version()
 }
@@ -169,7 +168,7 @@ func QueryMetrics() string {
 	doc.Stats.Outbound = map[string]*trafficCounter{}
 	doc.Stats.Adaptive = map[string]map[string]int64{}
 
-	if m, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager); ok && m != nil {
+	if m := inst.Stats; m != nil {
 		m.VisitCounters(func(name string, c stats.Counter) bool {
 			kind, tag, dir, ok := splitCounterName(name)
 			if !ok {
@@ -204,7 +203,7 @@ func QueryMetrics() string {
 		})
 	}
 
-	if o, ok := inst.GetFeature(extension.ObservatoryType()).(extension.Observatory); ok && o != nil {
+	if o := inst.Observatory; o != nil {
 		if msg, err := o.GetObservation(context.Background()); err == nil {
 			if res, ok := msg.(*observatory.ObservationResult); ok {
 				doc.Observatory = map[string]observation{}

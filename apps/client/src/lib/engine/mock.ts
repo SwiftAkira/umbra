@@ -51,7 +51,7 @@ export class MockEngine implements VpnEngine {
       platform: this.android ? "android" : this.macos ? "macos" : "web",
       mobile,
       modes: mobile ? ["tun"] : ["proxy", "tun"],
-      coreVersion: "26.11.9 (preview)",
+      coreVersion: "26.12.22 (preview)",
       mock: true,
     };
   }
@@ -238,7 +238,7 @@ export class MockEngine implements VpnEngine {
     const t = new Date().toISOString().replace("T", " ").slice(0, 19);
     return [
       `${t} [Info] preview engine – no real traffic is being tunnelled`,
-      `${t} [Warning] core: Xray 26.11.9 started`,
+      `${t} [Warning] core: Xray 26.12.22 started`,
     ];
   }
 }

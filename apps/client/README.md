@@ -14,7 +14,7 @@ pnpm fetch-core              # Xray binary + geo rules + (Windows) Wintun for th
 pnpm tauri dev               # the real desktop app
 ```
 
-`fetch-core` prepares Xray **v26.11.9** and the pinned
+`fetch-core` prepares Xray **v26.12.22** and the pinned
 [Loyalsoldier](https://github.com/Loyalsoldier/v2ray-rules-dat) routing lists.
 Windows and Linux use the release binary. Windows also bundles [Wintun](https://www.wintun.net).
 Downloads are checked against SHA-256. On macOS, install Go 1.27+ first. The script builds

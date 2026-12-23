@@ -6,7 +6,6 @@ import (
 	"time"
 
 	applog "github.com/xtls/xray-core/app/log"
-	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/log"
 )
 
@@ -52,8 +51,8 @@ func (ringWriter) Close() error { return nil }
 
 func init() {
 	// The config's error log is "console" by default; redirect it to the ring buffer.
-	common.Must(applog.RegisterHandlerCreator(applog.LogType_Console,
+	applog.HandlerCreators[applog.LogType_Console] =
 		func(applog.LogType, applog.HandlerCreatorOptions) (log.Handler, error) {
 			return log.NewLogger(func() log.Writer { return ringWriter{} }), nil
-		}))
+		}
 }

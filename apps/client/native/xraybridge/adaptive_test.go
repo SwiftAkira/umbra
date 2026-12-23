@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/xtls/xray-core/features/outbound"
 )
 
 // Count actual outer TCP connections independently of the scheduler's
@@ -129,7 +127,7 @@ func TestAdaptiveStealthPlus(t *testing.T) {
 	if err := Start(adaptive, dir, -1, nil); err != nil {
 		t.Fatal(err)
 	}
-	manager := current().GetFeature(outbound.ManagerType()).(outbound.Manager)
+	manager := current().Outbound
 	if manager.GetHandler("proxy-0") != manager.GetDefaultHandler() || len(manager.ListHandlers(t.Context())) != 2 {
 		t.Fatal("adaptive handlers changed server selection")
 	}

@@ -10,7 +10,7 @@ export interface ServerEntry {
   addedAt: number;
   countryCode?: string;
   city?: string;
-  latency?: { ms: number; at: number };
+  tcpLatency?: { ms: number; at: number };
   subscriptionId?: string;
   /** Umbra Cloud: the account API's id for the server this link belongs to */
   cloudServerId?: string;
@@ -54,7 +54,7 @@ export interface ServerGroup {
 }
 
 /** Entries grouped by location, in the order they first appear */
-export function groupServers(servers: ServerEntry[]): ServerGroup[] {
+export function groupServers(servers: ServerEntry[], checks?: ReadonlyMap<string, number>): ServerGroup[] {
   const groups = new Map<string, ServerGroup>();
   for (const s of servers) {
     const key = groupKey(s);
@@ -66,7 +66,7 @@ export function groupServers(servers: ServerEntry[]): ServerGroup[] {
     g.entries.push(s);
     g.countryCode ??= s.countryCode;
     g.city ??= s.city;
-    const ms = s.latency?.ms;
+    const ms = checks?.get(s.id);
     if (ms !== undefined) g.latency = g.latency === undefined || g.latency < 0 ? ms : ms >= 0 ? Math.min(g.latency, ms) : g.latency;
   }
   return [...groups.values()];
@@ -92,7 +92,7 @@ interface ServersState {
   removeGroup: (key: string) => void;
   rename: (id: string, name: string) => void;
   select: (sel: Selection) => void;
-  setLatency: (id: string, ms: number) => void;
+  setTcpLatency: (id: string, ms: number) => void;
   setLocation: (id: string, countryCode?: string, city?: string) => void;
   addSubscription: (url: string, name?: string) => Subscription;
   updateSubscription: (id: string, patch: Partial<Subscription>) => void;
@@ -172,7 +172,7 @@ export const useServers = create<ServersState>()(
           return toEntries(parsed.profiles, CLOUD).map((e) => {
             const prev = old.find((o) => o.cloudServerId === c.id && sameServer(o.profile, e.profile));
             return prev
-              ? { ...e, id: prev.id, cloudServerId: c.id, countryCode: prev.countryCode ?? e.countryCode, city: prev.city, latency: prev.latency }
+              ? { ...e, id: prev.id, cloudServerId: c.id, countryCode: prev.countryCode ?? e.countryCode, city: prev.city, tcpLatency: prev.tcpLatency }
               : { ...e, cloudServerId: c.id };
           });
         });
@@ -203,9 +203,9 @@ export const useServers = create<ServersState>()(
 
       select: (selected) => set({ selected }),
 
-      setLatency: (id, ms) =>
+      setTcpLatency: (id, ms) =>
         set((s) => ({
-          servers: s.servers.map((x) => (x.id === id ? { ...x, latency: { ms, at: Date.now() } } : x)),
+          servers: s.servers.map((x) => (x.id === id ? { ...x, tcpLatency: { ms, at: Date.now() } } : x)),
         })),
 
       setLocation: (id, countryCode, city) =>

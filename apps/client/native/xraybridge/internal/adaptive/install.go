@@ -7,9 +7,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/xtls/xray-core/app/outbound"
+	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf"
 )
 
@@ -27,12 +28,8 @@ func Install(inst *core.Instance, raw []byte) error {
 	if json.Unmarshal(raw, &plan) != nil || len(plan.Tags) == 0 {
 		return nil
 	}
-	manager, ok := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
-	if !ok {
-		return nil
-	}
-	counters, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager)
-	if !ok {
+	manager, counters := inst.Outbound, inst.Stats
+	if manager == nil || counters == nil {
 		return nil
 	}
 	ctx := context.Background()
@@ -55,11 +52,9 @@ func Install(inst *core.Instance, raw []byte) error {
 			h.closePools()
 			continue
 		}
-		if err := manager.RemoveHandler(ctx, tag); err != nil {
-			h.useStandard()
-			h.closePools()
-			continue
-		}
+		// RemoveHandler now closes the handler. Detach without closing so
+		// the wrapper still owns a usable fallback until its own Close.
+		manager.RemoveHandlerIfCurrent(original)
 		if err := manager.AddHandler(ctx, h); err != nil {
 			h.useStandard()
 			h.closePools()
@@ -79,11 +74,11 @@ func Install(inst *core.Instance, raw []byte) error {
 func poolConfig(tag string, raw []byte) *core.OutboundHandlerConfig {
 	var out conf.OutboundDetourConfig
 	if json.Unmarshal(raw, &out) != nil || out.Tag != tag || out.Protocol != "vless" ||
-		out.MuxSettings != nil || out.Settings == nil {
+		out.LegacyMux != nil || out.Settings == nil {
 		return nil
 	}
 	var account conf.VLessOutboundConfig
-	if json.Unmarshal(*out.Settings, &account) != nil || account.Address == nil ||
+	if json.Unmarshal(*out.Settings, &account) != nil || account.Address.Address == nil ||
 		account.Encryption != "none" || account.Flow != "" || account.Reverse != nil || account.Testpre != 0 {
 		return nil
 	}
@@ -114,14 +109,10 @@ type handler struct {
 
 // Xray creates network connections lazily on Dispatch. Private handlers use
 // the same tag and counters but are never registered as extra server choices.
-func (h *handler) prepare(inst *core.Instance, config *core.OutboundHandlerConfig, counters stats.Manager) bool {
+func (h *handler) prepare(inst *core.Instance, config *core.OutboundHandlerConfig, counters *stats.Instance) bool {
 	for i := range h.members {
-		obj, err := core.CreateObject(inst, config)
+		member, err := proxyman.NewHandler(inst.Ctx, config, inst.Policy, inst.Stats, core.NewOutboundProxy)
 		if err != nil {
-			return false
-		}
-		member, ok := obj.(outbound.Handler)
-		if !ok {
 			return false
 		}
 		h.members[i] = member

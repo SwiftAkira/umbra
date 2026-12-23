@@ -7,20 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/transport"
 )
 
 type stub struct {
 	outbound.Handler
-	dispatch func(context.Context, *transport.Link)
+	dispatch func(context.Context, *buf.Link)
 }
 
-func (s stub) Dispatch(ctx context.Context, link *transport.Link) { s.dispatch(ctx, link) }
+func (s stub) Dispatch(ctx context.Context, link *buf.Link) { s.dispatch(ctx, link) }
 
 type feedback struct{ errors []error }
 
@@ -34,16 +33,16 @@ func TestDoesNotReplayOrHideFailures(t *testing.T) {
 	sentinel := errors.New("failed transport")
 	ob := &feedback{}
 	ctx := session.TrackedConnectionError(streamContext(t), ob)
-	link := &transport.Link{}
+	link := &buf.Link{}
 	var sent []int
-	h := &handler{Handler: stub{dispatch: func(_ context.Context, l *transport.Link) {
+	h := &handler{Handler: stub{dispatch: func(_ context.Context, l *buf.Link) {
 		if l != link {
 			t.Fatal("standard handler got a modified stream")
 		}
 		sent = append(sent, standard)
 	}}}
 	for i := range h.members {
-		h.members[i] = stub{dispatch: func(ctx context.Context, _ *transport.Link) {
+		h.members[i] = stub{dispatch: func(ctx context.Context, _ *buf.Link) {
 			sent = append(sent, i)
 			session.SubmitOutboundErrorToOriginator(ctx, sentinel)
 		}}
@@ -103,7 +102,7 @@ func TestClosedPipeBeforeAReply(t *testing.T) {
 		if cancelled {
 			cancel()
 		}
-		h.members[0] = stub{dispatch: func(_ context.Context, l *transport.Link) {
+		h.members[0] = stub{dispatch: func(_ context.Context, l *buf.Link) {
 			if interrupt {
 				_ = common.Interrupt(l.Writer)
 			} else {
@@ -113,7 +112,7 @@ func TestClosedPipeBeforeAReply(t *testing.T) {
 			_ = common.Interrupt(l.Reader)
 			cancel()
 		}}
-		h.Dispatch(call, &transport.Link{Reader: p, Writer: p})
+		h.Dispatch(call, &buf.Link{Reader: p, Writer: p})
 		if !p.interrupted || p.closed == interrupt {
 			t.Fatal("pipe shutdown did not reach the original link")
 		}
@@ -137,8 +136,8 @@ func TestAnUploadProtectsNewRequestsAndPreservesPipeSemantics(t *testing.T) {
 	ctx := streamContext(t)
 	h := &handler{}
 	p := &timedPipe{t: t}
-	link := &transport.Link{Reader: p, Writer: p}
-	h.members[0] = stub{dispatch: func(ctx context.Context, l *transport.Link) {
+	link := &buf.Link{Reader: p, Writer: p}
+	h.members[0] = stub{dispatch: func(ctx context.Context, l *buf.Link) {
 		data, err := l.Reader.(buf.TimeoutReader).ReadMultiBufferTimeout(time.Second)
 		if err != nil || data.Len() != bulkBytes {
 			t.Fatal("upload did not reach the handler")
@@ -149,7 +148,7 @@ func TestAnUploadProtectsNewRequestsAndPreservesPipeSemantics(t *testing.T) {
 		_ = common.Close(l.Writer)
 	}}
 	usedReserve := false
-	h.members[reserve] = stub{dispatch: func(_ context.Context, _ *transport.Link) { usedReserve = true }}
+	h.members[reserve] = stub{dispatch: func(_ context.Context, _ *buf.Link) { usedReserve = true }}
 	h.Dispatch(ctx, link)
 	h.Dispatch(ctx, link)
 	if !usedReserve || !p.closed || !p.interrupted || link.Reader != p || link.Writer != p {

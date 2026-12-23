@@ -9,10 +9,9 @@ import (
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/transport"
 )
 
-func (h *handler) Dispatch(ctx context.Context, link *transport.Link) {
+func (h *handler) Dispatch(ctx context.Context, link *buf.Link) {
 	path := session.OutboundsFromContext(ctx)
 	if len(path) == 0 {
 		h.Handler.Dispatch(ctx, link)
@@ -37,7 +36,7 @@ func (h *handler) Dispatch(ctx context.Context, link *transport.Link) {
 		}
 	}()
 	reader := &meterReader{Reader: link.Reader, flow: f}
-	wrapped := transport.Link{Reader: reader, Writer: &meterWriter{Writer: link.Writer, flow: f}}
+	wrapped := buf.Link{Reader: reader, Writer: &meterWriter{Writer: link.Writer, flow: f}}
 	if r, ok := link.Reader.(buf.TimeoutReader); ok {
 		wrapped.Reader = &timeoutReader{meterReader: reader, timed: r}
 	}

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { causeCode, record, recording, routeCode, transferInProgress } from "../lib/diagnostics";
 import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
-import { engine, type AdaptiveCounters, type EngineCapabilities, type EngineState, type XrayMetrics } from "../lib/engine";
+import { engine, type AdaptiveCounters, type EngineCapabilities, type EngineState, type TunnelMode, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
 import { onboardingServers } from "../lib/account/onboarding";
 import { crackdownOn, noneAlive, stealthiest } from "../lib/account/crackdown";
@@ -48,6 +48,7 @@ interface ConnectionState {
   /** In automatic mode: which server Xray is currently using */
   activeTag: string | null;
   sessionServers: SessionServer[];
+  sessionMode: TunnelMode | null;
   /** The live core can differ from the switch until the next connection. */
   adaptive: "off" | "checking" | "ready" | "active" | "fallback" | null;
   adaptiveCounters: AdaptiveCounters | null;
@@ -84,6 +85,7 @@ const initialLive = {
   exit: null,
   exitLoading: false,
   activeTag: null,
+  sessionMode: null,
   adaptive: null,
   adaptiveCounters: null,
 };
@@ -693,6 +695,7 @@ async function startConnection(opts: ConnectOptions) {
   set({
     ...initialLive,
     state: "connecting",
+    sessionMode: mode,
     error: null,
     since: null,
     sessionServers: list.map((x, i) => ({ tag: proxyTag(i), serverId: x.id, name: x.profile.name })),
