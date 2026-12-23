@@ -21,15 +21,15 @@
 #
 set -Eeuo pipefail
 
-UMBRA_VERSION="0.1.7"
-XRAY_VERSION="v26.11.9"
+UMBRA_VERSION="0.1.8"
+XRAY_VERSION="v26.12.22"
 # SHA-256 of each Xray download of that version. The installer checks against these and not
 # against a file from the same release, so a release that was changed afterwards is refused.
 # When XRAY_VERSION changes, copy the new ones from the release's .dgst files
 # (apps/server/test/e2e.sh checks all three against the release).
-XRAY_SHA256_64="b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
-XRAY_SHA256_ARM64="64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be"
-XRAY_SHA256_ARM32="19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3"
+XRAY_SHA256_64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
+XRAY_SHA256_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
+XRAY_SHA256_ARM32="e3cc6a228c80c19083cb5a4499d84c060bfa27f8273af22ef88a74ca0aa3cfe6"
 # Where this tool downloads itself from (first install through a pipe, and "umbra update"): the
 # website's copy. UMBRA_SELF_URL points it elsewhere (UMBRA_RAW, a folder laid out like the
 # repository, still works too).
@@ -47,6 +47,7 @@ LIB="$PREFIX/usr/local/lib/umbra"
 BIN="$PREFIX/usr/local/bin/umbra"
 XRAY="$LIB/xray"
 STATE="$ETC/server.env"
+LOW_LATENCY=on
 USERS="$ETC/users"
 CONFIG="$ETC/config.json"
 UNIT="$PREFIX/etc/systemd/system/umbra.service"
@@ -495,7 +496,7 @@ save_state() {
   # The values sit between single quotes and are read back by the shell (as root): none of
   # them may hold a quote or a line break
   local v
-  for v in SERVER_NAME ADDRESS PORT TARGET PRIVATE_KEY PUBLIC_KEY XHTTP_PATH HY2_OBFS HY2_PIN HOP_PORTS FLEET_API \
+  for v in LOW_LATENCY SERVER_NAME ADDRESS PORT TARGET PRIVATE_KEY PUBLIC_KEY XHTTP_PATH HY2_OBFS HY2_PIN HOP_PORTS FLEET_API \
     FLEET_SERVER FLEET_SID XRAY_API ONBOARDING_HOSTS ONBOARDING_PORTS CDN_PORT CDN_PATH CDN_HOST; do
     if [[ "${!v}" == *"'"* || "${!v}" == *$'\n'* ]]; then die "$v can't contain a quote or a line break."; fi
   done
@@ -503,6 +504,7 @@ save_state() {
   umask 077
   cat > "$STATE" <<EOF
 # Umbra server state, keep this file private.
+LOW_LATENCY='$LOW_LATENCY'
 SERVER_NAME='$SERVER_NAME'
 ADDRESS='$ADDRESS'
 PORT='$PORT'
@@ -670,6 +672,11 @@ add_user_record() {
 # ------------------------------------------------------------------ #
 
 render_config() {
+  local queue=""
+  if queue_enabled; then
+    # Linux IPPROTO_TCP (6), TCP_NOTSENT_LOWAT (25), inherited by accepted sockets.
+    queue='"sockopt":{"customSockopt":[{"system":"linux","network":"tcp","level":"6","opt":"25","type":"int","value":"65536"}]},'
+  fi
   local vless="" xhttp="" hy2="" sids="" name uuid sid pass sep=""
   while read -r name uuid sid pass; do
     [[ -z "${name:-}" || "$name" == \#* ]] && continue
@@ -766,6 +773,7 @@ render_config() {
       },
       "streamSettings": {
         "network": "raw",
+        $queue
         "security": "reality",
         "realitySettings": {
           "target": "${UMBRA_TARGET_ADDR:-$TARGET:443}",
@@ -1024,6 +1032,7 @@ cmd_status() {
   say "    Devices   $(grep -cv '^\s*$' "$USERS")"
   if [[ -n "$HOP_PORTS" ]]; then say "    Hopping   UDP $HOP_PORTS"; else say "    Hopping   off  ${D}(sudo umbra hop on)${R}"; fi
   say "    Core      Xray $(xray_version)"
+  queue_status
   say ""
 }
 
@@ -1213,6 +1222,146 @@ cmd_cover() {
   fi
 }
 
+# Both Stealth transports enter through the outer TCP socket. Only backpressure
+# unsent data there. Leave the host sysctl, in-flight window, UDP and CDN alone.
+queue_enabled() {
+  [[ "$LOW_LATENCY" == on && -e /proc/sys/net/ipv4/tcp_notsent_lowat ]]
+}
+
+queue_status() {
+  if grep -Fq '"opt":"25","type":"int","value":"65536"' "$CONFIG"; then
+    say "    TCP queue 64 KiB unsent threshold"
+  else
+    say "    TCP queue system default"
+  fi
+}
+
+# Replace one file at a time without truncating an executing binary. The
+# installed management script has already updated itself before this step.
+apply_server_change() (
+  local action="$1" work f
+  exec 8>"$ETC/change.lock"
+  flock -n 8 || die "Another Umbra update is running."
+  work="$(mktemp -d "$ETC/.change.XXXXXXXX")"
+  cleanup_change() {
+    local rc=$?
+    trap - EXIT HUP INT TERM ERR
+    if [[ -e "$work/armed" ]]; then
+      warn "Restoring the previous configuration and engine."
+      for f in xray geoip.dat geosite.dat; do
+        if [[ -f "$work/$f" ]]; then
+          cp -p "$work/$f" "$LIB/$f.restore" && mv -f "$LIB/$f.restore" "$LIB/$f" || die "Recovery files remain in $work"
+        fi
+      done
+      cp -p "$work/config.json" "$CONFIG" && cp -p "$work/server.env" "$STATE" || die "Recovery files remain in $work"
+      if [[ "$NO_SYSTEM" != 1 ]]; then systemctl restart umbra || die "Check sudo umbra logs"; fi
+      rc=1
+    fi
+    rm -rf -- "$work"
+    exit "$rc"
+  }
+  trap cleanup_change EXIT
+  trap 'exit 1' HUP INT TERM
+  cp -p "$CONFIG" "$STATE" "$work/"
+  if [[ "$action" == update ]]; then
+    # Download and verify before touching the active engine.
+    ( LIB="$work/new"; XRAY="$LIB/xray"; install_xray )
+    for f in xray geoip.dat geosite.dat; do
+      if [[ -f "$LIB/$f" ]]; then cp -p "$LIB/$f" "$work/"; fi
+    done
+    touch "$work/armed"
+    for f in geoip.dat geosite.dat xray; do
+      mv -f "$work/new/$f" "$LIB/$f"
+    done
+  else
+    touch "$work/armed"
+    LOW_LATENCY="$action"
+    save_state
+  fi
+  render_config
+  fix_permissions
+  restart_service
+  if [[ "$NO_SYSTEM" != 1 ]]; then
+    local pid
+    pid="$(systemctl show umbra -p MainPID --value)"
+    [[ "$pid" =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef "$XRAY" ]] || die "Unexpected engine process."
+    ss -H -ltnp "sport = :$PORT" | grep -F "pid=$pid," >/dev/null || die "TCP listener not ready."
+    ss -H -lunp "sport = :$PORT" | grep -F "pid=$pid," >/dev/null || die "UDP listener not ready."
+  fi
+  rm "$work/armed"
+  queue_status
+)
+
+# Passive, finite samples of public TCP sockets. No addresses leave the process.
+watch_latency() {
+  command -v python3 >/dev/null || die "Install python3 to use the optional monitor."
+  python3 -I -u - "$PORT" <<'PYTHON'
+#!/usr/bin/env python3
+"""Sample server-side TCP state for 10 minutes. No addresses, requests or credentials in output."""
+
+import datetime, re, statistics, subprocess, time, sys
+
+
+def field(s, key):
+    m = re.search(r"\b" + key + r":([\d.]+)", s)
+    return float(m[1]) if m else 0
+
+
+print(
+    "UTC  sockets  srtt_med/max_ms  max_unsent_KiB  max_unacked_pkts  sockets_retransmitting  max_rto_ms  CPU_busy/steal_pct",
+    flush=True,
+)
+
+
+def cpu():
+    with open("/proc/stat") as f:
+        v = list(map(int, f.readline().split()[1:9]))
+        return sum(v), v[3] + v[4], v[7]
+
+
+prev = cpu()
+try:
+    for i in range(300):
+        time.sleep(2)
+        now = cpu()
+        dt, idle, steal = [a - b for a, b in zip(now, prev)]
+        prev = now
+        out = subprocess.check_output(
+            ["ss", "-tinHpO", "state", "established", "sport = :" + sys.argv[1]], text=True
+        )
+        rows = [s for s in out.splitlines() if '"xray",' in s and "rtt:" in s]
+
+        def high(k):
+            return max((field(s, k) for s in rows), default=0)
+
+        rtts = [field(s, "rtt") for s in rows]
+        print(
+            datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S"),
+            len(rows),
+            ("%.1f/%.1f" % (statistics.median(rtts), max(rtts))) if rows else "-",
+            round(high("notsent") / 1024),
+            int(high("unacked")),
+            sum(field(s, "retrans") > 0 for s in rows),
+            int(high("rto")),
+            "%d/%d" % (100 * (dt - idle - steal) / max(dt, 1), 100 * steal / max(dt, 1)),
+            flush=True,
+        )
+except KeyboardInterrupt:
+    pass
+PYTHON
+}
+
+cmd_latency() {
+  need_root latency
+  load_state
+  case "$1" in
+    on|off) apply_server_change "$1" ;;
+    status) queue_status ;;
+    watch) watch_latency ;;
+    *) die "Use sudo umbra latency on, off, status or watch." ;;
+  esac
+}
+
 cmd_update() {
   need_root update
   load_state
@@ -1240,10 +1389,7 @@ cmd_update() {
     UMBRA_UPDATE_SELF_DONE=1 exec "$BIN" update
   fi
   [[ -n "${UMBRA_UPDATE_SELF_DONE:-}" ]] || step "Updating Umbra"
-  install_xray
-  render_config
-  fix_permissions
-  restart_service
+  apply_server_change update
   hop_enable
   ok "Up to date: umbra $UMBRA_VERSION, Xray $(xray_version || true)"
 }
@@ -1886,6 +2032,8 @@ cmd_help() {
     onboarding …       only reach the account API (for signing up from blocked places): on, off, info
     logs               live server log (Ctrl+C to stop)
     restart            restart the VPN service
+    latency on|off     toggle the TCP unsent threshold (latency status to inspect)
+    latency watch      sample TCP queues, RTT and CPU for 10 minutes
     update             update Xray and this tool
     repair             rebuild the config and restart
     uninstall          remove Umbra from this computer
@@ -1920,6 +2068,7 @@ main() {
     _hop) cmd_hop "_${1:-}" ;; # used by the umbra-hop service
     logs | log) need_root logs; journalctl -u umbra -f -n 100 ;;
     restart) need_root restart; restart_service; ok "Restarted" ;;
+    latency) cmd_latency "${1:-status}" ;;
     update | upgrade) cmd_update ;;
     repair) cmd_repair ;;
     uninstall) cmd_uninstall ;;
