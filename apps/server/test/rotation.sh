@@ -7,7 +7,7 @@
 # B joins and gets the customer; A leaves the lists but keeps the customer's open connections
 # while it drains; then A is retired and "deleted", and the customer carries on through B.
 #
-#   apps/server/test/rotation.sh   (needs: curl, jq, python3, openssl, node 22.18+ and pnpm install)
+#   apps/server/test/rotation.sh   (needs: curl, jq, python3, openssl, node 24+ and pnpm install)
 set -Eeuo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"

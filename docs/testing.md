@@ -5,7 +5,7 @@ on another device), from five minutes on your own computer to the real thing.
 
 ## 1. On your computer, in the browser (no accounts or servers needed)
 
-Needs [Node.js](https://nodejs.org) 22.18 or newer and [pnpm](https://pnpm.io).
+Needs [Node.js](https://nodejs.org) 24 or newer and [pnpm](https://pnpm.io).
 
 ```bash
 git clone https://github.com/SwiftAkira/umbra && cd umbra

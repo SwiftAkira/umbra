@@ -1,5 +1,5 @@
 /**
- * Starts the account API: node src/main.ts (Node 22.18 or newer runs the TypeScript directly).
+ * Starts the account API: node src/main.ts (Node 24 or newer runs the TypeScript directly).
  * Settings come from the environment; see README.md.
  */
 import { serve } from "@hono/node-server";

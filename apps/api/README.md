@@ -18,7 +18,7 @@ The one place an address is written down is the admin log: what the owners chang
 
 ## Run it
 
-Node 22.18 or newer runs the TypeScript directly, so there's no build step.
+Node 24 or newer runs the TypeScript directly, so there's no build step.
 
 ```bash
 export UMBRA_PEPPER=$(openssl rand -hex 32)       # keep it: without it no account number works
@@ -106,8 +106,8 @@ A small server in the EU is plenty (1 vCPU, 1 GB). Debian 12 or Ubuntu 24.04, wi
 pointing at it. The files are in [deploy/](deploy).
 
 ```bash
-# Node 22 (NodeSource), Caddy, git
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
+# Node 24 (NodeSource), Caddy, git
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo bash -
 sudo apt-get install -y nodejs caddy git
 
 # The code, and only the API's own dependencies. The repository is private: give this machine a

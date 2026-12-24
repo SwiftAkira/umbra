@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
-import { publicLinks } from "./src/public-links";
+import { publicLinks } from "./src/public-links.ts";
 
 /**
  * A Content-Security-Policy for pages that hold something worth stealing, as a <meta> tag

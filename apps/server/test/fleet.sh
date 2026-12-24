@@ -7,7 +7,7 @@
 # through a stand-in CDN edge), and the data used is reported back to the account. When the subscription is canceled the agent
 # takes them off again, including an open Turbo session, while the server's own device stays.
 #
-#   apps/server/test/fleet.sh   (needs: curl, jq, python3, openssl, node 22.18+ and pnpm install)
+#   apps/server/test/fleet.sh   (needs: curl, jq, python3, openssl, node 24+ and pnpm install)
 set -Eeuo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"

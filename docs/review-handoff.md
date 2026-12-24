@@ -30,7 +30,7 @@ customers, no production servers, Paddle not set up.
 | `apps/client/tauri-plugin-vpn` | Native side: runs Xray (TUN or system proxy), HTTP requests outside the tunnel, opening links | Rust (desktop), Kotlin (Android), Swift + PacketTunnel (iOS) |
 | `apps/client/native/xraybridge` | Xray-core embedded on mobile | Go (gomobile) |
 | `packages/xray-config` | Share-link parser and Xray client config builder (routing, DNS, failover) | TypeScript |
-| `apps/api` | The account API: accounts, devices, billing (Paddle), fleet, rotation, backup lists, CDN relays, crackdown mode, the promise | Node 22.18+ running TypeScript directly, Hono, `node:sqlite` |
+| `apps/api` | The account API: accounts, devices, billing (Paddle), fleet, rotation, backup lists, CDN relays, crackdown mode, the promise | Node 24+ running TypeScript directly, Hono, `node:sqlite` |
 | `apps/server/install.sh` | The server tool (`umbra …`): install, users, port hopping, fleet agent, onboarding mode, CDN relay, doctor | Bash (~1650 lines), Xray-core, systemd, iptables |
 | `apps/web` | Website: landing page, checkout page (opens Paddle), the "add this device" page | Vite, TypeScript |
 | `.github/workflows` | CI (`ci.yml`), app builds and releases (`build.yml`), the website | GitHub Actions |

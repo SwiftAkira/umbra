@@ -8,7 +8,7 @@
 # one isn't), and no UDP gets out (one UDP session could otherwise send to any address).
 # Sign-ups through it count as a shared address, so many of them aren't rate-limited per address.
 #
-#   apps/server/test/onboarding.sh   (needs: curl, jq, python3, openssl, node 22.18+ and pnpm install)
+#   apps/server/test/onboarding.sh   (needs: curl, jq, python3, openssl, node 24+ and pnpm install)
 set -Eeuo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"

@@ -30,7 +30,7 @@ React UI ──invoke──▶ tauri-plugin-vpn (Rust)
 
 | Tool | Android | iOS |
 | --- | :---: | :---: |
-| Node 22 + pnpm | ✅ | ✅ |
+| Node 24 + pnpm | ✅ | ✅ |
 | Rust (`rustup`) | ✅ | ✅ |
 | Go 1.27+ (or Go 1.24+ with `GOTOOLCHAIN=auto`) | ✅ | ✅ |
 | Android Studio with SDK 36, NDK (any recent), JDK 17 | ✅ | |

@@ -6,7 +6,7 @@
   "description": "Umbra's account API: account numbers, devices, server lists and Paddle billing.",
   "license": "SEE LICENSE IN ../../LICENSE.md",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "^22",
+    "@types/node": "^24",
     "@umbra/xray-config": "workspace:*",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"

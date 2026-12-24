@@ -10,7 +10,7 @@ Thanks for helping! Bug reports, docs fixes, translations and code are all welco
 
 ## Set up
 
-You need Node 22, pnpm 10 and Rust (stable). Go 1.27+ builds the mobile bridge and the macOS sidecar.
+You need Node 24, pnpm 10 and Rust (stable). Go 1.27+ builds the mobile bridge and the macOS sidecar.
 
 ```bash
 pnpm install
