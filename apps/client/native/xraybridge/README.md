@@ -99,12 +99,17 @@ uploads and downloads, phone handover, Mac sleep/wake and the same bypasses.
 
 ### Android recovery on unstable links
 
-These changes only apply to the experimental Stealth+ pools. During a
-backlog with no first replies for two seconds, new starts avoid that pool.
-If all shared pools are stuck, an eligible new TCP or DNS request can use
-the reserve even without a bulk upload. The original handler remains the
-last option. A reply, the backlog clearing or 20 seconds ends avoidance.
-There is no periodic traffic, location permission or speed threshold.
+When every available shared Stealth+ pool has unanswered starts, Android
+can send a new TCP or DNS request to the idle reserve immediately if it
+has replied in the past 30 seconds. Otherwise it becomes eligible once
+the oldest pool backlog reaches 200 ms. This check runs on arrival only.
+Earlier requests proceed immediately on their selected path. No payload
+is duplicated or moved, and there is no extra keepalive traffic.
+
+The separate two-second threshold marks a pool with no first replies as
+stalled. A reply, the backlog clearing or 20 seconds ends avoidance. The
+original handler remains the last option. These changes only apply to
+the experimental pools. There is no location permission or speed threshold.
 
 Android sets TCP_USER_TIMEOUT to 12 seconds on these pool sockets unless
 already configured. Long periods of unacknowledged data or zero-window

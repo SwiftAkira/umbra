@@ -190,3 +190,56 @@ func TestMobileFallbackRecovery(t *testing.T) {
 		t.Fatal("retried an unavailable handler")
 	}
 }
+
+func TestAndroidEarlyReserve(t *testing.T) {
+	now := time.Now()
+	loaded := func() *scheduler {
+		s := &scheduler{mobile: true}
+		for range sharedPools {
+			s.acquire(now, true, false)
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		name    string
+		age     time.Duration
+		prepare func(*scheduler)
+		want    bool
+	}{
+		{"healthy burst", 199 * time.Millisecond, nil, false},
+		{"cold", 200 * time.Millisecond, nil, true},
+		{"warm", 0, func(s *scheduler) { s.pools[reserve].lastReply = now.Add(-time.Second) }, true},
+		{"expired", 0, func(s *scheduler) { s.pools[reserve].lastReply = now.Add(-30 * time.Second) }, false},
+		{"desktop", time.Second, func(s *scheduler) { s.mobile = false }, false},
+		{"shared reply", time.Second, func(s *scheduler) { s.response(1, now, time.Millisecond) }, false},
+		{"busy spare", time.Second, func(s *scheduler) { s.busy(reserve, now, 0) }, false},
+		{"waiting spare", time.Second, func(s *scheduler) { s.pools[reserve].pending = 1; s.pools[reserve].waitingSince = now }, false},
+		{"cooling spare", time.Second, func(s *scheduler) { s.pools[reserve].avoidUntil = now.Add(cooldown) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := loaded()
+			if tc.prepare != nil {
+				tc.prepare(s)
+			}
+			got := s.acquire(now.Add(tc.age), true, false)
+			if got == standard || (got == reserve) != tc.want {
+				t.Fatalf("selected pool %d, want reserve %t", got, tc.want)
+			}
+		})
+	}
+	s := loaded()
+	if s.acquire(now.Add(reserveDelay), false, false) == reserve {
+		t.Fatal("general UDP used the spare")
+	}
+	if s.acquire(now.Add(reserveDelay), false, true) != reserve {
+		t.Fatal("proxied DNS could not use the spare")
+	}
+	s.response(reserve, now.Add(reserveDelay), time.Millisecond)
+	if s.acquire(now.Add(reserveDelay), true, false) != reserve {
+		t.Fatal("recent reply should allow immediate reuse")
+	}
+	s.unanswered(reserve, now.Add(reserveDelay), true)
+	if !s.pools[reserve].lastReply.IsZero() {
+		t.Fatal("failed spare still marked warm")
+	}
+}

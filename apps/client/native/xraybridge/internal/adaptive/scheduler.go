@@ -21,17 +21,19 @@ const (
 	uploadDrain   = 500 * time.Millisecond // time per buffered 64 KiB at about 1 Mbit/s
 	burstWindow   = 400 * time.Millisecond
 	mobileRetry   = 30 * time.Second
+	reserveDelay  = 200 * time.Millisecond
+	warmWindow    = 30 * time.Second
 	stallWindow   = 2 * time.Second
 	cooldown      = 20 * time.Second
 	slowResponse  = 2500 * time.Millisecond
 )
 
 type pool struct {
-	open               int
-	pending            int // waiting for first response, not open keep-alives
-	started, busyUntil time.Time
-	waitingSince       time.Time
-	failed, avoidUntil time.Time
+	open                    int
+	pending                 int // waiting for first response, not open keep-alives
+	started, busyUntil      time.Time
+	waitingSince, lastReply time.Time
+	failed, avoidUntil      time.Time
 }
 
 // All decisions are local to one outbound and one VPN session. No timers,
@@ -87,13 +89,18 @@ func (s *scheduler) acquire(now time.Time, tcp, dns bool) int {
 	// Ties go to the first pool, so a series of small requests reuses it.
 	best, bestLoad := standard, 0
 	underLoad, stalled := false, false
+	allWaiting := true
+	var oldest time.Duration
 	for i := range sharedPools {
 		p := &s.pools[i]
 		if now.Before(p.avoidUntil) {
 			continue
 		}
-		// Still-unanswered starts count until they reply or finish, even if a
-		// dial is taking longer than the busy window.
+		if p.pending == 0 {
+			allWaiting = false
+		} else {
+			oldest = max(oldest, now.Sub(p.waitingSince))
+		}
 		if s.mobile && p.stalled(now) {
 			stalled = true
 			continue
@@ -112,13 +119,18 @@ func (s *scheduler) acquire(now time.Time, tcp, dns bool) int {
 		}
 	}
 
-	// The size of an encrypted stream is unknown at dispatch. Give DNS and
-	// isolated new TCP streams a chance to avoid a busy HTTP/2 connection.
-	// A burst, a transfer on the reserve itself, or a failed pool backs off.
+	// When every available pool has unanswered starts, an idle Android
+	// reserve can help before declaring a stall. Allow a normal burst to
+	// settle before paying for a cold handshake. Never queue or replay a request.
 	r := &s.pools[reserve]
-	if (underLoad || stalled && best == standard) && !now.Before(r.avoidUntil) &&
-		!now.Before(r.busyUntil) && (!s.mobile || !r.stalled(now)) &&
-		(dns || (tcp && now.Sub(r.started) >= burstWindow && r.pending < 3)) {
+	warm := !r.lastReply.IsZero() && now.Sub(r.lastReply) < warmWindow
+	early := s.mobile && allWaiting && r.pending == 0 && (tcp || dns) &&
+		(warm || oldest >= reserveDelay)
+	// Keep the existing burst guard for bulk traffic and sustained stalls.
+	normal := (underLoad || stalled && best == standard) &&
+		(dns || (tcp && now.Sub(r.started) >= burstWindow && r.pending < 3))
+	if (early || normal) && !now.Before(r.avoidUntil) && !now.Before(r.busyUntil) &&
+		(!s.mobile || !r.stalled(now)) {
 		best = reserve
 	}
 	if best != standard {
@@ -160,6 +172,7 @@ func (s *scheduler) response(i int, now time.Time, delay time.Duration) {
 	defer s.mu.Unlock()
 	s.pools[i].pending--
 	s.pools[i].waitingSince = now
+	s.pools[i].lastReply = now
 	s.pools[i].failed = time.Time{}
 	if i != reserve || delay <= 0 {
 		return
@@ -189,6 +202,7 @@ func (s *scheduler) unanswered(i int, now time.Time, failed bool) {
 	if !failed || now.Before(p.avoidUntil) {
 		return
 	}
+	p.lastReply = time.Time{}
 	if now.Sub(p.failed) > 15*time.Second {
 		p.failed = now
 		return
