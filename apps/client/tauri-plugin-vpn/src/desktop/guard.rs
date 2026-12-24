@@ -42,6 +42,12 @@ pub fn checked_config(config: &str, mode: TunnelMode) -> Result<String, String> 
         }
     }
 
+    if let Some(priority) = named(obj, "umbraPriority") {
+        if priority.as_bool() != Some(true) || named(obj, "umbraBond").is_some()
+            || named(obj, "umbraAdaptive") != Some(&serde_json::json!(["proxy-0"])) {
+            return Err("Invalid traffic priority selection".into());
+        }
+    }
     if let Some(bond) = named(obj, "umbraBond") {
         if bond.as_bool() != Some(true) || named(obj, "umbraAdaptive") != Some(&serde_json::json!(["proxy-0"])) {
             return Err("Invalid bonding selection".into());
@@ -200,6 +206,14 @@ mod tests {
         }
         cfg["outbounds"][0]["streamSettings"]["xhttpSettings"] = json!({"path":"/p"});
         assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        cfg["umbraPriority"] = json!(true);
+        assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        cfg["umbraBond"] = json!(true);
+        assert!(check(&cfg, TunnelMode::Tun).is_err());
+        cfg["umbraPriority"] = json!("true");
+        cfg.as_object_mut().unwrap().remove("umbraBond");
+        assert!(check(&cfg, TunnelMode::Tun).is_err());
+        cfg.as_object_mut().unwrap().remove("umbraPriority");
         cfg["umbraBond"] = json!(true);
         assert!(check(&cfg, TunnelMode::Tun).is_ok());
         cfg["umbraBond"] = json!({"port": 42});

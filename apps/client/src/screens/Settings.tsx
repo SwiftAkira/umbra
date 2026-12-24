@@ -28,7 +28,7 @@ import { CloudCard } from "./Cloud";
 import { DiagnosticsRow } from "./Diagnostics";
 import { AppsRow, SitesRow } from "./Routing";
 import { checkForUpdates, installNow, useUpdates } from "../store/updates";
-import { relativeTime } from "../lib/format";
+import { formatBytes, relativeTime } from "../lib/format";
 import { PUBLIC_REPO } from "../lib/publicRepo";
 import { DEFAULT_SETTINGS, useSettings, type Accent, type SettingsState } from "../store/settings";
 import { toast } from "../store/toast";
@@ -124,38 +124,57 @@ function NumberField({ value, onCommit, label }: { value: number; onCommit: (v: 
   );
 }
 
-function BondingRow() {
+function TransferRow({ priority }: { priority: boolean }) {
   const entry = useServers((s) => s.servers.find((e) => e.id === s.selected));
-  const saved = useSettings((s) => s.bondServerId);
+  const saved = useSettings((s) => priority ? s.priorityServerId : s.bondServerId);
   const supported = !!entry && !entry.cloudServerId && !entry.profile.flow && supportsAdaptiveConnections(entry.profile);
   const enabled = supported && saved === entry.id;
   const connected = useConnection((s) => s.state === "connected" && s.purpose === "normal");
   const counters = useConnection((s) => s.adaptiveCounters);
-  const applied = useConnection((s) => s.bondRequested) || counters?.bonded !== undefined;
-  const pending = connected && enabled !== applied;
+  const fallback = useConnection((s) => s.adaptive === "fallback");
+  const requested = useConnection((s) => priority ? s.priorityRequested : s.bondRequested);
+  const applied = requested || (priority ? counters?.paced : counters?.bonded) !== undefined;
+  const otherSelected = useSettings((s) => supported && entry.id === (priority ? s.bondServerId : s.priorityServerId));
+  const pending = connected && enabled !== applied && !otherSelected;
   const name = supported ? baseName(entry.profile.name) : "";
-  let hint = "Select a personal Stealth+ server in Expert mode to try three tunnels on one TCP transfer.";
+  const title = priority ? "Dynamic traffic prioritisation" : "Multi-tunnel bonding";
+  const id = priority ? "priority-hint" : "bond-hint";
+  const set = useSettings((s) => s.set);
+  let hint = "Select a personal Stealth+ server to try this experiment.";
   if (pending) hint = "Reconnect to apply this change. Your VPN will pause briefly.";
   else if (supported) {
-    hint = "Split one TCP transfer across three tunnels on " + name + ". Run sudo umbra bond on there first. This can add latency.";
+    hint = priority
+      ? "Keep small requests responsive on " + name + " by pacing large uploads. Uploads can take longer. Replaces bonding."
+      : "Split one TCP transfer across three tunnels on " + name + ". Run sudo umbra bond on there first. Replaces prioritisation and can add latency.";
     if (enabled && connected) {
-      if (counters?.misses || counters?.fallback) hint = "Bonding unavailable. New connections use regular Stealth+ until you reconnect.";
-      else if (counters?.bonded) hint = name + " · " + counters.bonded + " bonded so far · " + (counters.drops ?? 0) + " tunnel drops";
+      if (fallback || counters?.fallback || (!priority && counters?.misses)) {
+        hint = "Experiment unavailable. New connections use regular Stealth+ until you reconnect.";
+      } else if (priority) {
+        hint = counters?.paced === undefined ? "Checking support on " + name + "…"
+          : counters.paced ? name + " · " + formatBytes(counters.paced) + " paced · " + (counters.cuts ?? 0) + " rate reductions"
+          : name + " · Ready. Small requests go first when uploads get busy.";
+      } else if (counters?.bonded) hint = name + " · " + counters.bonded + " bonded so far · " + (counters.drops ?? 0) + " tunnel drops";
       else hint = "Waiting for a TCP transfer on " + name + " to confirm bonding…";
     }
   }
   return (
-    <Row icon={<Network size={17} />}
-      title={<span className="adaptive-title">Multi-tunnel bonding <Pill>Experimental</Pill></span>}
+    <Row icon={priority ? <SlidersHorizontal size={17} /> : <Network size={17} />}
+      title={<span className="adaptive-title">{title} <Pill>Experimental</Pill></span>}
       hint={<>
-        <span id="bond-hint" aria-live="polite">{hint}</span>
+        <span id={id}>{hint}</span>
         {pending && <button type="button" className="btn btn--ghost btn--sm adaptive-apply"
           onClick={() => { haptic("selection"); void reconnectIfConnected(); }}>
           <RefreshCw size={14} aria-hidden /> Reconnect now
         </button>}
       </>}>
-      <Toggle label="Multi-tunnel bonding (experimental)" describedBy="bond-hint" disabled={!supported}
-        checked={enabled} onChange={(on) => useSettings.getState().set({ bondServerId: on && entry ? entry.id : null })} />
+      <Toggle label={title + " (experimental)"} describedBy={id} disabled={!supported}
+        checked={enabled} onChange={(on) => {
+          if (!entry) return;
+          if (priority) set({ priorityServerId: on ? entry.id : null,
+            ...(on && useSettings.getState().bondServerId === entry.id ? { bondServerId: null } : {}) });
+          else set({ bondServerId: on ? entry.id : null,
+            ...(on && useSettings.getState().priorityServerId === entry.id ? { priorityServerId: null } : {}) });
+        }} />
     </Row>
   );
 }
@@ -168,12 +187,17 @@ function AdaptiveConnectionsRow() {
   const counters = useConnection((s) => s.adaptiveCounters);
   const compatible = useServers((s) => activeServers(s.servers, s.selected).some(({ profile }) => supportsAdaptiveConnections(profile)));
   const bonding = useConnection((s) => s.bondRequested) || counters?.bonded !== undefined;
+  const staged = useServers((s) => s.selected);
+  const switching = useSettings((s) => !!staged && (s.priorityServerId === staged || s.bondServerId === staged));
   const applied = mode !== null && mode !== "off";
-  const pending = !bonding && connected && mode !== null && (enabled ? compatible && !applied : applied);
+  const priority = useConnection((s) => s.priorityRequested) || counters?.paced !== undefined;
+  const pending = !switching && !bonding && !priority && connected && mode !== null && (enabled ? compatible && !applied : applied);
   const total = counters ? counters.shared + counters.reserved : 0;
 
   let hint = "Try up to four Stealth+ connections to reduce delays during transfers.";
-  if (bonding) {
+  if (priority) {
+    hint = "Dynamic prioritisation includes adaptive scheduling. Your preference is saved.";
+  } else if (bonding) {
     hint = "Paused while multi-tunnel bonding is selected. Your preference is saved.";
   } else if (pending) {
     hint = `Turns ${enabled ? "on" : "off"} next time you connect. Reconnecting now briefly interrupts the VPN.`;
@@ -208,7 +232,7 @@ function AdaptiveConnectionsRow() {
         </>
       }
     >
-      <Toggle label="Adaptive connections (experimental)" describedBy="adaptive-hint" disabled={bonding} checked={enabled}
+      <Toggle label="Adaptive connections (experimental)" describedBy="adaptive-hint" disabled={bonding || priority} checked={enabled}
         onChange={(adaptiveConnections) => useSettings.getState().set({ adaptiveConnections })} />
     </Row>
   );
@@ -303,7 +327,7 @@ export function Settings() {
         <Row icon={<Ban size={17} />} title="Block ads & trackers">
           <Toggle label="Block ads" checked={s.blockAds} onChange={(blockAds) => apply({ blockAds })} />
         </Row>
-        {(caps?.platform === "android" || caps?.platform === "macos") && <><AdaptiveConnectionsRow /><BondingRow /></>}
+        {(caps?.platform === "android" || caps?.platform === "macos") && <><AdaptiveConnectionsRow /><TransferRow priority /><TransferRow priority={false} /></>}
         <Row icon={<Power size={17} />} title="Connect on startup">
           <Toggle label="Auto-connect" checked={s.autoConnect} onChange={(autoConnect) => s.set({ autoConnect })} />
         </Row>

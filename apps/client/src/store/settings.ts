@@ -18,6 +18,7 @@ export interface SettingsState {
   macSession: boolean;
   /** Experimental Stealth+ scheduling. Applies on the next connection. */
   adaptiveConnections: boolean;
+  priorityServerId: string | null;
   bondServerId: string | null;
   blockAds: boolean;
   autoConnect: boolean;
@@ -48,6 +49,7 @@ export const DEFAULT_SETTINGS = {
   tunnelMode: "proxy" as TunnelMode,
   macSession: true,
   adaptiveConnections: false,
+  priorityServerId: null,
   bondServerId: null,
   blockAds: true,
   autoConnect: false,

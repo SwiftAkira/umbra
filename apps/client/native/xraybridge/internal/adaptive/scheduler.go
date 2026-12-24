@@ -25,6 +25,7 @@ const (
 )
 
 type pool struct {
+	open               int
 	pending            int // waiting for first response, not open keep-alives
 	started, busyUntil time.Time
 	failed, avoidUntil time.Time
@@ -34,6 +35,7 @@ type pool struct {
 // polling, probe requests, host names or application identifiers.
 type scheduler struct {
 	mu        sync.Mutex
+	spread    bool
 	pools     [poolCount]pool
 	slow      int
 	slowSince time.Time
@@ -60,6 +62,10 @@ func (s *scheduler) acquire(now time.Time, tcp, dns bool) int {
 		// Still-unanswered starts count until they reply or finish, even if a
 		// dial is taking longer than the busy window.
 		load := p.pending
+		// Spread concurrent streams before the first bulk write. Reuse pool zero when idle.
+		if s.spread {
+			load += min(3, p.open)
+		}
 		if now.Before(p.busyUntil) {
 			underLoad = true
 			load += 4 // prefer the quiet pool up to four outstanding starts
@@ -81,6 +87,9 @@ func (s *scheduler) acquire(now time.Time, tcp, dns bool) int {
 		p := &s.pools[best]
 		p.started = now
 		p.pending++
+		if s.spread {
+			p.open++
+		}
 		if s.counts != nil {
 			if best == reserve {
 				s.counts.reserved.Add(1)

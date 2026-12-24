@@ -67,10 +67,19 @@ export interface AdaptiveCounters {
   shared: number;
   reserved: number;
   cooldowns: number;
+  paced?: number;
+  cuts?: number;
   bonded?: number;
   drops?: number;
   misses?: number;
   fallback: number;
+}
+
+export interface TransportSample {
+  /** Worst recently active server socket. Counters are cumulative. */
+  rttUs: number;
+  sent: number;
+  retrans: number;
 }
 
 export interface ObservatoryEntry {
@@ -84,6 +93,7 @@ export interface XrayMetrics {
   stats?: {
     inbound?: Record<string, TrafficCounter>;
     outbound?: Record<string, TrafficCounter>;
+    transport?: Record<string, TransportSample>;
     adaptive?: Record<string, AdaptiveCounters>;
   };
   observatory?: Record<string, ObservatoryEntry>;

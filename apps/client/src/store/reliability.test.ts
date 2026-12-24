@@ -385,3 +385,41 @@ it.each(["macos", "android"])("only bonds the chosen personal Stealth+ entry on 
   await reconnectIfConnected();
   expect(config()).toEqual(original);
 });
+
+it.each(["macos", "android"])("only prioritises the chosen Stealth+ server on %s", async (platform) => {
+  if (platform === "macos") mac();
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  const id = added[0]!.id;
+  servers().select(id);
+  const config = () => JSON.parse(vi.mocked(engine.connect).mock.calls.at(-1)![0].config);
+  await connect();
+  const original = config();
+  expect(original).not.toHaveProperty("umbraPriority");
+  useSettings.getState().set({ priorityServerId: id });
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  await reconnectIfConnected();
+  expect(config()).toEqual({ ...original, umbraAdaptive: ["proxy-0"], umbraPriority: true });
+  expect(state().priorityRequested).toBe(true);
+  vi.spyOn(engine, "metrics").mockResolvedValue({ stats: {
+    outbound: { "proxy-0": { uplink: 10000, downlink: 40 } },
+    transport: { "proxy-0": { rttUs: 71000, sent: 120, retrans: 3 } },
+    adaptive: { "proxy-0": { shared: 1, reserved: 1, cooldowns: 0, fallback: 0, paced: 8000, cuts: 1 } },
+  } });
+  await vi.advanceTimersByTimeAsync(1700);
+  expect(state().serverSample?.rttUs).toBe(71000);
+  expect(state().latency).toBe(60);
+  expect(state().primaryHistory).toEqual([60]);
+  expect(state().adaptiveCounters?.paced).toBe(8000);
+  vi.mocked(engine.metrics).mockResolvedValue(null);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(state().serverSample).toBeNull();
+  servers().select("auto");
+  await reconnectIfConnected();
+  expect(config()).not.toHaveProperty("umbraPriority");
+  expect(state().priorityRequested).toBe(false);
+  expect(state().primaryHistory).toEqual([]);
+  servers().select(id);
+  useSettings.getState().set({ priorityServerId: null });
+  await reconnectIfConnected();
+  expect(config()).toEqual(original);
+});

@@ -576,3 +576,17 @@ label.hint:active { color: var(--accent); }
   .vital__num--time { font-size: 14px; }
   .route { padding-inline: 12px; gap: 8px; }
 }
+
+.quality { padding: 0; }
+.quality__row { display: grid; grid-template-columns: 1fr 1.16fr; }
+.quality__row > div { min-width: 0; padding: 15px 16px; }
+.quality__row > div + div { border-left: 1px solid var(--border); }
+.quality__row strong { display: block; margin: 6px 0 3px; font-size: 22px; font-weight: 590; letter-spacing: -.03em; }
+.quality__row small, .quality details { font-size: 12px; line-height: 1.45; font-weight: 450; color: var(--text-2); letter-spacing: normal; }
+.quality details { border-top: 1px solid var(--border); padding: 0 16px; }
+.quality summary { padding: 12px 0; cursor: pointer; }
+.quality p { margin: 0 0 12px; }
+@container (max-width: 360px) {
+  .quality__row > div { padding-inline: 12px; }
+  .quality__row strong { font-size: 19px; }
+}

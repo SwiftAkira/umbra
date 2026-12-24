@@ -37,6 +37,11 @@ func (h *handler) Dispatch(ctx context.Context, link *buf.Link) {
 	// can run the upload and download halves concurrently.
 	f := &flow{ctx: ctx, scheduler: &h.scheduler, pool: i, tcp: tcp, start: time.Now()}
 	defer func() {
+		if h.spread {
+			h.mu.Lock()
+			h.pools[i].open--
+			h.mu.Unlock()
+		}
 		if !f.settled.Swap(true) {
 			h.unanswered(i, time.Now(), f.failed.Load())
 		}
@@ -46,12 +51,24 @@ func (h *handler) Dispatch(ctx context.Context, link *buf.Link) {
 	if r, ok := link.Reader.(buf.TimeoutReader); ok {
 		wrapped.Reader = &timeoutReader{meterReader: reader, timed: r}
 	}
+	if h.pace != nil && tcp && !dns {
+		f.signal = &burst{p: h.pace}
+		wait, cancel := context.WithCancel(ctx)
+		paced := &pacedReader{meterReader: reader, ctx: wait}
+		defer paced.release()
+		defer cancel()
+		wrapped.Reader = paced
+		if r, ok := link.Reader.(buf.TimeoutReader); ok {
+			wrapped.Reader = &pacedTimeout{pacedReader: paced, timed: r}
+		}
+	}
 	h.members[i].Dispatch(session.TrackedConnectionError(ctx, f), &wrapped)
 }
 
 type flow struct {
 	ctx context.Context
 	*scheduler
+	signal          *burst
 	pool            int
 	tcp             bool
 	start           time.Time
@@ -126,6 +143,9 @@ type meterWriter struct {
 }
 
 func (w *meterWriter) WriteMultiBuffer(b buf.MultiBuffer) error {
+	if w.signal != nil && b.Len() > 0 {
+		w.signal.reply(time.Now())
+	}
 	w.transferred(b.Len(), true)
 	return w.Writer.WriteMultiBuffer(b)
 }

@@ -1,7 +1,6 @@
 package adaptive
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,15 +17,18 @@ import (
 // handler, and traffic accounting all continue to see the original tags.
 // Only a top-level opt-in from Umbra can enable this, never a link's "extra".
 func Install(inst *core.Instance, raw []byte) error {
-	if !bytes.Contains(raw, []byte(`"umbraAdaptive"`)) {
-		return nil
-	}
 	var plan struct {
 		Tags      []string          `json:"umbraAdaptive"`
+		Priority  bool              `json:"umbraPriority"`
 		Bond      bool              `json:"umbraBond"`
 		Outbounds []json.RawMessage `json:"outbounds"`
 	}
-	if json.Unmarshal(raw, &plan) != nil || len(plan.Tags) == 0 {
+	if json.Unmarshal(raw, &plan) != nil {
+		return nil
+	}
+	var priority *pacer
+	defer func() { observe(inst, plan.Outbounds, priority) }()
+	if len(plan.Tags) == 0 {
 		return nil
 	}
 	manager, counters := inst.Outbound, inst.Stats
@@ -52,6 +54,10 @@ func Install(inst *core.Instance, raw []byte) error {
 		if plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
 			h.bond = &bonding{}
 		}
+		if plan.Priority && !plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
+			h.pace = &pacer{}
+			h.spread = true
+		}
 		if !h.prepare(inst, config, counters) {
 			h.closePools()
 			continue
@@ -59,7 +65,9 @@ func Install(inst *core.Instance, raw []byte) error {
 		// RemoveHandler now closes the handler. Detach without closing so
 		// the wrapper still owns a usable fallback until its own Close.
 		manager.RemoveHandlerIfCurrent(original)
-		if err := manager.AddHandler(ctx, h); err != nil {
+		if err := manager.AddHandler(ctx, h); err == nil {
+			priority = h.pace
+		} else {
 			h.useStandard()
 			h.closePools()
 			// Never start with a missing proxy: that could change the default route.
@@ -110,6 +118,7 @@ type handler struct {
 	scheduler
 	members [poolCount]outbound.Handler
 	bond    *bonding
+	pace    *pacer
 }
 
 // Xray creates network connections lazily on Dispatch. Private handlers use

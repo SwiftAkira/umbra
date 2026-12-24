@@ -208,3 +208,13 @@ describe("buildClientConfig", () => {
     expect(() => buildClientConfig(base({ profiles: [p] }))).toThrow(/certificate/);
   });
 });
+
+it("opts only a single compatible Mac or Android route into prioritisation", () => {
+  const p = parseShareLink(LINKS.xhttpReality);
+  const options = base({ profiles: [p], platform: "macos", priorityTransfers: true });
+  expect(buildClientConfig(options)).toMatchObject({ umbraAdaptive: ["proxy-0"], umbraPriority: true });
+  for (const patch of [{ priorityTransfers: false }, { profiles: [p,p] }, { profiles: [parseShareLink(LINKS.hy2)] },
+    { profiles: [{ ...p, flow: "xtls-rprx-vision" }] }, { platform: "linux" as const }, { bondTransfers: true }]) {
+    expect(buildClientConfig({ ...options, ...patch })).not.toHaveProperty("umbraPriority");
+  }
+});

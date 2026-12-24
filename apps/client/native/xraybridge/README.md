@@ -94,3 +94,43 @@ Run `go test -race ./...` on a supported host. Tests cover the app's config
 fixture, real loopback Stealth+ traffic, recovery, accounting and switching back.
 On-device checks should compare off and on with the same route, concurrent
 uploads and downloads, phone handover, Mac sleep/wake and the same bypasses.
+
+### Dynamic traffic prioritisation
+
+On macOS or Android select one personal Stealth+ profile and enable the
+experiment under Settings → Connection. Reconnect to apply. Selecting bonding
+instead disables prioritisation for that profile. Turning both off restores
+the previously selected adaptive setting. Neither the relay nor a server
+update is needed for priority mode.
+
+The top-level `umbraPriority` flag requires a single eligible adaptive route.
+This mode accounts for concurrent streams when selecting a pool. It never
+migrates an open stream or assigns a destination to a preferred class.
+It exempts DNS, UDP and short bursts from upload pacing. Once a TCP burst
+exceeds 32 KiB the reader splits pending output into up to 4 KiB pieces.
+After a 350 ms gap the next burst gets a new allowance. Large uploads share
+a clock per outbound, starting at 400,000 bytes/s after inactivity. Every
+200 ms at most, delay relative to the recent TCP baseline or to previous
+small exchanges on the same stream can lower the rate by 30% or grow it by
+20% (at least 50,000 bytes/s). The rate has a floor of 350,000 bytes/s.
+When feedback disappears the pacing rate increases. This trades some
+upload speed for responsiveness. The rate is neither a guaranteed speed
+nor a strict bandwidth cap. Downloads remain under server control.
+
+### Reading the measurements
+
+The native core samples existing TCP sockets opened to numeric VLESS
+endpoints. It uses TCP_CONNECTION_INFO on macOS and TCP_INFO on Android.
+The dial callback records a bounded set of RawConn references. It never
+opens a probe socket or alters the VPN routes. The largest smoothed RTT
+of recently active sockets is shown for each endpoint, expiring after
+20 seconds of inactivity. A TCP intermediary can shorten the observed RTT.
+The app leaves unavailable readings blank. TCP retransmissions indicate
+recovery attempts and do not measure end-to-end packet loss.
+
+Internet latency comes from the existing HTTPS check through Umbra. Jitter
+is the mean absolute change between adjacent successful primary checks,
+up to 30 checks on the same route. The app counts replies of at least
+300 ms and primary misses separately, even if the backup succeeded.
+Opt-in diagnostics record server readings alongside web checks and group
+priority sessions separately. No payloads or destination names are logged.

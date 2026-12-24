@@ -17,7 +17,7 @@ const kinds = [
   "MARK", "ONLINE", "OFFLINE", "RESUME", "ROUTE", "CHECK", "BACKUP", "BUSY_CHECK", "BUSY_BACKUP", "CHECK_ERROR",
   "SMART", "GLOBAL", "PROXY", "TUN", "CONNECTED", "DISCONNECTED", "CONNECTING", "DISCONNECTING", "ERROR",
   "LINKS", "WATCH_FAILED", "SERVICE_RESUME", "SERVICE_UP", "SERVICE_FAILED", "REVOKED", "SERVICE_STOP",
-  "NATIVE_CHECK", "NATIVE_BACKUP", "NATIVE_ERROR", "RESTART", "RESTARTED", "RESTART_FAILED",
+  "NATIVE_CHECK", "NATIVE_BACKUP", "NATIVE_ERROR", "RESTART", "RESTARTED", "RESTART_FAILED", "PRIORITY", "PACED", "BACKOFF", "SERVER_RTT",
 ] as const;
 type Kind = typeof kinds[number];
 interface Entry { t: number; kind: Kind; value: number }
@@ -155,6 +155,9 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
   if (partial) lines.push("Partial recording: storage limit or service data unavailable.");
   const counts = new Map<Kind, number>();
   const groups = new Map<string, Entry[]>();
+  const transport = new Map<string, number[]>();
+  const paired = new Map<Entry, number>();
+  let latestRTT: Entry | undefined;
   const byLink = new Map<string, Entry[]>();
   let available: string | undefined;
   const timeline: string[] = [];
@@ -166,8 +169,18 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
   for (const e of rows) {
     const { kind, value, t } = e;
     const time = elapsed(t - start);
+    if (kind === "SERVER_RTT") {
+      latestRTT = e;
+      continue;
+    }
     if (check(kind)) {
       const source = kind.startsWith("NATIVE") ? "Android service" : "App / " + route + adaptive;
+      if (!kind.startsWith("NATIVE") && latestRTT && t - latestRTT.t <= 1000 && latestRTT.value > 0) {
+        if (!transport.has(source)) transport.set(source, []);
+        transport.get(source)!.push(latestRTT.value);
+        paired.set(e, latestRTT.value);
+        latestRTT = undefined;
+      }
       if (!groups.has(source)) groups.set(source, []);
       groups.get(source)!.push(e);
       if (available) {
@@ -187,6 +200,8 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
     let detail = "";
     if (kind === "UP" || kind === "ATTACHED" || kind === "STANDBY") adaptive = "";
+    if (kind === "PRIORITY") adaptive = " (dynamic priority)";
+    if (kind === "BACKOFF") detail = " " + value;
     if (kind === "BONDING") adaptive = " (bonding pending)";
     if (kind === "BONDED") adaptive = " (bonding session)";
     if (kind === "BOND_DROP") detail = " " + value;
@@ -218,6 +233,11 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
   }
   for (const [source, probes] of groups) {
     lines.push(source + " — " + distribution(probes));
+    const rtt = transport.get(source)?.sort((a, b) => a - b);
+    if (rtt?.length) {
+      const at = (p: number) => rtt[Math.ceil(rtt.length * p) - 1];
+      lines.push(`  Server TCP ms p50/p95/max ${at(.5)}/${at(.95)}/${at(1)} (${rtt.length} samples)`);
+    }
     const transfers = probes.filter(e => busy(e.kind));
     if (transfers.length) lines.push(`  At ≥${TRANSFER_KIB} KiB/s before check — ` + distribution(transfers));
   }
@@ -226,7 +246,7 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
   if (markers.length) lines.push("Problem marks (latest 12)", ...markers.slice(-12));
   if (checks.some(e => e.value >= 0 && !backup(e.kind))) {
     lines.push("Slowest primary checks", ...checks.filter(e => e.value >= 0 && !backup(e.kind))
-      .sort((a, b) => b.value - a.value).slice(0, 5).map(e => elapsed(e.t - start) + " " + e.value + "ms " + e.kind));
+      .sort((a, b) => b.value - a.value).slice(0, 5).map(e => elapsed(e.t - start) + " " + e.value + "ms " + e.kind + (paired.has(e) ? " · server TCP " + paired.get(e) + "ms" : "")));
   }
   lines.push("Timeline • ROUTE is estimated, LINKS shows available networks");
   if (timeline.length > 70) lines.push(...timeline.slice(0, 10), `… ${timeline.length - 70} events omitted …`, ...timeline.slice(-60));

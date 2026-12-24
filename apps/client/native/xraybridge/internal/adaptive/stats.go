@@ -6,6 +6,7 @@ import "github.com/xtls/xray-core/app/stats"
 // They describe scheduling decisions, never destinations or packet contents.
 type counters struct {
 	shared, reserved, cooldowns, fallback stats.Counter
+	paced, cuts                           stats.Counter
 	bonded, misses, drops                 stats.Counter
 }
 
@@ -14,8 +15,12 @@ func (s *handler) register(m *stats.Instance, tag string) bool {
 	var registered []string
 	for key, dst := range map[string]*stats.Counter{
 		"shared": &c.shared, "reserved": &c.reserved, "cooldowns": &c.cooldowns, "fallback": &c.fallback,
+		"paced": &c.paced, "cuts": &c.cuts,
 		"bonded": &c.bonded, "misses": &c.misses, "drops": &c.drops,
 	} {
+		if s.pace == nil && (key == "paced" || key == "cuts") {
+			continue
+		}
 		if s.bond == nil && (key == "bonded" || key == "misses" || key == "drops") {
 			continue
 		}
@@ -31,6 +36,9 @@ func (s *handler) register(m *stats.Instance, tag string) bool {
 		*dst = counter
 	}
 	s.counts = c
+	if s.pace != nil {
+		s.pace.counts = c
+	}
 	return true
 }
 

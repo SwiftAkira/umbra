@@ -142,3 +142,18 @@ it("separates checks on adaptive and fallback routes, with no free-form traffic 
   expect(report).toContain("App / Stealth+ (bonding session) — 1 check");
   expect(report).toContain("BOND_DROP 1");
 });
+
+it("pairs server TCP measurements with slow priority checks only", async () => {
+  await setRecording(mac, start);
+  record("ROUTE", 2);
+  record("PRIORITY");
+  record("SERVER_RTT", 74);
+  record("CHECK", 378);
+  vi.setSystemTime(start + 15000);
+  record("CHECK", 302);
+  const report = await readReport(mac);
+  expect(report).toContain("Stealth+ (dynamic priority) — 2 checks");
+  expect(report).toContain("Server TCP ms p50/p95/max 74/74/74 (1 samples)");
+  expect(report).toContain("378ms CHECK · server TCP 74ms");
+  expect(report).not.toContain("302ms CHECK · server TCP");
+});

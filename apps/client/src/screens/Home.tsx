@@ -8,6 +8,7 @@ import { DitherSkeleton } from "../components/Dither";
 import { Eclipse, type EclipseView } from "../components/Eclipse";
 import { Card, Flag, Pill } from "../components/ui";
 import { readClipboard } from "../lib/clipboard";
+import { stability } from "../lib/stability";
 import { formatBytes, formatDuration, formatDurationWords, gradeLatency, LATENCY_LABEL, maskIp } from "../lib/format";
 import { scrollBehavior, useMedia } from "../lib/media";
 import type { ExitInfo } from "../lib/exitInfo";
@@ -286,7 +287,7 @@ function Route({ view }: { view: EclipseView }) {
         </span>
       </span>
       {expert && view === "connected" && latency != null && latency >= 0 && (
-        <span className={`route__latency route__latency--${grade}`} title="Latency">
+        <span className={`route__latency route__latency--${grade}`} title="Internet latency through the VPN">
           <Strength aria-hidden size={16} />{Math.round(latency)} ms
         </span>
       )}
@@ -413,6 +414,39 @@ function LatencyBars({ values }: { values: number[] }) {
   );
 }
 
+function ConnectionQuality() {
+  const socket = useConnection((s) => s.serverSample);
+  const history = useConnection((s) => s.primaryHistory);
+  const { jitter, spikes, misses } = stability(history);
+  return (
+    <Card className="quality" delay={0.16}>
+      <div className="quality__row">
+        <div>
+          <span className="eyebrow">Server ping</span>
+          <strong className="num">{socket ? Math.max(1, Math.round(socket.rttUs / 1000)) + " ms" : "—"}</strong>
+          <small>{socket ? "TCP round trip" : "No live TCP sample"}</small>
+        </div>
+        <div>
+          <span className="eyebrow">Stability</span>
+          <strong className="num">{jitter == null ? "—" : jitter + " ms"} <small>jitter</small></strong>
+          <small>{history.length ? spikes + " spikes · " + misses + " missed / " + history.length : "Waiting for checks"}</small>
+        </div>
+      </div>
+      <details>
+        <summary>How this is measured</summary>
+        <p>Server ping uses the highest smoothed round trip among recently active TCP connections to the server.
+          Available on supported VLESS routes with a numeric server address.</p>
+        <p>Internet measures a web response through Umbra. Stability uses up to 30 primary checks.
+          Jitter is the average change between consecutive replies. A spike is 300 ms or more.
+          A missed check can include a successful backup.</p>
+        {history.length > 0 && <p>Missed web checks: {misses} of {history.length} ({Math.round(100 * misses / history.length)}%).</p>}
+        {socket && <p>TCP retransmissions this session: {socket.retrans.toLocaleString()} across {socket.sent.toLocaleString()} outgoing segments. Retries can indicate loss.
+          The exact packet loss rate is unknown.</p>}
+      </details>
+    </Card>
+  );
+}
+
 function Details() {
   const tall = useMedia("(max-width: 899px) and (min-height: 840px)");
   const samples = useConnection((s) => s.samples);
@@ -467,7 +501,7 @@ function Details() {
         </Tile>
         <Tile
           icon={<Gauge size={15} />}
-          label="Latency"
+          label="Internet"
           foot={
             live && latency != null ? (
               <Pill tone={grade === "excellent" || grade === "good" ? "accent" : grade === "fair" ? "warn" : "danger"}>{LATENCY_LABEL[grade]}</Pill>
@@ -495,6 +529,7 @@ function Details() {
         </Tile>
       </Card>
 
+      {live && <ConnectionQuality />}
       <Card className="addr" delay={0.2}>
         <div className="addr__text">
           <span className="eyebrow">{live || pending ? "The address websites see" : "Your real address"}</span>

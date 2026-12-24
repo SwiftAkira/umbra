@@ -236,6 +236,7 @@ pub(super) fn checked_tunnel(raw: &str) -> Result<String> {
         "observatory",
         "umbraAdaptive",
         "umbraBond",
+        "umbraPriority",
     ];
     if !v
         .as_object()

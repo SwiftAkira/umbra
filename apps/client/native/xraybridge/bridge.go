@@ -144,9 +144,10 @@ type observation struct {
 
 type metricsDoc struct {
 	Stats struct {
-		Inbound  map[string]*trafficCounter  `json:"inbound"`
-		Outbound map[string]*trafficCounter  `json:"outbound"`
-		Adaptive map[string]map[string]int64 `json:"adaptive,omitempty"`
+		Inbound   map[string]*trafficCounter  `json:"inbound"`
+		Outbound  map[string]*trafficCounter  `json:"outbound"`
+		Transport map[string]map[string]int64 `json:"transport,omitempty"`
+		Adaptive  map[string]map[string]int64 `json:"adaptive,omitempty"`
 	} `json:"stats"`
 	Observatory map[string]observation `json:"observatory,omitempty"`
 }
@@ -166,6 +167,7 @@ func QueryMetrics() string {
 	doc := metricsDoc{}
 	doc.Stats.Inbound = map[string]*trafficCounter{}
 	doc.Stats.Outbound = map[string]*trafficCounter{}
+	doc.Stats.Transport = map[string]map[string]int64{}
 	doc.Stats.Adaptive = map[string]map[string]int64{}
 
 	if m := inst.Stats; m != nil {
@@ -176,6 +178,12 @@ func QueryMetrics() string {
 			}
 			var bucket map[string]*trafficCounter
 			switch kind {
+			case "transport":
+				if doc.Stats.Transport[tag] == nil {
+					doc.Stats.Transport[tag] = map[string]int64{}
+				}
+				doc.Stats.Transport[tag][dir] = c.Value()
+				return true
 			case "adaptive":
 				if doc.Stats.Adaptive[tag] == nil {
 					doc.Stats.Adaptive[tag] = map[string]int64{}
@@ -228,9 +236,15 @@ func QueryMetrics() string {
 // splitCounterName parses "outbound>>>proxy-0>>>traffic>>>uplink".
 func splitCounterName(name string) (kind, tag, dir string, ok bool) {
 	parts := strings.Split(name, ">>>")
+	if len(parts) == 4 && parts[0] == "transport" && parts[2] == "tcp" {
+		switch parts[3] {
+		case "rttUs", "sent", "retrans":
+			return parts[0], parts[1], parts[3], true
+		}
+	}
 	if len(parts) == 4 && parts[0] == "adaptive" && parts[2] == "streams" {
 		switch parts[3] {
-		case "shared", "reserved", "cooldowns", "fallback", "bonded", "misses", "drops":
+		case "shared", "reserved", "cooldowns", "fallback", "bonded", "misses", "drops", "paced", "cuts":
 			return parts[0], parts[1], parts[3], true
 		}
 	}

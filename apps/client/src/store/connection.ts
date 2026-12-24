@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { causeCode, record, recording, routeCode, transferInProgress } from "../lib/diagnostics";
 import { takeReconnect } from "../lib/relaunch";
 import { buildClientConfig, proxyTag, TAGS } from "@umbra/xray-config";
-import { engine, type AdaptiveCounters, type EngineCapabilities, type EngineState, type TunnelMode, type XrayMetrics } from "../lib/engine";
+import { engine, type AdaptiveCounters, type EngineCapabilities, type EngineState, type TransportSample, type TunnelMode, type XrayMetrics } from "../lib/engine";
 import { fetchExitInfo, type ExitInfo } from "../lib/exitInfo";
 import { onboardingServers } from "../lib/account/onboarding";
 import { crackdownOn, noneAlive, stealthiest } from "../lib/account/crackdown";
@@ -51,6 +51,9 @@ interface ConnectionState {
   sessionMode: TunnelMode | null;
   /** The live core can differ from the switch until the next connection. */
   adaptive: "off" | "checking" | "ready" | "active" | "fallback" | null;
+  priorityRequested: boolean;
+  serverSample: TransportSample | null;
+  primaryHistory: number[];
   bondRequested: boolean;
   adaptiveCounters: AdaptiveCounters | null;
   /** "onboarding": connected through a sign-up server, which only reaches Umbra's own pages */
@@ -88,6 +91,9 @@ const initialLive = {
   activeTag: null,
   sessionMode: null,
   adaptive: null,
+  priorityRequested: false,
+  serverSample: null,
+  primaryHistory: [] as number[],
   bondRequested: false,
   adaptiveCounters: null,
 };
@@ -126,6 +132,11 @@ function recordMode() {
 
 function recordAdaptive() {
   const { adaptive, adaptiveCounters, bondRequested } = get();
+  if (get().priorityRequested || adaptiveCounters?.paced !== undefined) {
+    record(adaptive === "fallback" ? "FALLBACK" : "PRIORITY");
+    if (adaptiveCounters?.paced) record("PACED");
+    return;
+  }
   if (bondRequested || adaptiveCounters?.bonded !== undefined) {
     if (adaptive === "fallback" || adaptiveCounters?.misses) record("FALLBACK");
     else record(adaptiveCounters?.bonded ? "BONDED" : "BONDING");
@@ -238,7 +249,7 @@ function updateAdaptive(stats: NonNullable<XrayMetrics["stats"]>) {
   const current = tag ? stats.adaptive?.[tag] : undefined;
   const previous = s.adaptiveCounters;
   if (current && ![current.shared, current.reserved, current.cooldowns, current.fallback,
-    current.bonded ?? 0, current.drops ?? 0, current.misses ?? 0]
+    current.paced ?? 0, current.cuts ?? 0, current.bonded ?? 0, current.drops ?? 0, current.misses ?? 0]
     .every((n) => Number.isSafeInteger(n) && n >= 0)) return;
 
   let mode: ConnectionState["adaptive"] = "off";
@@ -246,10 +257,16 @@ function updateAdaptive(stats: NonNullable<XrayMetrics["stats"]>) {
   else if (stats.adaptive && Object.keys(stats.adaptive).length) mode = "ready";
   else if (s.adaptive && s.adaptive !== "off") mode = "fallback";
   if (s.adaptive === mode && previous?.shared === current?.shared && previous?.reserved === current?.reserved
+    && previous?.paced === current?.paced && previous?.cuts === current?.cuts
     && previous?.cooldowns === current?.cooldowns && previous?.bonded === current?.bonded
     && previous?.misses === current?.misses && previous?.drops === current?.drops) return;
   set({ adaptive: mode, adaptiveCounters: current ?? null });
   if (mode !== s.adaptive || !!previous?.bonded !== !!current?.bonded || !!previous?.misses !== !!current?.misses) recordAdaptive();
+  if (mode === s.adaptive && current?.paced && !previous?.paced) record("PACED");
+  // Coalesce repeated adjustments so sustained traffic fits the hourly log budget.
+  if (current?.cuts && (!previous?.cuts || Math.floor(current.cuts / 50) > Math.floor(previous.cuts / 50))) {
+    record("BACKOFF", current.cuts);
+  }
   if (current?.drops && current.drops !== previous?.drops) record("BOND_DROP", current.drops);
   if (mode === s.adaptive && current?.reserved && !previous?.reserved) record("RESERVE_USED");
   if (current?.cooldowns && current.cooldowns !== previous?.cooldowns) record("COOLDOWN", current.cooldowns);
@@ -315,7 +332,7 @@ async function sampleStats(id: number) {
   const tag = pickActive(m);
   if (tag && tag !== get().activeTag) {
     const switched = get().activeTag !== null;
-    set({ activeTag: tag });
+    set({ activeTag: tag, ...(switched ? { latency: null, latencyHistory: [], primaryHistory: [], serverSample: null } : {}) });
     recordRoute();
     if (switched) {
       void refreshExit();
@@ -328,6 +345,11 @@ async function sampleStats(id: number) {
       }, 500);
     }
   }
+  const active = get().sessionServers.length === 1 ? get().sessionServers[0]?.tag : get().activeTag;
+  const socket = active ? m?.stats?.transport?.[active] : undefined;
+  const serverSample = socket && [socket.rttUs, socket.sent, socket.retrans].every((n) => Number.isSafeInteger(n) && n >= 0)
+    && socket.rttUs > 0 ? socket : null;
+  if (serverSample || get().serverSample) set({ serverSample });
   if (!m?.stats?.outbound || !Object.keys(m.stats.outbound).some((tag) => tag.startsWith(TAGS.proxyPrefix))) return;
   updateAdaptive(m.stats);
   const now = performance.now();
@@ -404,8 +426,11 @@ async function pingTick() {
   const s = get();
   if (s.state !== "connected" || tag !== s.activeTag) return;
   const check = backup ? "BACKUP" : "CHECK";
+  if (s.serverSample) record("SERVER_RTT", Math.max(1, Math.round(s.serverSample.rttUs / 1000)));
   record(busy ? `BUSY_${check}` : check, ms);
   const latencyHistory = [...s.latencyHistory, ms].slice(-30);
+  // A successful backup still means the primary endpoint missed a check.
+  set({ primaryHistory: [...s.primaryHistory, backup ? -1 : ms].slice(-30) });
   if (ms >= 0) {
     pingFails = repairs = 0;
     recoveringNetwork = false;
@@ -670,14 +695,17 @@ async function startConnection(opts: ConnectOptions) {
   let config: string;
   let adaptive: boolean;
   let bondRequested: boolean;
+  let priorityRequested: boolean;
+  const personal = purpose === "normal" && !opts.servers && list.length === 1
+    && list[0]?.id === selected && servers.some((e) => e.id === selected && !e.cloudServerId);
   try {
     const built = buildClientConfig({
       profiles: list.map((x) => x.profile),
       target: mobile ? "mobile" : mode === "tun" ? "desktop-tun" : "desktop-proxy",
       platform: s.caps?.platform,
       adaptiveConnections: purpose === "normal" && st.adaptiveConnections,
-      bondTransfers: purpose === "normal" && !opts.servers && list.length === 1
-        && selected === st.bondServerId && list[0]?.id === selected && servers.some((e) => e.id === selected && !e.cloudServerId),
+      bondTransfers: personal && selected === st.bondServerId,
+      priorityTransfers: personal && selected === st.priorityServerId,
       routing: st.routing,
       directSites: texts(st.directSites),
       proxySites: texts(st.proxySites),
@@ -690,6 +718,7 @@ async function startConnection(opts: ConnectOptions) {
     });
     adaptive = !!built.umbraAdaptive;
     bondRequested = !!built.umbraBond;
+    priorityRequested = !!built.umbraPriority;
     config = JSON.stringify(built);
   } catch (e) {
     record("FAIL", causeCode(e));
@@ -716,6 +745,7 @@ async function startConnection(opts: ConnectOptions) {
     purpose,
     adaptive: adaptive ? "checking" : "off",
     bondRequested,
+    priorityRequested,
     narrowed: list.length < chosen.length,
     attemptAt: Date.now(),
   });

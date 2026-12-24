@@ -110,6 +110,7 @@ export interface BuildOptions {
   /** Opt in to Umbra's native Stealth+ connection scheduler on supported clients. */
   adaptiveConnections?: boolean;
   bondTransfers?: boolean;
+  priorityTransfers?: boolean;
   routing: RoutingMode;
   blockAds: boolean;
   ports: LocalPorts;

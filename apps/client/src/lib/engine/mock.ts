@@ -34,6 +34,7 @@ export class MockEngine implements VpnEngine {
   private lastTick = 0;
   private burst = 0;
   private rate = 0;
+  private priority = false;
   private adaptiveTags: string[] = [];
   private outboundTags: string[] = ["proxy-0"];
   /** ?blocked: pretend this network blocks Umbra Cloud (only reachable through the tunnel) */
@@ -63,9 +64,11 @@ export class MockEngine implements VpnEngine {
     try {
       const cfg = JSON.parse(req.config) as {
         umbraAdaptive?: string[];
+        umbraPriority?: boolean;
         outbounds?: { tag?: string; protocol?: string }[];
         routing?: { rules?: { domain?: string[]; outboundTag?: string; balancerTag?: string }[] };
       };
+      this.priority = !!cfg.umbraPriority;
       this.adaptiveTags = cfg.umbraAdaptive ?? [];
       document.documentElement.dataset.previewAdaptive = this.adaptiveTags.join(" ");
       const proxies = (cfg.outbounds ?? []).filter((o) => (o.tag ?? "").startsWith("proxy"));
@@ -130,9 +133,10 @@ export class MockEngine implements VpnEngine {
       observatory[tag] = { alive: true, delay: Math.round(rand(70, 140) + i * 40), outbound_tag: tag };
     });
     const adaptive = Object.fromEntries(this.adaptiveTags.map((tag) => [
-      tag, { shared: 0, reserved: 0, cooldowns: 0, fallback: 0 },
+      tag, { shared: 0, reserved: 0, cooldowns: 0, fallback: 0, ...(this.priority ? { paced: Math.round(this.up), cuts: 0 } : {}) },
     ]));
-    return { stats: { outbound, adaptive }, observatory };
+    const transport = { [primary]: { rttUs: Math.round(rand(68, 95) * 1000), sent: Math.ceil(this.up / 1200), retrans: 0 } };
+    return { stats: { outbound, adaptive, transport }, observatory };
   }
 
   async measureDelay() {
