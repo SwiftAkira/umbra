@@ -134,8 +134,11 @@ function TransferRow({ priority }: { priority: boolean }) {
   const fallback = useConnection((s) => s.adaptive === "fallback");
   const requested = useConnection((s) => priority ? s.priorityRequested : s.bondRequested);
   const applied = requested || (priority ? counters?.paced : counters?.bonded) !== undefined;
-  const otherSelected = useSettings((s) => supported && entry.id === (priority ? s.bondServerId : s.priorityServerId));
-  const pending = connected && enabled !== applied && !otherSelected;
+  const prioritySelected = useSettings((s) => supported && entry.id === s.priorityServerId);
+  const priorityApplied = useConnection((s) => s.priorityRequested || s.adaptiveCounters?.paced !== undefined);
+  const pending = connected && enabled !== applied;
+  // Both settings apply on the same reconnect. Show only one action.
+  const showReconnect = pending && (priority || prioritySelected === priorityApplied);
   const name = supported ? baseName(entry.profile.name) : "";
   const title = priority ? "Dynamic traffic prioritisation" : "Multi-tunnel bonding";
   const id = priority ? "priority-hint" : "bond-hint";
@@ -144,11 +147,15 @@ function TransferRow({ priority }: { priority: boolean }) {
   if (pending) hint = "Reconnect to apply this change. Your VPN will pause briefly.";
   else if (supported) {
     hint = priority
-      ? "Keep small requests responsive on " + name + " by pacing large uploads. Uploads can take longer. Replaces bonding."
-      : "Split one TCP transfer across three tunnels on " + name + ". Run sudo umbra bond on there first. Replaces prioritisation and can add latency.";
+      ? "Keep small requests responsive on " + name + " by pacing large uploads. Uploads can take longer."
+      : "Split TCP transfers across three tunnels on " + name + ". Run sudo umbra bond on there first. This can add latency.";
     if (enabled && connected) {
-      if (fallback || counters?.fallback || (!priority && counters?.misses)) {
+      if (fallback || counters?.fallback) {
         hint = "Experiment unavailable. New connections use regular Stealth+ until you reconnect.";
+      } else if (!priority && counters?.misses) {
+        hint = counters.paced !== undefined
+          ? "Relay unavailable. New transfers keep prioritisation. Check the server and reconnect."
+          : "Relay unavailable. New transfers use regular Stealth+ until you reconnect.";
       } else if (priority) {
         hint = counters?.paced === undefined ? "Checking support on " + name + "…"
           : counters.paced ? name + " · " + formatBytes(counters.paced) + " paced · " + (counters.cuts ?? 0) + " rate reductions"
@@ -162,7 +169,7 @@ function TransferRow({ priority }: { priority: boolean }) {
       title={<span className="adaptive-title">{title} <Pill>Experimental</Pill></span>}
       hint={<>
         <span id={id}>{hint}</span>
-        {pending && <button type="button" className="btn btn--ghost btn--sm adaptive-apply"
+        {showReconnect && <button type="button" className="btn btn--ghost btn--sm adaptive-apply"
           onClick={() => { haptic("selection"); void reconnectIfConnected(); }}>
           <RefreshCw size={14} aria-hidden /> Reconnect now
         </button>}
@@ -170,10 +177,8 @@ function TransferRow({ priority }: { priority: boolean }) {
       <Toggle label={title + " (experimental)"} describedBy={id} disabled={!supported}
         checked={enabled} onChange={(on) => {
           if (!entry) return;
-          if (priority) set({ priorityServerId: on ? entry.id : null,
-            ...(on && useSettings.getState().bondServerId === entry.id ? { bondServerId: null } : {}) });
-          else set({ bondServerId: on ? entry.id : null,
-            ...(on && useSettings.getState().priorityServerId === entry.id ? { priorityServerId: null } : {}) });
+          const selected = on ? entry.id : null;
+          set(priority ? { priorityServerId: selected } : { bondServerId: selected });
         }} />
     </Row>
   );
@@ -195,7 +200,9 @@ function AdaptiveConnectionsRow() {
   const total = counters ? counters.shared + counters.reserved : 0;
 
   let hint = "Try up to four Stealth+ connections to reduce delays during transfers.";
-  if (priority) {
+  if (priority && bonding && !counters?.misses && mode !== "fallback") {
+    hint = "Bonding and prioritisation share one upload budget. Your adaptive preference is saved.";
+  } else if (priority) {
     hint = "Dynamic prioritisation includes adaptive scheduling. Your preference is saved.";
   } else if (bonding) {
     hint = "Paused while multi-tunnel bonding is selected. Your preference is saved.";

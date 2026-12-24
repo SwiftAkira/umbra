@@ -43,7 +43,7 @@ pub fn checked_config(config: &str, mode: TunnelMode) -> Result<String, String> 
     }
 
     if let Some(priority) = named(obj, "umbraPriority") {
-        if priority.as_bool() != Some(true) || named(obj, "umbraBond").is_some()
+        if priority.as_bool() != Some(true)
             || named(obj, "umbraAdaptive") != Some(&serde_json::json!(["proxy-0"])) {
             return Err("Invalid traffic priority selection".into());
         }
@@ -209,7 +209,10 @@ mod tests {
         cfg["umbraPriority"] = json!(true);
         assert!(check(&cfg, TunnelMode::Tun).is_ok());
         cfg["umbraBond"] = json!(true);
+        assert!(check(&cfg, TunnelMode::Tun).is_ok());
+        cfg["umbraAdaptive"] = json!(["direct"]);
         assert!(check(&cfg, TunnelMode::Tun).is_err());
+        cfg["umbraAdaptive"] = json!(["proxy-0"]);
         cfg["umbraPriority"] = json!("true");
         cfg.as_object_mut().unwrap().remove("umbraBond");
         assert!(check(&cfg, TunnelMode::Tun).is_err());

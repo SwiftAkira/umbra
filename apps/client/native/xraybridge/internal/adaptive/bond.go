@@ -172,7 +172,14 @@ func frame(seq, size uint32, data []byte) []byte {
 	return b
 }
 
-func upload(ctx context.Context, r buf.Reader, input chan<- []byte) {
+type bondInput struct {
+	data []byte
+	bulk bool
+}
+
+// Wait only in the producer. The stripe loop must be free to process
+// downloads, control frames and recovery even during a long pacing wait.
+func upload(ctx context.Context, r buf.Reader, input chan<- bondInput, signal *burst) {
 	defer close(input)
 	reader := &buf.BufferedReader{Reader: r}
 	defer func() { buf.ReleaseMulti(reader.Buffer) }()
@@ -180,16 +187,27 @@ func upload(ctx context.Context, r buf.Reader, input chan<- []byte) {
 		b := make([]byte, chunk)
 		n, err := reader.Read(b)
 		if n > 0 {
-			select {
-			case input <- b[:n]:
-			case <-ctx.Done():
-				return
+			bulk := signal != nil && signal.upload(time.Now(), int32(n))
+			for n > 0 {
+				size := n
+				if bulk {
+					size = min(n, signal.p.bondQuantum())
+					if signal.p.wait(ctx, int32(size)) != nil {
+						return
+					}
+				}
+				select {
+				case input <- bondInput{data: b[:size], bulk: bulk}:
+				case <-ctx.Done():
+					return
+				}
+				b, n = b[size:], n-size
 			}
 		}
 		if err != nil {
 			if err == io.EOF {
 				select {
-				case input <- nil:
+				case input <- bondInput{}:
 				case <-ctx.Done():
 				}
 			}
@@ -202,15 +220,43 @@ func upload(ctx context.Context, r buf.Reader, input chan<- []byte) {
 // A closed lane redistributes the bounded unacknowledged window. Duplicate
 // frames are discarded at the peer, including a lost ACK for a delivered FIN.
 func (h *handler) stripe(ctx context.Context, link *buf.Link, lanes [laneCount]*pipe.Writer, events <-chan laneEvent, dest []byte) bool {
-	input := make(chan []byte, 1)
-	input <- dest
-	go upload(ctx, link.Reader, input)
+	input := make(chan bondInput, 1)
+	input <- bondInput{data: dest}
+	var signal *burst
+	var schedule *bondSchedule
+	if h.pace != nil {
+		signal = &burst{p: h.pace}
+		schedule = &bondSchedule{}
+	}
+	go upload(ctx, link.Reader, input, signal)
 	pending := map[uint32][]byte{}
 	reorder := map[uint32][]byte{}
 	var sent, base, next uint32
 	var localFin, remoteFin bool
 	cursor, control, alive := 0, 0, laneCount
-	send := func(data []byte) bool {
+	send := func(data []byte, bulk, retry bool) bool {
+		if schedule != nil && binary.BigEndian.Uint32(data[4:]) != ack {
+			var skip [laneCount]bool
+			for i, w := range lanes {
+				skip[i] = w == nil
+			}
+			for range laneCount {
+				i := schedule.choose(bulk, skip)
+				if i < 0 {
+					return false
+				}
+				if lanes[i].WriteMultiBuffer(buf.MergeBytes(nil, data)) == nil {
+					var at time.Time
+					if !retry {
+						at = time.Now()
+					}
+					schedule.sent(binary.BigEndian.Uint32(data), i, len(data), at)
+					return true
+				}
+				skip[i] = true
+			}
+			return false
+		}
 		if binary.BigEndian.Uint32(data[4:]) == ack {
 			cursor, control = control, cursor
 			defer func() { cursor, control = control, cursor }()
@@ -232,13 +278,14 @@ func (h *handler) stripe(ctx context.Context, link *buf.Link, lanes [laneCount]*
 		select {
 		case <-ctx.Done():
 			return false
-		case data, ok := <-source:
+		case block, ok := <-source:
+			data := block.data
 			if !ok || sent == ack {
 				return false
 			}
 			localFin = len(data) == 0
 			pending[sent] = frame(sent, uint32(len(data)), data)
-			if !send(pending[sent]) {
+			if !send(pending[sent], block.bulk, false) {
 				return false
 			}
 			sent++
@@ -250,11 +297,11 @@ func (h *handler) stripe(ctx context.Context, link *buf.Link, lanes [laneCount]*
 					return false
 				}
 				h.counts.drops.Add(1)
-				if !send(frame(next, ack, nil)) {
+				if !send(frame(next, ack, nil), false, false) {
 					return false
 				}
 				for i := base; i < sent; i++ {
-					if !send(pending[i]) {
+					if !send(pending[i], true, true) {
 						return false
 					}
 				}
@@ -264,7 +311,11 @@ func (h *handler) stripe(ctx context.Context, link *buf.Link, lanes [laneCount]*
 				if e.seq > sent {
 					return false
 				}
+				single := e.seq == base+1
 				for base < e.seq {
+					if schedule != nil {
+						schedule.complete(base, single, time.Now())
+					}
 					delete(pending, base)
 					base++
 				}
@@ -287,12 +338,15 @@ func (h *handler) stripe(ctx context.Context, link *buf.Link, lanes [laneCount]*
 						common.Close(link.Writer)
 						break
 					}
+					if signal != nil {
+						signal.reply(time.Now())
+					}
 					if link.Writer.WriteMultiBuffer(buf.MergeBytes(nil, b)) != nil {
 						return false
 					}
 				}
 			}
-			if !send(frame(next, ack, nil)) {
+			if !send(frame(next, ack, nil), false, false) {
 				return false
 			}
 		}

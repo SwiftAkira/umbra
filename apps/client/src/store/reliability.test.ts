@@ -423,3 +423,31 @@ it.each(["macos", "android"])("only prioritises the chosen Stealth+ server on %s
   await reconnectIfConnected();
   expect(config()).toEqual(original);
 });
+
+it.each(["macos", "android"])("applies both switches with one reconnect and can remove either on %s", async (platform) => {
+  if (platform === "macos") mac();
+  const id = servers().addFromText(LINKS.xhttpReality).added[0]!.id;
+  servers().select(id);
+  const config = () => JSON.parse(vi.mocked(engine.connect).mock.calls.at(-1)![0].config);
+  await connect();
+  const original = config();
+  const single = { ...original, umbraAdaptive: ["proxy-0"] };
+  useSettings.getState().set({ priorityServerId: id, bondServerId: id });
+  expect(engine.connect).toHaveBeenCalledTimes(1);
+  await reconnectIfConnected();
+  expect(config()).toEqual({ ...single, umbraBond: true, umbraPriority: true });
+  expect(state()).toMatchObject({ bondRequested: true, priorityRequested: true });
+  servers().select("auto");
+  await reconnectIfConnected();
+  expect(state()).toMatchObject({ bondRequested: false, priorityRequested: false });
+  servers().select(id);
+  useSettings.getState().set({ priorityServerId: null });
+  await reconnectIfConnected();
+  expect(config()).toEqual({ ...single, umbraBond: true });
+  useSettings.getState().set({ priorityServerId: id, bondServerId: null });
+  await reconnectIfConnected();
+  expect(config()).toEqual({ ...single, umbraPriority: true });
+  useSettings.getState().set({ priorityServerId: null });
+  await reconnectIfConnected();
+  expect(config()).toEqual(original);
+});

@@ -22,10 +22,15 @@ func (h *handler) Dispatch(ctx context.Context, link *buf.Link) {
 	dns := target.Port == 53 || (in != nil && in.Tag == "dns-internal")
 	tcp := target.Network == net.Network_TCP
 	if h.bond != nil {
-		if !tcp || dns || !h.tryBond(ctx, link, target) {
-			h.Handler.Dispatch(ctx, link)
+		if tcp && !dns && h.tryBond(ctx, link, target) {
+			return
 		}
-		return
+		// No relay, a full session limit or a probe in flight: retain
+		// ordinary priority mode on the same proxy without replaying bytes.
+		if h.pace == nil || dns || !tcp {
+			h.Handler.Dispatch(ctx, link)
+			return
+		}
 	}
 	i := h.acquire(time.Now(), tcp, dns)
 	if i == standard {

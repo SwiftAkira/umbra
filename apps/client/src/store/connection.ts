@@ -131,13 +131,17 @@ function recordMode() {
 }
 
 function recordAdaptive() {
-  const { adaptive, adaptiveCounters, bondRequested } = get();
-  if (get().priorityRequested || adaptiveCounters?.paced !== undefined) {
-    record(adaptive === "fallback" ? "FALLBACK" : "PRIORITY");
+  const { adaptive, adaptiveCounters, bondRequested, priorityRequested } = get();
+  const bonding = bondRequested || adaptiveCounters?.bonded !== undefined;
+  if (priorityRequested || adaptiveCounters?.paced !== undefined) {
+    if (adaptive === "fallback") record("FALLBACK");
+    else if (!bonding) record("PRIORITY");
+    else if (adaptiveCounters?.misses) record("PRIORITY_ONLY");
+    else record(adaptiveCounters?.bonded ? "BOND_PRIORITY" : "BOND_PRIORITY_PENDING");
     if (adaptiveCounters?.paced) record("PACED");
     return;
   }
-  if (bondRequested || adaptiveCounters?.bonded !== undefined) {
+  if (bonding) {
     if (adaptive === "fallback" || adaptiveCounters?.misses) record("FALLBACK");
     else record(adaptiveCounters?.bonded ? "BONDED" : "BONDING");
     return;

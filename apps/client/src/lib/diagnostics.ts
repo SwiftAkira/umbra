@@ -18,6 +18,7 @@ const kinds = [
   "SMART", "GLOBAL", "PROXY", "TUN", "CONNECTED", "DISCONNECTED", "CONNECTING", "DISCONNECTING", "ERROR",
   "LINKS", "WATCH_FAILED", "SERVICE_RESUME", "SERVICE_UP", "SERVICE_FAILED", "REVOKED", "SERVICE_STOP",
   "NATIVE_CHECK", "NATIVE_BACKUP", "NATIVE_ERROR", "RESTART", "RESTARTED", "RESTART_FAILED", "PRIORITY", "PACED", "BACKOFF", "SERVER_RTT",
+  "BOND_PRIORITY", "BOND_PRIORITY_PENDING", "PRIORITY_ONLY",
 ] as const;
 type Kind = typeof kinds[number];
 interface Entry { t: number; kind: Kind; value: number }
@@ -201,6 +202,9 @@ function summarize(rows: Entry[], start: number, end: number, platform: string, 
     let detail = "";
     if (kind === "UP" || kind === "ATTACHED" || kind === "STANDBY") adaptive = "";
     if (kind === "PRIORITY") adaptive = " (dynamic priority)";
+    if (kind === "BOND_PRIORITY") adaptive = " (bonding + priority)";
+    if (kind === "BOND_PRIORITY_PENDING") adaptive = " (priority, bonding pending)";
+    if (kind === "PRIORITY_ONLY") adaptive = " (priority, relay unavailable)";
     if (kind === "BACKOFF") detail = " " + value;
     if (kind === "BONDING") adaptive = " (bonding pending)";
     if (kind === "BONDED") adaptive = " (bonding session)";

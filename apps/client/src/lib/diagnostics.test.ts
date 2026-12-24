@@ -157,3 +157,19 @@ it("pairs server TCP measurements with slow priority checks only", async () => {
   expect(report).toContain("378ms CHECK · server TCP 74ms");
   expect(report).not.toContain("302ms CHECK · server TCP");
 });
+
+it("separates confirmed combined sessions from pending and failed relay probes", async () => {
+  await setRecording(mac, start);
+  record("ROUTE", 2);
+  record("BOND_PRIORITY_PENDING");
+  record("CHECK", 100);
+  record("BOND_PRIORITY");
+  record("PACED");
+  record("CHECK", 150);
+  record("PRIORITY_ONLY");
+  record("CHECK", 200);
+  const report = await readReport(mac);
+  for (const mode of ["priority, bonding pending", "bonding + priority", "priority, relay unavailable"]) {
+    expect(report).toContain("Stealth+ (" + mode + ") — 1 check");
+  }
+});

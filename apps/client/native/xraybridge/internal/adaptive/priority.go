@@ -80,6 +80,22 @@ func (p *pacer) reserve(now time.Time, n int32) time.Duration {
 	return wait
 }
 
+func (p *pacer) wait(ctx context.Context, n int32) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if delay := p.reserve(time.Now(), n); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return nil
+}
+
 // Only timings and lengths. A single small write then a reply on an already
 // warm stream is an additional delay signal when the network hides TCP RTT.
 type burst struct {
@@ -184,15 +200,9 @@ func (r *pacedReader) read(fetch func() (buf.MultiBuffer, error)) (buf.MultiBuff
 	}
 	r.mu.Unlock()
 	if r.bulk {
-		if delay := r.signal.p.reserve(time.Now(), b.Len()); delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-r.ctx.Done():
-				timer.Stop()
-				buf.ReleaseMulti(b)
-				return nil, r.ctx.Err()
-			case <-timer.C:
-			}
+		if err := r.signal.p.wait(r.ctx, b.Len()); err != nil {
+			buf.ReleaseMulti(b)
+			return nil, err
 		}
 	}
 	r.transferred(b.Len(), false)

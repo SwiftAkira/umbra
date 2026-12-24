@@ -86,12 +86,19 @@ always takes the fastest working server and fails over automatically.
 Opt in on a personal server first (see the server README). On macOS or Android,
 select an individual Stealth+ profile in Expert mode. In Settings → Connection,
 enable Multi-tunnel bonding and reconnect. Start a TCP download and check the
-bonded count. This setting applies to one saved entry. Adaptive scheduling is
-paused for it. To revert, switch bonding off and reconnect.
+bonded count. This setting applies to one saved entry. To revert, switch
+bonding off and reconnect.
+
+To keep short exchanges responsive during uploads, enable Dynamic traffic
+prioritisation on the same profile. One reconnect applies both switches. The
+bonded count confirms that the relay accepted a transfer. The paced byte
+counter shows how much upload traffic went through the shared rate controller.
+Uploads may take longer. Neither switch changes the saved Adaptive connections
+preference. Turning both off restores it on the next reconnect.
 
 The first eligible stream probes three XHTTP pools. Before all three have joined,
-other streams continue normally. An unsupported peer or a failed join sends new
-streams through regular Stealth+ until reconnect. Up to eight TCP sessions can
+other streams continue without bonding. After a failed join, new streams use
+priority mode if enabled, otherwise regular Stealth+, until reconnect. Up to eight TCP sessions can
 use the experiment at once. DNS on port 53 and UDP stay on their original path.
 
 UB01 uses a random 32-byte session identifier and a lane index within each
@@ -105,5 +112,5 @@ A slow lane can still hold up delivery. Loss of all lanes ends the connection.
 The client never retries an already submitted request as a new transfer.
 
 Extra handshakes, data and battery use are possible. Three TCP connections
-share the same physical network. The diagnostics label describes the session,
-not the transport of every individual probe.
+share the same physical network. Diagnostics group checks by session mode. A bonded session can also carry
+unbonded streams.

@@ -214,7 +214,18 @@ it("opts only a single compatible Mac or Android route into prioritisation", () 
   const options = base({ profiles: [p], platform: "macos", priorityTransfers: true });
   expect(buildClientConfig(options)).toMatchObject({ umbraAdaptive: ["proxy-0"], umbraPriority: true });
   for (const patch of [{ priorityTransfers: false }, { profiles: [p,p] }, { profiles: [parseShareLink(LINKS.hy2)] },
-    { profiles: [{ ...p, flow: "xtls-rprx-vision" }] }, { platform: "linux" as const }, { bondTransfers: true }]) {
+    { profiles: [{ ...p, flow: "xtls-rprx-vision" }] }, { platform: "linux" as const }]) {
     expect(buildClientConfig({ ...options, ...patch })).not.toHaveProperty("umbraPriority");
+  }
+});
+
+it.each(["macos","android"] as const)("combines both experiments on one supported %s route", (platform) => {
+  const p = parseShareLink(LINKS.xhttpReality);
+  const options = base({ profiles: [p], platform, bondTransfers: true, priorityTransfers: true });
+  expect(buildClientConfig(options)).toMatchObject({ umbraAdaptive: ["proxy-0"], umbraBond: true, umbraPriority: true });
+  for (const profiles of [[p,p], [parseShareLink(LINKS.hy2)], [{ ...p, flow: "xtls-rprx-vision" }]]) {
+    const config = buildClientConfig({ ...options, profiles });
+    expect(config).not.toHaveProperty("umbraBond");
+    expect(config).not.toHaveProperty("umbraPriority");
   }
 });

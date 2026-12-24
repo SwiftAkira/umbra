@@ -98,16 +98,16 @@ uploads and downloads, phone handover, Mac sleep/wake and the same bypasses.
 ### Dynamic traffic prioritisation
 
 On macOS or Android select one personal Stealth+ profile and enable the
-experiment under Settings → Connection. Reconnect to apply. Selecting bonding
-instead disables prioritisation for that profile. Turning both off restores
-the previously selected adaptive setting. Neither the relay nor a server
-update is needed for priority mode.
+experiment under Settings → Connection. Reconnect to apply. Priority alone
+works without the relay. It can also run alongside bonding on a server with
+the existing UB01 relay enabled. Turning both off restores the previously
+selected adaptive setting.
 
 The top-level `umbraPriority` flag requires a single eligible adaptive route.
-This mode accounts for concurrent streams when selecting a pool. It never
+Without bonding, this mode accounts for concurrent streams when selecting a pool. It never
 migrates an open stream or assigns a destination to a preferred class.
 It exempts DNS, UDP and short bursts from upload pacing. Once a TCP burst
-exceeds 32 KiB the reader splits pending output into up to 4 KiB pieces.
+exceeds 32 KiB the unbonded reader splits pending output into up to 4 KiB pieces.
 After a 350 ms gap the next burst gets a new allowance. Large uploads share
 a clock per outbound, starting at 400,000 bytes/s after inactivity. Every
 200 ms at most, delay relative to the recent TCP baseline or to previous
@@ -116,6 +116,24 @@ small exchanges on the same stream can lower the rate by 30% or grow it by
 When feedback disappears the pacing rate increases. This trades some
 upload speed for responsiveness. The rate is neither a guaranteed speed
 nor a strict bandwidth cap. Downloads remain under server control.
+
+### Bonding with prioritisation
+
+With both flags set, all sustained TCP uploads for that outbound share the
+same pacer, including streams that cannot join a bond. The producer waits
+before submitting payloads to the stripe loop. Acknowledgements, recovery
+and downloads can continue during those waits. New bulk frames use 4, 8 or
+16 KiB according to the shared rate. Recovery reuses a bounded pending window
+without charging the application twice for retransmitted bytes.
+
+All three lanes join before the first application byte, as required by UB01.
+Short bursts prefer lane zero. Bulk uploads start on the other two lanes and
+can also use lane zero with 64 KiB outstanding or after a lane fails. The
+client weights queue sizes by smoothed completion times for individual
+frames. Cumulative ACKs can arrive on another lane, so this estimate includes
+return-path delay. Batched ACKs and retries are excluded from timing. The
+relay still distributes downloads round-robin. Diagnostics distinguish a
+pending join, a confirmed combined session and a fallback to priority alone.
 
 ### Reading the measurements
 

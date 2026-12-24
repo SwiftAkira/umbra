@@ -450,7 +450,7 @@ export function buildClientConfig(o: BuildOptions): Json {
   // Keep the original handlers and routing intact. Only Umbra's native wrapper reads
   // this list, after Xray has picked a server. Stock Xray safely ignores the marker.
   const bond = o.bondTransfers === true && o.profiles.length === 1 && !o.profiles[0]?.flow;
-  const priority = !bond && o.priorityTransfers === true && o.profiles.length === 1 && !o.profiles[0]?.flow;
+  const priority = o.priorityTransfers === true && o.profiles.length === 1 && !o.profiles[0]?.flow;
   if ((o.adaptiveConnections === true || bond || priority) && (o.platform === "android" || o.platform === "macos")) {
     const tags = o.profiles.flatMap((p, i) => supportsAdaptiveConnections(p) ? [proxyTag(i)] : []);
     if (tags.length) config.umbraAdaptive = tags;

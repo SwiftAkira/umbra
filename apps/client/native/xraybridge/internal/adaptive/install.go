@@ -54,7 +54,7 @@ func Install(inst *core.Instance, raw []byte) error {
 		if plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
 			h.bond = &bonding{}
 		}
-		if plan.Priority && !plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
+		if plan.Priority && len(plan.Tags) == 1 && tag == "proxy-0" {
 			h.pace = &pacer{}
 			h.spread = true
 		}
