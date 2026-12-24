@@ -31,12 +31,13 @@ type bonding struct {
 	inflight int
 	verified bool
 	disabled bool
+	retryAt  time.Time
 }
 
-func (b *bonding) begin() bool {
+func (b *bonding) begin(now time.Time) bool {
 	b.Lock()
 	defer b.Unlock()
-	if b.disabled || b.inflight >= 8 || (!b.verified && b.inflight != 0) {
+	if b.disabled || now.Before(b.retryAt) || b.inflight >= 8 || (!b.verified && b.inflight != 0) {
 		return false
 	}
 	b.inflight++
@@ -47,13 +48,30 @@ func (b *bonding) finish() {
 	defer b.Unlock()
 	b.inflight--
 }
-func (b *bonding) result(success bool) {
+
+func (h *handler) joinResult(success bool, now time.Time) {
+	b := h.bond
 	b.Lock()
 	defer b.Unlock()
-	b.verified = success
-	if !success {
+	// Ignore late joins from the same batch after a failed handshake.
+	if b.disabled || now.Before(b.retryAt) {
+		return
+	}
+	if success {
+		b.verified = true
+		b.retryAt = time.Time{}
+		h.counts.misses.Set(0)
+		return
+	}
+	// Only retry a previously confirmed relay. One failed retry leaves
+	// ordinary traffic in place until reconnect, as for unsupported servers.
+	if h.mobile && b.verified {
+		b.retryAt = now.Add(mobileRetry)
+	} else {
 		b.disabled = true
 	}
+	b.verified = false
+	h.counts.misses.Set(1)
 }
 
 type laneEvent struct {
@@ -99,9 +117,9 @@ func (silentProbe) SubmitError(error) {} // one lane failing is not an outbound 
 
 func (h *handler) tryBond(parent context.Context, link *buf.Link, target net.Destination) bool {
 	h.mu.Lock()
-	standardOnly := h.fallback
+	standardOnly := h.onFallback(time.Now())
 	h.mu.Unlock()
-	if standardOnly || !h.bond.begin() {
+	if standardOnly || !h.bond.begin(time.Now()) {
 		return false
 	}
 	defer h.bond.finish()
@@ -145,15 +163,14 @@ func (h *handler) tryBond(parent context.Context, link *buf.Link, target net.Des
 		}
 		if !ok {
 			if ctx.Err() == nil {
-				h.bond.result(false)
-				h.counts.misses.Add(1)
+				h.joinResult(false, time.Now())
 			}
 			return false
 		}
 	}
 	// No fallback past this point. Even a partially consumed POST must never
 	// be replayed as a new request.
-	h.bond.result(true)
+	h.joinResult(true, time.Now())
 	h.counts.bonded.Add(1)
 	stop := context.AfterFunc(ctx, func() { common.Interrupt(link.Reader); common.Interrupt(link.Writer) })
 	defer stop()

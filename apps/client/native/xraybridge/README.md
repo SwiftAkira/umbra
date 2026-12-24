@@ -83,7 +83,9 @@ draining and fallback can temporarily overlap and exceed that target.
 - Two early errors within 15 seconds sideline a pool for 20 seconds. A second
   sidelined pool or three consecutive slow small TCP starts on the reserve
   (at least 2.5 seconds to first reply within 45 seconds) return new streams
-  to that server's original Xray handler for the rest of the core session.
+  to that server's original Xray handler. On Android the next request after
+  30 seconds can use the pools again. Other platforms keep the original
+  handler until reconnect. A failed initialisation always stays on standard.
   First reply times include application delays. Existing streams stay put.
 - Local `stats.adaptive` counters report shared and reserved starts, cooldowns
   and fallback per proxy tag. They are separate from traffic totals. The
@@ -94,6 +96,25 @@ Run `go test -race ./...` on a supported host. Tests cover the app's config
 fixture, real loopback Stealth+ traffic, recovery, accounting and switching back.
 On-device checks should compare off and on with the same route, concurrent
 uploads and downloads, phone handover, Mac sleep/wake and the same bypasses.
+
+### Android recovery on unstable links
+
+These changes only apply to the experimental Stealth+ pools. During a
+backlog with no first replies for two seconds, new starts avoid that pool.
+If all shared pools are stuck, an eligible new TCP or DNS request can use
+the reserve even without a bulk upload. The original handler remains the
+last option. A reply, the backlog clearing or 20 seconds ends avoidance.
+There is no periodic traffic, location permission or speed threshold.
+
+Android sets TCP_USER_TIMEOUT to 12 seconds on these pool sockets unless
+already configured. Long periods of unacknowledged data or zero-window
+stalls can break an active transfer, allowing later starts to use a fresh
+socket. This does not bound every application delay or close idle sockets.
+
+A failed join after a successful bond allows one retry on new traffic
+after 30 seconds once earlier bonds finish. If it fails again or the relay
+never worked, reconnect to try again. The fallback and relay-miss indicators
+clear on recovery. No application request is resubmitted.
 
 ### Dynamic traffic prioritisation
 

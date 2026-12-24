@@ -144,3 +144,49 @@ func TestConcurrentScheduling(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileSilentStall(t *testing.T) {
+	now := time.Now()
+	s := scheduler{mobile: true}
+	for i := range sharedPools {
+		if s.acquire(now, true, false) != i {
+			t.Fatal("did not spread pending starts")
+		}
+	}
+	// Overlapping starts must not keep delaying detection.
+	s.acquire(now.Add(time.Second), true, false)
+	now = now.Add(stallWindow)
+	if s.acquire(now, true, false) != reserve {
+		t.Fatal("failed to use independent reserve")
+	}
+	if s.acquire(now.Add(stallWindow), true, false) != standard || s.fallback {
+		t.Fatal("all paths stalled: use standard for this request only")
+	}
+	s.response(0, now.Add(stallWindow), time.Second)
+	if s.acquire(now.Add(stallWindow), true, false) != 0 {
+		t.Fatal("pool did not recover on first reply")
+	}
+	if s.acquire(now.Add(cooldown), true, false) == standard {
+		t.Fatal("a silent application excluded a pool indefinitely")
+	}
+}
+
+func TestMobileFallbackRecovery(t *testing.T) {
+	now := time.Now()
+	s := scheduler{mobile: true, counts: &counters{shared: &testCounter{}, cooldowns: &testCounter{}, fallback: &testCounter{}}}
+	for range 4 {
+		i := s.acquire(now, true, false)
+		s.unanswered(i, now, true)
+	}
+	if s.acquire(now.Add(mobileRetry-time.Millisecond), true, false) != standard || s.counts.fallback.Value() != 1 {
+		t.Fatal("did not respect cooldown")
+	}
+	if s.acquire(now.Add(mobileRetry), true, false) != 0 || s.counts.fallback.Value() != 0 {
+		t.Fatal("did not recover automatically")
+	}
+	broken := scheduler{mobile: true}
+	broken.useStandard()
+	if broken.acquire(now.Add(time.Hour), true, false) != standard {
+		t.Fatal("retried an unavailable handler")
+	}
+}

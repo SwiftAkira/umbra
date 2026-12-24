@@ -37,21 +37,40 @@ func TestPoolConfigMatchesApp(t *testing.T) {
 			if err := json.Unmarshal(raw, &out); err != nil {
 				t.Fatal(err)
 			}
-			cfg := poolConfig(out.Tag, raw)
+			cfg := poolConfig(out.Tag, raw, false)
 			if out.Tag != "proxy-1" {
 				if cfg != nil {
 					t.Fatalf("would replace %s", out.Tag)
 				}
 				continue
 			}
-			if cfg == nil || cfg.Tag != out.Tag || poolConfig("proxy-0", raw) != nil {
+			if cfg == nil || cfg.Tag != out.Tag || poolConfig("proxy-0", raw, false) != nil {
 				t.Fatal("eligible route or tag mismatch")
 			}
 			msg, err := cfg.SenderSettings.GetInstance()
 			if err != nil {
 				t.Fatal(err)
 			}
-			transport := msg.(*proxyman.SenderConfig).StreamSettings.TransportSettings[0]
+			settings := msg.(*proxyman.SenderConfig).StreamSettings
+			if settings.SocketSettings.GetTcpUserTimeout() != 0 {
+				t.Fatal("desktop socket options changed")
+			}
+			mobile := poolConfig(out.Tag, raw, true)
+			if mobile == nil {
+				t.Fatal("missing Android handler")
+			}
+			android, err := mobile.SenderSettings.GetInstance()
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := android.(*proxyman.SenderConfig).StreamSettings.SocketSettings
+			if opts.GetDomainStrategy() != settings.SocketSettings.GetDomainStrategy() {
+				t.Fatal("lost DNS settings")
+			}
+			if opts.GetTcpUserTimeout() != 12000 {
+				t.Fatal("Android pool missing unacknowledged TCP timeout")
+			}
+			transport := settings.TransportSettings[0]
 			msg, err = transport.Settings.GetInstance()
 			if err != nil {
 				t.Fatal(err)

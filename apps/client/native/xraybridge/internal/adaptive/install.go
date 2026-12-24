@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 
 	"github.com/xtls/xray-core/app/outbound"
 	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
@@ -46,11 +47,13 @@ func Install(inst *core.Instance, raw []byte) error {
 			continue
 		}
 		original := manager.GetHandler(tag)
-		config := poolConfig(tag, entry)
+		mobile := runtime.GOOS == "android"
+		config := poolConfig(tag, entry, mobile)
 		if original == nil || config == nil {
 			continue
 		}
 		h := &handler{Handler: original}
+		h.mobile = mobile
 		if plan.Bond && len(plan.Tags) == 1 && tag == "proxy-0" {
 			h.bond = &bonding{}
 		}
@@ -83,7 +86,7 @@ func Install(inst *core.Instance, raw []byte) error {
 // Build a private copy through Xray's own parser. A separate handler gets a
 // separate XHTTP client pool. Keep the original rotation settings. Concurrency
 // and connection limits are mutually exclusive in XMUX.
-func poolConfig(tag string, raw []byte) *core.OutboundHandlerConfig {
+func poolConfig(tag string, raw []byte, mobile bool) *core.OutboundHandlerConfig {
 	var out conf.OutboundDetourConfig
 	if json.Unmarshal(raw, &out) != nil || out.Tag != tag || out.Protocol != "vless" ||
 		out.LegacyMux != nil || out.Settings == nil {
@@ -106,6 +109,17 @@ func poolConfig(tag string, raw []byte) *core.OutboundHandlerConfig {
 	}
 	x.Xmux.MaxConcurrency = conf.Int32Range{}
 	x.Xmux.MaxConnections = conf.Int32Range{From: 1, To: 1}
+	// Bound an unacknowledged upload on a dead mobile TCP path. The kernel
+	// leaves idle connections alone. Keep explicit socket settings and the
+	// original fallback handler unchanged.
+	if mobile {
+		if stream.SocketSettings == nil {
+			stream.SocketSettings = &conf.SocketConfig{}
+		}
+		if stream.SocketSettings.TCPUserTimeout == 0 {
+			stream.SocketSettings.TCPUserTimeout = 12000
+		}
+	}
 	cfg, err := out.Build()
 	if err != nil {
 		return nil

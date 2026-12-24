@@ -73,20 +73,55 @@ func TestBondReordersAndDeduplicatesAfterLoss(t *testing.T) {
 
 func TestBondLimits(t *testing.T) {
 	b := new(bonding)
-	if !b.begin() || b.begin() {
+	if !b.begin(time.Now()) || b.begin(time.Now()) {
 		t.Fatal("only one unverified session allowed")
 	}
-	b.result(true)
+	h := &handler{bond: b}
+	h.counts = &counters{misses: &testCounter{}}
+	h.joinResult(true, time.Now())
 	for range 7 {
-		if !b.begin() {
+		if !b.begin(time.Now()) {
 			t.Fatal("unexpected refusal")
 		}
 	}
-	if b.begin() {
+	if b.begin(time.Now()) {
 		t.Fatal("unbounded session count")
 	}
 	b.finish()
-	if !b.begin() {
+	if !b.begin(time.Now()) {
 		t.Fatal("leaked slot")
+	}
+}
+
+func TestAndroidBondRejoin(t *testing.T) {
+	now := time.Now()
+	h := &handler{bond: &bonding{}}
+	h.mobile = true
+	h.counts = &counters{misses: &testCounter{}}
+	b := h.bond
+	h.joinResult(true, now)
+	h.joinResult(false, now)
+	h.joinResult(true, now.Add(time.Second)) // late success from the old batch
+	if b.begin(now.Add(mobileRetry-time.Millisecond)) || h.counts.misses.Value() != 1 {
+		t.Fatal("retried too early")
+	}
+	now = now.Add(mobileRetry)
+	if !b.begin(now) || b.begin(now) {
+		t.Fatal("expected just one relay retry")
+	}
+	h.joinResult(true, now)
+	b.finish()
+	if !b.verified || h.counts.misses.Value() != 0 {
+		t.Fatal("failed to restore bonding")
+	}
+	h.joinResult(false, now)
+	now = now.Add(mobileRetry)
+	if !b.begin(now) {
+		t.Fatal("missing retry")
+	}
+	h.joinResult(false, now)
+	b.finish()
+	if b.begin(now.Add(time.Hour)) {
+		t.Fatal("repeated retries of an unavailable relay")
 	}
 }

@@ -151,11 +151,11 @@ function TransferRow({ priority }: { priority: boolean }) {
       : "Split TCP transfers across three tunnels on " + name + ". Run sudo umbra bond on there first. This can add latency.";
     if (enabled && connected) {
       if (fallback || counters?.fallback) {
-        hint = "Experiment unavailable. New connections use regular Stealth+ until you reconnect.";
+        hint = "New connections are using regular Stealth+ while the experiment is paused.";
       } else if (!priority && counters?.misses) {
         hint = counters.paced !== undefined
-          ? "Relay unavailable. New transfers keep prioritisation. Check the server and reconnect."
-          : "Relay unavailable. New transfers use regular Stealth+ until you reconnect.";
+          ? "Bonding paused. New transfers keep prioritisation. If this persists, check the server relay."
+          : "Bonding paused. New transfers use regular Stealth+. If this persists, check the server relay.";
       } else if (priority) {
         hint = counters?.paced === undefined ? "Checking support on " + name + "…"
           : counters.paced ? name + " · " + formatBytes(counters.paced) + " paced · " + (counters.cuts ?? 0) + " rate reductions"
@@ -210,7 +210,7 @@ function AdaptiveConnectionsRow() {
     hint = `Turns ${enabled ? "on" : "off"} next time you connect. Reconnecting now briefly interrupts the VPN.`;
   } else if (enabled) {
     if (connected && (mode === "checking" || !mode)) hint = "Checking the current connection…";
-    else if (connected && mode === "fallback") hint = "Using standard connections for this session. Umbra will try again next time.";
+    else if (connected && mode === "fallback") hint = "Using standard connections while adaptive scheduling is paused.";
     else if (connected && mode === "active") hint = "Active on Stealth+. One connection is reserved for small requests under load.";
     else if (connected && mode === "ready") hint = "Ready when Umbra selects a compatible Stealth+ server.";
     else if (!compatible) hint = "Saved for Stealth+. Your current selection uses standard connections.";
