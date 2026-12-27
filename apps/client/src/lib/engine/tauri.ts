@@ -79,3 +79,7 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 
 /** Android VPN service observations, separate from raw engine logs. */
 export const serviceDiagnostics = (start: number | null) => cmd<string>("diagnostics", { start });
+
+export type LocationStatus = "off" | "pending" | "active" | "setup" | "disabled" | "unavailable" | "error";
+export const setMockLocation = (since: number | null, point: [number, number] | null) =>
+  cmd<LocationStatus>("mock_location", { since, point });

@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback, self-updates and the list of apps that may skip the VPN on phones."
+description = "Everything the umbra UI needs: start/stop the tunnel, read its status and stats, run latency tests, talk to the account API, open the checkout page, haptic feedback, opt-in Android mock location, self-updates and the list of apps that may skip the VPN on phones."
 permissions = [
   "allow-capabilities",
   "allow-connect",
@@ -15,6 +15,7 @@ permissions = [
   "allow-tcp-ping",
   "allow-logs",
   "allow-diagnostics",
+  "allow-mock-location",
   "allow-haptic",
   "allow-update-auto",
   "allow-update-status",

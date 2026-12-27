@@ -13,6 +13,8 @@ export interface SettingsState {
   proxySites: string[];
   /** Android: apps (package names) that don't use the VPN at all */
   excludedApps: string[];
+  tiktokMode: boolean;
+  matchExitLocation: boolean;
   /** Desktop only: system proxy (no admin) or full-device TUN (admin) */
   tunnelMode: TunnelMode;
   macSession: boolean;
@@ -46,6 +48,8 @@ export const DEFAULT_SETTINGS = {
   directSites: [] as string[],
   proxySites: [] as string[],
   excludedApps: [] as string[],
+  tiktokMode: false,
+  matchExitLocation: false,
   tunnelMode: "proxy" as TunnelMode,
   macSession: true,
   adaptiveConnections: false,

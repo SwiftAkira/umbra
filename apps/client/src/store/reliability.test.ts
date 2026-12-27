@@ -1,10 +1,12 @@
+import * as nativeLocation from "../lib/engine/tauri";
+import { fetchExitInfo } from "../lib/exitInfo";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LINKS } from "../../../../packages/xray-config/test/fixtures";
 import { engine, type HttpResult } from "../lib/engine";
 import { DEMO_LINKS } from "../lib/engine/mock";
 import * as feedback from "../lib/haptics";
 import { refreshAccount, refreshServers, signOut, useAccount } from "./account";
-import { connect, disconnect, initEngine, reconnectIfConnected, useConnection } from "./connection";
+import { connect, disconnect, initEngine, reconnectIfConnected, refreshExit, useConnection } from "./connection";
 import { useServers } from "./servers";
 import { useUsage } from "./usage";
 import { useSettings } from "./settings";
@@ -450,4 +452,103 @@ it.each(["macos", "android"])("applies both switches with one reconnect and can 
   useSettings.getState().set({ priorityServerId: null });
   await reconnectIfConnected();
   expect(config()).toEqual(original);
+});
+
+it("keeps TikTok on the VPN ahead of Smart routing, preserves other exceptions and restores them all", async () => {
+  const directSites = ["API.TikTok.com", "nottiktok.com", "edgesuite.net"];
+  const excludedApps = ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.ss.android.ugc.aweme"];
+  const settings = useSettings.getState();
+  expect(settings.tiktokMode || settings.matchExitLocation).toBe(false);
+  settings.set({ directSites, excludedApps });
+  await connect();
+  const baseline = vi.mocked(engine.connect).mock.calls[0]![0];
+  settings.set({ tiktokMode: true });
+  await reconnectIfConnected();
+  const trial = vi.mocked(engine.connect).mock.calls[1]![0];
+  expect(trial.excludedApps).toEqual(["com.ss.android.ugc.aweme"]);
+  const config = JSON.parse(trial.config);
+  const order = JSON.stringify(config.routing.rules);
+  expect(order).not.toContain("domain:api.tiktok.com");
+  expect(order).toContain("domain:nottiktok.com");
+  expect(order.indexOf("domain:tiktokcdn.com.edgesuite.net")).toBeLessThan(order.indexOf("domain:edgesuite.net"));
+  for (const host of ["tik-tokapi.com", "tiktok.com", "tiktokrow-cdn.com"]) {
+    const name = "domain:" + host;
+    expect(order.indexOf(name)).toBeGreaterThan(order.indexOf("geosite:category-ads-all"));
+    expect(order.indexOf(name)).toBeLessThan(order.indexOf("geosite:cn"));
+    expect(config.dns.servers).toContainEqual(expect.objectContaining({
+      address: settings.remoteDns, domains: expect.arrayContaining([name]), skipFallback: true, finalQuery: true,
+    }));
+  }
+  expect(useSettings.getState()).toMatchObject({ directSites, excludedApps });
+  settings.set({ tiktokMode: false });
+  await reconnectIfConnected();
+  expect(vi.mocked(engine.connect).mock.calls[2]![0]).toEqual(baseline);
+});
+
+const seoul = { status: 200, body: JSON.stringify({ ip: "203.0.113.10", city: "Seoul", latitude: 37.57, longitude: 126.98 }) };
+
+it("matches only a live Android session and clears providers on disconnect", async () => {
+  const mock = vi.spyOn(nativeLocation, "setMockLocation").mockResolvedValue("active");
+  vi.mocked(engine.status).mockResolvedValue({ state: "connected", since: 981 });
+  vi.mocked(engine.httpGet).mockResolvedValue(seoul);
+  useSettings.getState().set({ tiktokMode: true });
+  await connect();
+  await refreshExit();
+  expect(mock).not.toHaveBeenCalled();
+  useSettings.getState().set({ matchExitLocation: true });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mock).toHaveBeenCalledWith(981, [37.57, 126.98]);
+  expect(state().locationStatus).toBe("active");
+  vi.mocked(engine.status).mockResolvedValue({ state: "disconnected" });
+  await disconnect();
+  expect(mock).toHaveBeenLastCalledWith(null, null);
+});
+
+it("cannot reactivate a mock when the switch was turned off during the exit request", async () => {
+  const mock = vi.spyOn(nativeLocation, "setMockLocation").mockResolvedValue("off");
+  const slow = deferred<HttpResult>();
+  vi.mocked(engine.status).mockResolvedValue({ state: "connected", since: 982 });
+  vi.mocked(engine.httpGet).mockReturnValueOnce(slow.promise);
+  useSettings.getState().set({ tiktokMode: true, matchExitLocation: true });
+  await connect();
+  const pending = refreshExit();
+  await vi.advanceTimersByTimeAsync(1);
+  useSettings.getState().reset();
+  slow.resolve(seoul);
+  await pending;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mock.mock.calls).toEqual([[null, null]]);
+  expect(state().locationStatus).toBe("off");
+});
+
+it("discards direct and invalid coordinates and never sets mock providers on Mac", async () => {
+  const mock = vi.spyOn(nativeLocation, "setMockLocation");
+  vi.mocked(engine.httpGet).mockResolvedValueOnce(seoul)
+    .mockResolvedValueOnce({ status: 200, body: '{"ip":"203.0.113.1","latitude":91,"longitude":1}' })
+    .mockResolvedValue(seoul);
+  expect((await fetchExitInfo(true))?.coordinates).toBeUndefined();
+  expect((await fetchExitInfo())?.coordinates).toBeUndefined();
+  useConnection.setState({ caps: { platform: "macos", mobile: false, modes: ["proxy"] } });
+  useSettings.getState().set({ tiktokMode: true, matchExitLocation: true });
+  await connect();
+  await refreshExit();
+  expect(mock).not.toHaveBeenCalled();
+});
+
+it("ignores a late result after switching exits and reports missing developer selection", async () => {
+  const mock = vi.spyOn(nativeLocation, "setMockLocation").mockResolvedValue("setup");
+  const slow = deferred<HttpResult>();
+  vi.mocked(engine.status).mockResolvedValue({ state: "connected", since: 985 });
+  vi.mocked(engine.httpGet).mockReturnValueOnce(slow.promise).mockResolvedValue(seoul);
+  useSettings.getState().set({ tiktokMode: true, matchExitLocation: true });
+  await connect();
+  const pending = refreshExit();
+  await vi.advanceTimersByTimeAsync(1);
+  await refreshExit();
+  slow.resolve({ status: 200, body: '{"ip":"203.0.113.23","latitude":52,"longitude":4}' });
+  await pending;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mock.mock.calls).toEqual([[985, [37.57, 126.98]]]);
+  expect(state().locationStatus).toBe("setup");
+  expect(state().exit?.city).toBe("Seoul");
 });

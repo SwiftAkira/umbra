@@ -75,8 +75,12 @@ class UmbraVpnService : VpnService() {
         override fun protect(fd: Long): Boolean = this@UmbraVpnService.protect(fd.toInt())
     }
 
+    lateinit var exitLocation: ExitLocation
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        exitLocation = ExitLocation(this)
         instance = this
         Diagnostics.init(this)
     }
@@ -277,6 +281,7 @@ class UmbraVpnService : VpnService() {
     override fun onDestroy() {
         Diagnostics.event(ServiceEvent.SERVICE_STOP)
         stopRecovery()
+        exitLocation.close()
         instance = null
         if (Xraybridge.isRunning() || tun != null) {
             stopCore()

@@ -8,6 +8,8 @@ import {
   Download,
   EyeOff,
   Laptop,
+  MapPin,
+  Music2,
   Network,
   Power,
   RefreshCw,
@@ -55,7 +57,7 @@ function useApply() {
     const { state, since } = useConnection.getState();
     // Closing a routing sheet already batches the edits. Apply immediately,
     // before Android can suspend the activity, including on reset.
-    if (state === "connecting" || patch.excludedApps || patch.proxySites || patch.directSites) {
+    if (state === "connecting" || patch.tiktokMode !== undefined || patch.excludedApps || patch.proxySites || patch.directSites) {
       void reconnectIfConnected();
       return;
     }
@@ -245,6 +247,40 @@ function AdaptiveConnectionsRow() {
   );
 }
 
+function TikTokRows({ apply }: { apply: (patch: Partial<SettingsState>) => void }) {
+  const { tiktokMode, matchExitLocation, set } = useSettings();
+  const caps = useConnection((s) => s.caps);
+  const connected = useConnection((s) => s.state === "connected" && s.purpose === "normal");
+  const status = useConnection((s) => s.locationStatus);
+  const city = useConnection((s) => s.exit?.city);
+  if (!caps) return null;
+  const android = caps.platform === "android";
+  const setup = "In Developer options → Select mock location app, choose Umbra.";
+  const hint = !matchExitLocation ? setup
+    : caps.mock ? "Preview only. Location is unchanged."
+    : !connected ? "Waiting for a VPN connection. " + setup
+    : status === "active" ? "Sending a mock location" + (city ? " near " + city : " near the VPN exit") + "."
+    : status === "setup" ? setup
+    : status === "disabled" ? "Turn on Location in Android settings."
+    : status === "unavailable" ? "No coordinates for this exit. Try another server."
+    : status === "error" ? "Check your mock location settings. Turn this off and back on to retry."
+    : "Checking VPN location…";
+  return <>
+    <Row icon={<Music2 size={17} />} title="TikTok mode"
+      hint={android
+        ? "Route known TikTok sites and apps through the VPN, overriding their direct exceptions. SIM and account region stay the same."
+        : "Route known TikTok sites through the VPN, overriding their direct exceptions. Device location stays the same."}>
+      <Toggle label="TikTok mode" checked={tiktokMode} onChange={(on) =>
+        apply(on ? { tiktokMode: true } : { tiktokMode: false, matchExitLocation: false })} />
+    </Row>
+    {android && tiktokMode && <Row icon={<MapPin size={17} />} title="Match VPN location"
+      hint={<span id="location-hint">Changes Android location for all apps while connected, including Maps. Apps can detect mock locations. {hint}</span>}>
+      <Toggle label="Match VPN location" describedBy="location-hint" checked={matchExitLocation}
+        onChange={(on) => set({ matchExitLocation: on })} />
+    </Row>}
+  </>;
+}
+
 export function Settings() {
   const s = useSettings();
   const apply = useApply();
@@ -291,6 +327,7 @@ export function Settings() {
             />
           </div>
         )}
+        <TikTokRows apply={apply} />
         {s.expert && <SitesRow apply={apply} />}
         {caps?.platform === "android" && <AppsRow apply={apply} />}
 

@@ -1,3 +1,4 @@
+import { isTikTokApp } from "../lib/tiktok";
 import { AppWindow, Globe, Plus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Row, Sheet, Toggle } from "../components/ui";
@@ -217,6 +218,7 @@ function SiteListEditor({
 /** Settings row + sheet (Android): apps that don't use the VPN at all */
 export function AppsRow({ apply }: { apply: Apply }) {
   const excluded = useSettings((s) => s.excludedApps);
+  const tiktok = useSettings((s) => s.tiktokMode);
   const [open, setOpen] = useState(false);
   const commit = useCommitOnClose(apply, ["excludedApps"]);
   const [apps, setApps] = useState<InstalledApp[] | null>(null);
@@ -245,7 +247,7 @@ export function AppsRow({ apply }: { apply: Apply }) {
       <Row
         icon={<AppWindow size={17} />}
         title="Apps that skip the VPN"
-        hint={appsSummary(excluded, names)}
+        hint={appsSummary(tiktok ? excluded.filter((id) => !isTikTokApp(id)) : excluded, names)}
         onClick={() => {
           commit.opened();
           setOpen(true);
@@ -291,6 +293,7 @@ function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[
     input.current?.closest(".sheet__body")?.scrollTo({ top: 0, behavior: "auto" });
   };
   const set = new Set(excluded);
+  const tiktok = useSettings((s) => s.tiktokMode);
   // Apps chosen before the sheet opened are listed first; switching one on or off doesn't move it,
   // so the next tap lands where the finger expects
   const [first] = useState(() => new Set(excluded));
@@ -373,10 +376,10 @@ function AppPicker({ apps, excluded }: { apps: InstalledApp[]; excluded: string[
         {shown.map((a) => (
           <li key={a.id} className="routing__app">
             <span className="routing__app-text">
-              <span>{a.name}{a.id === "com.tencent.mm" && <span className="routing__hint"> · Includes Mini Programs</span>}</span>
+              <span>{a.name}{tiktok && isTikTokApp(a.id) && <span className="routing__hint"> · TikTok mode</span>}{a.id === "com.tencent.mm" && <span className="routing__hint"> · Includes Mini Programs</span>}</span>
               <span className="routing__hint mono">{a.id}</span>
             </span>
-            <Toggle label={`${a.name} skips the VPN`} checked={set.has(a.id)} onChange={(on) => toggle(a.id, on)} />
+            <Toggle label={`${a.name} skips the VPN`} disabled={tiktok && isTikTokApp(a.id)} checked={set.has(a.id) && !(tiktok && isTikTokApp(a.id))} onChange={(on) => toggle(a.id, on)} />
           </li>
         ))}
         {shown.length === 0 && missing.length === 0 && apps.length > 0 && <li className="routing__empty" role="status">No apps match “{query}”</li>}

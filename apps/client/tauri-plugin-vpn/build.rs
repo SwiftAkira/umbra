@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "tcp_ping",
     "logs",
     "diagnostics",
+    "mock_location",
     "haptic",
     "update_auto",
     "update_status",

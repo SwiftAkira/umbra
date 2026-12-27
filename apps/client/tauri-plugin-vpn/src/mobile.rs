@@ -102,6 +102,17 @@ impl<R: Runtime> Vpn<R> {
         Ok(result.events)
     }
 
+    #[cfg(target_os = "android")]
+    pub async fn mock_location(&self, since: Option<u64>, point: Option<[f64; 2]>) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Reply {
+            status: String,
+        }
+        let payload = serde_json::json!({ "since": since, "point": point });
+        let reply: Reply = self.call("mockLocation", payload).await?;
+        Ok(reply.status)
+    }
+
     pub async fn haptic(&self, o: HapticOptions) -> Result<()> {
         let _: serde_json::Value = self.call("haptic", o).await?;
         Ok(())

@@ -119,9 +119,25 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         super.load(webView)
         // Self-updates install while Umbra is in the background, so follow whether it's on screen
         AppUpdates.watch(activity)
+        main.post {
+            if (UmbraVpnService.instance == null) ExitLocation(activity.applicationContext).close()
+        }
     }
 
     /* ------------------------------------------------------------------ */
+
+    @Command
+    fun mockLocation(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val point = args.optJSONArray("point")
+        val since = if (point == null || args.isNull("since")) null else args.getLong("since")
+        main.post {
+            val status = UmbraVpnService.instance?.exitLocation?.apply(
+                since, point?.optDouble(0) ?: Double.NaN, point?.optDouble(1) ?: Double.NaN
+            ) ?: "off"
+            invoke.resolve(JSObject().apply { put("status", status) })
+        }
+    }
 
     @Command
     fun diagnostics(invoke: Invoke) {
@@ -298,6 +314,9 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                         put("status", o.optInt("status"))
                         put("body", o.optString("body"))
                     })
+                } else if (!args.direct && (args.url == "https://ipwho.is/" || args.url == "https://api.ip.sb/geoip")) {
+                    // Don't substitute the phone's real network for an exit lookup during recovery.
+                    invoke.reject("The VPN is reconnecting")
                 } else {
                     invoke.resolve(directGet(args.url, args.timeoutMs))
                 }

@@ -111,3 +111,19 @@ pub(crate) async fn diagnostics<R: Runtime>(app: AppHandle<R>, start: Option<i64
         Ok(String::new())
     }
 }
+
+/// Android's user-selected mock location provider. None removes our overrides.
+#[command]
+pub(crate) async fn mock_location<R: Runtime>(
+    app: AppHandle<R>,
+    since: Option<u64>,
+    point: Option<[f64; 2]>,
+) -> Result<String> {
+    #[cfg(target_os = "android")]
+    return app.vpn().mock_location(since, point).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, since, point);
+        Ok("unsupported".into())
+    }
+}

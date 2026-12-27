@@ -12,6 +12,8 @@ import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
 import { haptic, setHapticsAvailable } from "../lib/haptics";
+import { tiktokRoutes } from "../lib/tiktok";
+import { setMockLocation, type LocationStatus } from "../lib/engine/tauri";
 import { smoothRate } from "../lib/speed";
 
 export interface SpeedSample {
@@ -43,6 +45,7 @@ interface ConnectionState {
   reachable: boolean | null;
   exit: ExitInfo | null;
   exitLoading: boolean;
+  locationStatus: LocationStatus;
   /** Where websites see you WITHOUT Umbra, looked up directly while disconnected */
   here: ExitInfo | null;
   /** In automatic mode: which server Xray is currently using */
@@ -88,6 +91,7 @@ const initialLive = {
   reachable: null as boolean | null,
   exit: null,
   exitLoading: false,
+  locationStatus: "off" as const,
   activeTag: null,
   sessionMode: null,
   adaptive: null,
@@ -339,6 +343,7 @@ async function sampleStats(id: number) {
     set({ activeTag: tag, ...(switched ? { latency: null, latencyHistory: [], primaryHistory: [], serverSample: null } : {}) });
     recordRoute();
     if (switched) {
+      if (matchingLocation()) syncLocation(null);
       void refreshExit();
       // The balancer only changes NEW connections. Don't measure the old
       // server's keep-alive socket for another 15 seconds after switching.
@@ -492,14 +497,58 @@ export async function refreshHere(force = false) {
   set({ here: info });
 }
 
+// Serialize writes so disabling a switch always wins over an in-flight
+// activation. Android also checks the native session ID before publishing.
+let locationWrites = Promise.resolve();
+let exitRequest = 0;
+function matchingLocation() {
+  const s = get();
+  const settings = useSettings.getState();
+  return s.caps?.platform === "android" && !s.caps.mock && s.purpose === "normal"
+    && settings.tiktokMode === true && settings.matchExitLocation === true;
+}
+
+function syncLocation(since: number | null, point?: [number, number], fallback: LocationStatus = "off") {
+  const ticket = exitRequest;
+  locationWrites = locationWrites.then(async () => {
+    if (point && (ticket !== exitRequest || !matchingLocation() || get().state !== "connected")) return;
+    try {
+      const status = await setMockLocation(since, point ?? null);
+      if (ticket === exitRequest) set({ locationStatus: status === "off" ? (point ? "unavailable" : fallback) : status });
+    } catch {
+      if (ticket === exitRequest) set({ locationStatus: "error" });
+    }
+  });
+}
+
+useSettings.subscribe((next, prev) => {
+  if (get().caps?.platform !== "android" || get().caps?.mock) return;
+  if (next.matchExitLocation === prev.matchExitLocation && next.tiktokMode === prev.tiktokMode) return;
+  if (matchingLocation() && get().state === "connected") void refreshExit();
+  else if (prev.matchExitLocation && get().state === "connected") {
+    exitRequest++;
+    set({ exitLoading: false, locationStatus: "off" });
+    syncLocation(null);
+  }
+});
+
 export async function refreshExit() {
   if (get().purpose === "onboarding") return; // the lookup site isn't reachable through a sign-up server
-  set({ exitLoading: true });
+  const ticket = ++exitRequest;
+  const match = matchingLocation();
   const id = generation;
+  set({ exitLoading: true, ...(match ? { locationStatus: "pending" as const } : {}) });
+  const session = match ? await engine.status().catch(() => null) : null;
+  if (id !== generation || ticket !== exitRequest) return;
   const info = await fetchExitInfo();
-  if (id !== generation) return;
+  if (id !== generation || ticket !== exitRequest) return;
   if (get().state !== "connected") return set({ exitLoading: false });
   set({ exit: info, exitLoading: false });
+  if (match && matchingLocation()) {
+    if (session?.state === "connected" && session.since && info?.coordinates)
+      syncLocation(session.since, info.coordinates);
+    else syncLocation(null, undefined, "unavailable");
+  }
   // Remember where a server actually is, so the list can show a flag next time
   const servers = get().sessionServers;
   const tag = get().activeTag ?? servers[0]?.tag;
@@ -522,6 +571,11 @@ function startLoops() {
 
 function stopLoops() {
   generation++;
+  exitRequest++;
+  if (get().locationStatus !== "off") {
+    set({ locationStatus: "off" });
+    syncLocation(null);
+  }
   if (get().exitLoading) set({ exitLoading: false });
   pinging = statsBusy = recoveringNetwork = false;
   probeTag = null;
@@ -632,6 +686,7 @@ function resume() {
   const id = generation;
   void reconcileStatus().then(() => {
     if (id === generation && get().caps?.platform === "macos") networkRestored();
+    if (id === generation && get().state === "connected" && matchingLocation()) void refreshExit();
   }).catch(retryStatus);
 }
 
@@ -692,6 +747,8 @@ async function startConnection(opts: ConnectOptions) {
     return;
   }
   const st = useSettings.getState();
+  const routes = tiktokRoutes(purpose === "normal" && st.tiktokMode === true,
+    texts(st.directSites), texts(st.proxySites), texts(st.excludedApps));
   const mobile = s.caps?.mobile ?? false;
   const mode = mobile ? "tun" : st.tunnelMode;
   const attempt = performance.now();
@@ -711,8 +768,8 @@ async function startConnection(opts: ConnectOptions) {
       bondTransfers: personal && selected === st.bondServerId,
       priorityTransfers: personal && selected === st.priorityServerId,
       routing: st.routing,
-      directSites: texts(st.directSites),
-      proxySites: texts(st.proxySites),
+      directSites: routes.directSites,
+      proxySites: routes.proxySites,
       blockAds: st.blockAds,
       ports: st.ports,
       allowLan: st.allowLan,
@@ -765,7 +822,7 @@ async function startConnection(opts: ConnectOptions) {
       metricsPort: st.ports.metrics,
       sessionName: purpose === "onboarding" ? "Umbra · sign-up" : list.length > 1 ? "Umbra · Automatic" : `Umbra · ${list[0]!.profile.name}`,
       // Android only; a list that came back from storage oddly shaped mustn't reach the service
-      excludedApps: s.caps?.platform === "android" ? texts(st.excludedApps).filter((x) => PACKAGE_NAME.test(x)) : undefined,
+      excludedApps: s.caps?.platform === "android" ? routes.excludedApps.filter((x) => PACKAGE_NAME.test(x)) : undefined,
     });
     await starting;
   } catch (e) {
