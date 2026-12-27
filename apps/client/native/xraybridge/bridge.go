@@ -144,10 +144,11 @@ type observation struct {
 
 type metricsDoc struct {
 	Stats struct {
-		Inbound   map[string]*trafficCounter  `json:"inbound"`
-		Outbound  map[string]*trafficCounter  `json:"outbound"`
-		Transport map[string]map[string]int64 `json:"transport,omitempty"`
-		Adaptive  map[string]map[string]int64 `json:"adaptive,omitempty"`
+		Inbound          map[string]*trafficCounter  `json:"inbound"`
+		Outbound         map[string]*trafficCounter  `json:"outbound"`
+		Transport        map[string]map[string]int64 `json:"transport,omitempty"`
+		Adaptive         map[string]map[string]int64 `json:"adaptive,omitempty"`
+		KeptDestinations *int64                      `json:"keptDestinations,omitempty"`
 	} `json:"stats"`
 	Observatory map[string]observation `json:"observatory,omitempty"`
 }
@@ -172,6 +173,11 @@ func QueryMetrics() string {
 
 	if m := inst.Stats; m != nil {
 		m.VisitCounters(func(name string, c stats.Counter) bool {
+			if name == clientcore.KeptCounter {
+				count := c.Value()
+				doc.Stats.KeptDestinations = &count
+				return true
+			}
 			kind, tag, dir, ok := splitCounterName(name)
 			if !ok {
 				return true

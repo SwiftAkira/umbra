@@ -485,6 +485,43 @@ it("keeps TikTok on the VPN ahead of Smart routing, preserves other exceptions a
   expect(vi.mocked(engine.connect).mock.calls[2]![0]).toEqual(baseline);
 });
 
+it.each(["smart", "global"] as const)("only adds the Android destination trial marker in %s mode", async (routing) => {
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  servers().select(added[0]!.id);
+  const settings = useSettings.getState();
+  expect(settings.tiktokKeepIp).toBe(false);
+  settings.set({ tiktokMode: true, routing, proxySites: ["custom.test"], priorityServerId: added[0]!.id });
+  const config = () => JSON.parse(vi.mocked(engine.connect).mock.calls.at(-1)![0].config);
+  await connect();
+  const original = config();
+  expect(original).not.toHaveProperty("umbraKeepDestination");
+  settings.set({ tiktokKeepIp: true });
+  await reconnectIfConnected();
+  const { umbraKeepDestination, ...rest } = config();
+  expect(umbraKeepDestination).toContain("tiktok.com");
+  expect(umbraKeepDestination).not.toContain("custom.test");
+  expect(rest).toEqual(original);
+  vi.spyOn(engine, "metrics").mockResolvedValueOnce({ stats: { keptDestinations: 0 } })
+    .mockResolvedValue({ stats: { keptDestinations: 3 } });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(state().keptDestinations).toBe(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(state().keptDestinations).toBe(3);
+  settings.set({ tiktokKeepIp: false });
+  await reconnectIfConnected();
+  expect(state().keptDestinations).toBeNull();
+  expect(config()).toEqual(original);
+});
+
+it.each(["off", "onboarding", "macos", "ios"])("omits the destination experiment for %s", async (mode) => {
+  if (mode === "macos") mac();
+  if (mode === "ios") useConnection.setState({ caps: { platform: "ios", mobile: true, modes: ["tun"] } });
+  useSettings.getState().set({ tiktokMode: mode !== "off", tiktokKeepIp: true });
+  const { added } = servers().addFromText(LINKS.xhttpReality);
+  await connect(mode === "onboarding" ? { servers: added, purpose: "onboarding" } : {});
+  expect(JSON.parse(vi.mocked(engine.connect).mock.calls[0]![0].config)).not.toHaveProperty("umbraKeepDestination");
+});
+
 const seoul = { status: 200, body: JSON.stringify({ ip: "203.0.113.10", city: "Seoul", latitude: 37.57, longitude: 126.98 }) };
 
 it("matches only a live Android session and clears providers on disconnect", async () => {

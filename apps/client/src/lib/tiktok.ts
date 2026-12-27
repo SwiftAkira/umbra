@@ -2,7 +2,7 @@ import { normalizeSite } from "@umbra/xray-config";
 
 // Only TikTok-specific names. Shared ad, attribution and ByteDance domains
 // keep the user's existing policy. Xray matches subdomains as well.
-const domains = [
+export const tiktokDomains = [
   "muscdn.com", "musical.ly", "tik-tokapi.com", "tiktok-minis.com", "tiktok-row.net",
   "tiktok.com", "tiktokcdn-eu.com", "tiktokcdn-us.com", "tiktokcdn.com", "tiktokd.net",
   "tiktokd.org", "tiktokeu-cdn.com", "tiktokglobalshopv.com", "tiktokminis.us",
@@ -27,9 +27,9 @@ export function tiktokRoutes(enabled: boolean, directSites: string[], proxySites
   return {
     directSites: directSites.filter((raw) => {
       const name = normalizeSite(raw);
-      return !domains.some((domain) => name === domain || name?.endsWith("." + domain));
+      return !tiktokDomains.some((domain) => name === domain || name?.endsWith("." + domain));
     }),
-    proxySites: [...proxySites, ...domains],
+    proxySites: [...proxySites, ...tiktokDomains],
     excludedApps: excludedApps.filter((app) => !isTikTokApp(app)),
   };
 }

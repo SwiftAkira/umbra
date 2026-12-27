@@ -12,7 +12,7 @@ import { useSettings } from "./settings";
 import { useUsage } from "./usage";
 import { toast } from "./toast";
 import { haptic, setHapticsAvailable } from "../lib/haptics";
-import { tiktokRoutes } from "../lib/tiktok";
+import { tiktokDomains, tiktokRoutes } from "../lib/tiktok";
 import { setMockLocation, type LocationStatus } from "../lib/engine/tauri";
 import { smoothRate } from "../lib/speed";
 
@@ -46,6 +46,7 @@ interface ConnectionState {
   exit: ExitInfo | null;
   exitLoading: boolean;
   locationStatus: LocationStatus;
+  keptDestinations: number | null;
   /** Where websites see you WITHOUT Umbra, looked up directly while disconnected */
   here: ExitInfo | null;
   /** In automatic mode: which server Xray is currently using */
@@ -92,6 +93,7 @@ const initialLive = {
   exit: null,
   exitLoading: false,
   locationStatus: "off" as const,
+  keptDestinations: null,
   activeTag: null,
   sessionMode: null,
   adaptive: null,
@@ -337,6 +339,10 @@ async function sampleStats(id: number) {
 
   // Missing cumulative counters are not a zero reading. Preserve the baseline
   // so the next valid sample only adds traffic since the last good one.
+  const kept = m?.stats?.keptDestinations;
+  if (typeof kept === "number" && Number.isSafeInteger(kept) && kept >= 0 && kept !== get().keptDestinations) {
+    set({ keptDestinations: kept });
+  }
   const tag = pickActive(m);
   if (tag && tag !== get().activeTag) {
     const switched = get().activeTag !== null;
@@ -747,7 +753,8 @@ async function startConnection(opts: ConnectOptions) {
     return;
   }
   const st = useSettings.getState();
-  const routes = tiktokRoutes(purpose === "normal" && st.tiktokMode === true,
+  const tiktok = purpose === "normal" && st.tiktokMode === true;
+  const routes = tiktokRoutes(tiktok,
     texts(st.directSites), texts(st.proxySites), texts(st.excludedApps));
   const mobile = s.caps?.mobile ?? false;
   const mode = mobile ? "tun" : st.tunnelMode;
@@ -777,6 +784,10 @@ async function startConnection(opts: ConnectOptions) {
       domesticDns: st.domesticDns,
       logLevel: st.logLevel,
     });
+    // Native post-routing test. Only the curated names qualify, never custom site rules.
+    if (tiktok && st.tiktokKeepIp === true && mobile && s.caps?.platform === "android") {
+      built.umbraKeepDestination = tiktokDomains;
+    }
     adaptive = !!built.umbraAdaptive;
     bondRequested = !!built.umbraBond;
     priorityRequested = !!built.umbraPriority;

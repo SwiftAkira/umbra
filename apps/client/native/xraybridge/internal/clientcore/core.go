@@ -29,5 +29,9 @@ func New(raw []byte) (*core.Instance, error) {
 		_ = inst.Close()
 		return nil, err
 	}
+	if err := installDestinations(inst, raw); err != nil {
+		_ = inst.Close()
+		return nil, err
+	}
 	return inst, nil
 }

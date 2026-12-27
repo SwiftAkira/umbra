@@ -57,7 +57,8 @@ function useApply() {
     const { state, since } = useConnection.getState();
     // Closing a routing sheet already batches the edits. Apply immediately,
     // before Android can suspend the activity, including on reset.
-    if (state === "connecting" || patch.tiktokMode !== undefined || patch.excludedApps || patch.proxySites || patch.directSites) {
+    if (state === "connecting" || patch.tiktokMode !== undefined || patch.tiktokKeepIp !== undefined
+      || patch.excludedApps || patch.proxySites || patch.directSites) {
       void reconnectIfConnected();
       return;
     }
@@ -248,7 +249,8 @@ function AdaptiveConnectionsRow() {
 }
 
 function TikTokRows({ apply }: { apply: (patch: Partial<SettingsState>) => void }) {
-  const { tiktokMode, matchExitLocation, set } = useSettings();
+  const { tiktokMode, tiktokKeepIp, matchExitLocation, set } = useSettings();
+  const kept = useConnection((s) => s.keptDestinations);
   const caps = useConnection((s) => s.caps);
   const connected = useConnection((s) => s.state === "connected" && s.purpose === "normal");
   const status = useConnection((s) => s.locationStatus);
@@ -271,8 +273,17 @@ function TikTokRows({ apply }: { apply: (patch: Partial<SettingsState>) => void 
         ? "Route known TikTok sites and apps through the VPN, overriding their direct exceptions. SIM and account region stay the same."
         : "Route known TikTok sites through the VPN, overriding their direct exceptions. Device location stays the same."}>
       <Toggle label="TikTok mode" checked={tiktokMode} onChange={(on) =>
-        apply(on ? { tiktokMode: true } : { tiktokMode: false, matchExitLocation: false })} />
+        apply(on ? { tiktokMode: true } : { tiktokMode: false, tiktokKeepIp: false, matchExitLocation: false })} />
     </Row>
+    {android && tiktokMode && <Row icon={<Route size={17} />} title="TikTok IP test"
+      hint={<span id="destination-hint">Keep the original server IP for known TikTok sites. Changing this reconnects the VPN.
+        {tiktokKeepIp && connected && (kept === null
+          ? " Waiting for the VPN counter…"
+          : ` ${kept} ${kept === 1 ? "match" : "matches"} this session.`)}
+      </span>}>
+      <Toggle label="TikTok IP test" describedBy="destination-hint" checked={tiktokKeepIp}
+        onChange={(on) => apply({ tiktokKeepIp: on })} />
+    </Row>}
     {android && tiktokMode && <Row icon={<MapPin size={17} />} title="Match VPN location"
       hint={<span id="location-hint">Changes Android location for all apps while connected, including Maps. Apps can detect mock locations. {hint}</span>}>
       <Toggle label="Match VPN location" describedBy="location-hint" checked={matchExitLocation}

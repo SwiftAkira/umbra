@@ -95,6 +95,7 @@ export interface XrayMetrics {
     outbound?: Record<string, TrafficCounter>;
     transport?: Record<string, TransportSample>;
     adaptive?: Record<string, AdaptiveCounters>;
+    keptDestinations?: number;
   };
   observatory?: Record<string, ObservatoryEntry>;
 }
